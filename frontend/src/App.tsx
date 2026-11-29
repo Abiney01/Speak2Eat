@@ -5,18 +5,18 @@ import {
   RoomEvent,
   Track,
   type RemoteTrack,
+  type TextStreamReader,
   type TranscriptionSegment,
 } from "livekit-client";
 import { fetchLiveKitToken } from "./api";
-
-type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
-
-interface TranscriptEntry {
-  id: string;
-  speaker: "You" | "Agent";
-  text: string;
-  final: boolean;
-}
+import {
+  PlateIndicator,
+  type VoiceState,
+} from "./components/PlateIndicator";
+import {
+  TranscriptList,
+  type TranscriptEntry,
+} from "./components/TranscriptList";
 
 function stopAndCleanupRoom(
   room: Room | null,
@@ -24,6 +24,7 @@ function stopAndCleanupRoom(
 ): void {
   if (room) {
     room.removeAllListeners();
+    room.unregisterTextStreamHandler("lk.transcription");
     for (const pub of room.localParticipant.trackPublications.values()) {
       pub.track?.stop();
     }
@@ -35,7 +36,7 @@ function stopAndCleanupRoom(
 }
 
 export function App() {
-  const [status, setStatus] = useState<ConnectionStatus>("disconnected");
+  const [voiceState, setVoiceState] = useState<VoiceState>("disconnected");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
 
@@ -55,12 +56,25 @@ export function App() {
     };
   }, []);
 
+  const upsertTranscript = useCallback((entry: TranscriptEntry) => {
+    if (isUnmountedRef.current) return;
+    setTranscript((prev) => {
+      const idx = prev.findIndex((item) => item.id === entry.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = entry;
+        return next;
+      }
+      return [...prev, entry];
+    });
+  }, []);
+
   const handleDisconnect = useCallback(() => {
     isConnectingRef.current = false;
     stopAndCleanupRoom(roomRef.current, audioContainerRef.current);
     roomRef.current = null;
     if (!isUnmountedRef.current) {
-      setStatus("disconnected");
+      setVoiceState("disconnected");
     }
   }, []);
 
@@ -71,7 +85,7 @@ export function App() {
 
     isConnectingRef.current = true;
     setErrorMessage(null);
-    setStatus("connecting");
+    setVoiceState("connecting");
 
     const room = new Room();
     roomRef.current = room;
@@ -97,47 +111,77 @@ export function App() {
       segments: TranscriptionSegment[],
       participant?: Participant,
     ) => {
-      if (isUnmountedRef.current) return;
-      const speaker: "You" | "Agent" =
+      const speaker: "You" | "Speak2Eat" =
         participant?.identity === room.localParticipant.identity
           ? "You"
-          : "Agent";
+          : "Speak2Eat";
 
-      setTranscript((prev) => {
-        const next = [...prev];
-        for (const seg of segments) {
-          const idx = next.findIndex((item) => item.id === seg.id);
-          const entry: TranscriptEntry = {
-            id: seg.id,
-            speaker,
-            text: seg.text,
-            final: seg.final,
-          };
-          if (idx >= 0) {
-            next[idx] = entry;
-          } else {
-            next.push(entry);
-          }
-        }
-        return next;
-      });
+      for (const seg of segments) {
+        upsertTranscript({
+          id: seg.id,
+          speaker,
+          text: seg.text,
+          final: seg.final,
+        });
+      }
+    };
+
+    const onActiveSpeakersChanged = (speakers: Participant[]) => {
+      if (isUnmountedRef.current || isConnectingRef.current) return;
+      const agentSpeaking = speakers.some(
+        (p) => p.identity !== room.localParticipant.identity,
+      );
+      setVoiceState(agentSpeaking ? "speaking" : "listening");
     };
 
     const onDisconnected = () => {
       isConnectingRef.current = false;
       room.removeAllListeners();
+      room.unregisterTextStreamHandler("lk.transcription");
       if (roomRef.current === room) {
         roomRef.current = null;
       }
       if (!isUnmountedRef.current) {
-        setStatus("disconnected");
+        setVoiceState("disconnected");
       }
     };
 
     room.on(RoomEvent.TrackSubscribed, attachAudioTrack);
     room.on(RoomEvent.TrackUnsubscribed, detachAudioTrack);
     room.on(RoomEvent.TranscriptionReceived, onTranscription);
+    room.on(RoomEvent.ActiveSpeakersChanged, onActiveSpeakersChanged);
     room.on(RoomEvent.Disconnected, onDisconnected);
+
+    room.registerTextStreamHandler(
+      "lk.transcription",
+      async (reader: TextStreamReader, participantInfo) => {
+        const segmentId =
+          reader.info.attributes?.["lk.segment_id"] ?? reader.info.id;
+        const speaker: "You" | "Speak2Eat" =
+          participantInfo.identity === room.localParticipant.identity
+            ? "You"
+            : "Speak2Eat";
+
+        let accumulated = "";
+        for await (const chunk of reader) {
+          if (isUnmountedRef.current) return;
+          accumulated += chunk;
+          upsertTranscript({
+            id: segmentId,
+            speaker,
+            text: accumulated,
+            final: false,
+          });
+        }
+
+        upsertTranscript({
+          id: segmentId,
+          speaker,
+          text: accumulated,
+          final: true,
+        });
+      },
+    );
 
     try {
       const { token, url } = await fetchLiveKitToken();
@@ -159,7 +203,7 @@ export function App() {
       }
 
       isConnectingRef.current = false;
-      setStatus("connected");
+      setVoiceState("listening");
     } catch (err) {
       isConnectingRef.current = false;
       stopAndCleanupRoom(room, audioContainerRef.current);
@@ -167,84 +211,75 @@ export function App() {
         roomRef.current = null;
       }
       if (!isUnmountedRef.current) {
-        setStatus("error");
+        setVoiceState("error");
         setErrorMessage(
           err instanceof Error ? err.message : "Failed to connect to LiveKit",
         );
       }
     }
-  }, []);
+  }, [upsertTranscript]);
 
-  const isConnected = status === "connected";
-  const isConnecting = status === "connecting";
+  const isActive = voiceState === "listening" || voiceState === "speaking";
+  const isConnecting = voiceState === "connecting";
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-6 bg-slate-50 p-6 text-slate-900">
-      <header className="flex items-center justify-between border-b border-slate-200 pb-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Speak2Eat</h1>
-          <p className="text-sm text-slate-600">
-            M0 voice smoke test — LiveKit + Kokoro
-          </p>
-        </div>
-        <span className="rounded-full bg-slate-200 px-3 py-1 text-xs font-medium capitalize text-slate-800">
-          {status}
-        </span>
-      </header>
-
-      <div className="flex items-center gap-3">
-        {!isConnected ? (
-          <button
-            type="button"
-            onClick={() => void handleConnect()}
-            disabled={isConnecting}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-          >
-            {isConnecting ? "Connecting..." : "Start voice session"}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={handleDisconnect}
-            className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500"
-          >
-            Disconnect
-          </button>
-        )}
+    <div className="min-h-screen bg-bg text-ink">
+      <div className="bg-alert-soft px-4 py-2 text-center text-sm text-alert">
+        Practice mode. Orders are not sent to Swiggy.
       </div>
 
-      {errorMessage && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-          {errorMessage}
+      <main className="mx-auto flex max-w-[1120px] flex-col gap-8 px-4 py-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-8">
+        <header className="flex items-baseline justify-between">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+            Speak2Eat
+          </h1>
+          <span className="text-sm text-ink-soft">Voice preview</span>
+        </header>
+
+        <div className="flex flex-col items-center gap-6 py-4">
+          <PlateIndicator state={voiceState} />
+
+          <div className="flex flex-col items-center gap-3">
+            {!isActive ? (
+              <button
+                type="button"
+                onClick={() => void handleConnect()}
+                disabled={isConnecting}
+                className="min-h-14 rounded-full bg-go px-8 text-base font-medium text-go-ink transition-opacity duration-150 ease-out hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-50"
+              >
+                {isConnecting ? "Connecting" : "Start voice session"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleDisconnect}
+                className="min-h-14 rounded-full border border-line bg-surface px-8 text-base font-medium text-ink transition-colors duration-150 ease-out hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              >
+                End session
+              </button>
+            )}
+
+            <p className="max-w-md text-center text-sm text-ink-soft">
+              Your voice is sent to OpenAI to turn it into text. It is not
+              stored by Speak2Eat.
+            </p>
+          </div>
+
+          {errorMessage && (
+            <p
+              role="alert"
+              className="rounded-xl bg-alert-soft px-4 py-3 text-sm text-alert"
+            >
+              {errorMessage}
+            </p>
+          )}
         </div>
-      )}
 
-      <section className="flex flex-1 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-        <h2 className="mb-3 text-sm font-semibold text-slate-700">
-          Live transcript
-        </h2>
-        {transcript.length === 0 ? (
-          <p className="text-sm text-slate-400">
-            Connect and speak to see the transcript here.
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {transcript.map((entry) => (
-              <li key={entry.id} className="text-sm">
-                <span className="font-semibold text-slate-900">
-                  {entry.speaker}:{" "}
-                </span>
-                <span className={entry.final ? "text-slate-800" : "text-slate-500 italic"}>
-                  {entry.text}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+        <TranscriptList entries={transcript} />
 
-      <div ref={audioContainerRef} className="hidden" />
-    </main>
+        <div ref={audioContainerRef} className="hidden" />
+      </main>
+    </div>
   );
 }
 

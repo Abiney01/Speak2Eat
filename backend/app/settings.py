@@ -1,6 +1,9 @@
 """Application settings loaded from environment variables."""
 
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+MIN_SESSION_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -37,9 +40,48 @@ class Settings(BaseSettings):
     swiggy_oauth_client_id: str = ""
     swiggy_oauth_redirect_uri: str = "http://localhost:8000/auth/swiggy/callback"
 
-    # Safety
+    # Safety & Auth
+    app_env: str = "dev"
     ordering_enabled: bool = False
     token_encryption_key: str = ""
+    session_secret: str = ""
+    session_ttl_seconds: int = 3600
+    trusted_proxy: bool = False
+    auth_ip_rate_limit: int = 20
+    auth_ip_rate_window_seconds: int = 60
+    session_creation_hourly_limit_per_ip: int = 15
+    max_concurrent_sessions: int = 20
+    livekit_token_ttl_seconds: int = 300
+    livekit_token_rate_limit: int = 10
+    livekit_token_rate_window_seconds: int = 60
+    livekit_ip_rate_limit: int = 20
+    livekit_ip_rate_window_seconds: int = 60
+    cors_origins: list[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _validate_cors_origins(cls, origins: list[str]) -> list[str]:
+        """Reject wildcard origins because allow_credentials=True requires explicit origins."""
+        cleaned = [origin.strip() for origin in origins if origin.strip()]
+        if not cleaned or "*" in cleaned:
+            raise ValueError("CORS_ORIGINS must be explicit origins and must not contain '*'.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _validate_non_dev_secrets(self) -> "Settings":
+        """Fail closed when APP_ENV is not dev and SESSION_SECRET is unset or too short."""
+        if (
+            self.app_env.strip().lower() != "dev"
+            and len(self.session_secret.strip()) < MIN_SESSION_SECRET_LENGTH
+        ):
+                raise ValueError(
+                    f"SESSION_SECRET must be at least {MIN_SESSION_SECRET_LENGTH} "
+                    "characters when APP_ENV is not 'dev'."
+                )
+        return self
 
 
 settings = Settings()

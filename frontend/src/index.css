@@ -1,1 +1,57 @@
 @import "tailwindcss";
+
+:root {
+  --bg: #F6F7F4;        /* Chalk: page background */
+  --surface: #FFFFFF;   /* Panels, sheets */
+  --ink: #16382B;       /* Leaf: text and primary actions */
+  --ink-soft: #4F6258;  /* Secondary text */
+  --line: #DDE3DC;      /* Hairlines, input borders */
+  --live: #E3A008;      /* Turmeric: live voice state ONLY */
+  --live-ink: #16382B;  /* Text placed on --live */
+  --go: #16382B;        /* Confirm button fill */
+  --go-ink: #F6F7F4;
+  --alert: #B8361F;     /* Chilli: cart changed, errors, destructive */
+  --alert-soft: #F8E7E3;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E1A14;
+    --surface: #15251D;
+    --ink: #EAF0E9;
+    --ink-soft: #9DB0A3;
+    --line: #25382E;
+    --live: #F0B429;
+    --live-ink: #0E1A14;
+    --go: #8FD5AE;
+    --go-ink: #0E1A14;
+    --alert: #F08A75;
+    --alert-soft: #2E1C17;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-live: var(--live);
+  --color-live-ink: var(--live-ink);
+  --color-go: var(--go);
+  --color-go-ink: var(--go-ink);
+  --color-alert: var(--alert);
+  --color-alert-soft: var(--alert-soft);
+
+  --font-sans: "Bricolage Grotesque", "Noto Sans", ui-sans-serif, system-ui, sans-serif;
+
+  --radius-field: 10px;
+  --radius-panel: 20px;
+  --radius-pill: 999px;
+}
+
+html {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}

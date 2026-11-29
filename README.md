@@ -99,33 +99,45 @@ speak2eat/
 │   ├── app/
 │   │   ├── main.py                 # FastAPI app + GET /health
 │   │   ├── settings.py             # Pydantic settings (ORDERING_ENABLED defaults to false)
-│   │   ├── api/                    # routes: livekit.py (POST /api/livekit/token), auth.py, preferences.py, orders.py
+│   │   ├── security.py             # client IP extraction, rate limiter, concurrent session cap
+│   │   ├── api/                    # routes: auth.py (POST /api/auth/session), livekit.py (POST /api/livekit/token), preferences.py, orders.py
 │   │   ├── services/               # preferences.py, orders.py
 │   │   ├── db/                     # session.py (Prisma client), repositories.py
 │   │   └── swiggy_auth/            # oauth.py (OAuth 2.1 + PKCE), token_store.py (Fernet)
 │   └── tests/
 │       ├── test_health.py
-│       └── test_livekit_token.py
+│       ├── test_livekit_token.py
+│       └── test_security_controls.py
 ├── agent/
 │   ├── pyproject.toml
 │   ├── agent.py                    # AgentSession wiring (Silero VAD, OpenAI STT/LLM, Kokoro TTS)
-│   ├── tools/                      # Swiggy MCP tool wrappers and agent tools
+│   ├── prompts.py                  # system prompt and persona
+│   ├── untrusted.py                # NFKC normalization, injection flagging, and data delimiting
+│   ├── latency.py                  # per-turn stage latency logger + holding line
+│   ├── tools/                      # allowlisted, schema-validated tool wrappers (mocked provider)
 │   ├── gate.py                     # confirmation gate and checkout state
 │   ├── menu_match.py               # fuzzy match of heard dish names to menu items
 │   ├── recommender.py              # pgvector ranking and filters
-│   ├── guard.py                    # cheap regex domain guard and yes/no fast paths
-│   ├── memory.py                   # one consolidated post-order memory update
+│   ├── guard.py                    # spoken reply verification against cart and flagged fields
+│   ├── memory.py                   # typed structured memory schema and validator
 │   └── tests/
-│       └── test_imports.py
+│       ├── test_imports.py
+│       ├── test_latency.py
+│       ├── test_gate.py
+│       └── test_prompt_injection.py
 ├── frontend/
 │   ├── package.json
+│   ├── SKILL.md                    # Quiet Kitchen design system and UI rules
 │   ├── vite.config.ts              # React + @tailwindcss/vite
 │   ├── index.html
 │   └── src/
 │       ├── main.tsx
 │       ├── App.tsx
-│       ├── index.css               # @import "tailwindcss";
-│       └── api.ts                  # backend API client stub
+│       ├── index.css               # Tailwind v4 + Quiet Kitchen tokens
+│       ├── api.ts                  # backend API client
+│       └── components/
+│           ├── PlateIndicator.tsx
+│           └── TranscriptList.tsx
 └── tests/
     └── audio/                      # recorded test orders (30 to 50)
 ```
@@ -344,17 +356,53 @@ Rules:
 - Log every placed order reference.
 
 ```python
-async def place_order(state):
-    if not settings.ordering_enabled:
+async def place_order(state, *, confirm_token, sender_identity, idempotency_key):
+    if not ordering_enabled:
         return "Ordering is disabled in this environment."
     cart = await swiggy.get_cart()                      # always re-fetch
-    if summary_hash(cart) != state.last_heard_summary_hash:
-        state.awaiting_confirm = True
+    if state.invalidate_on_cart_change(cart):
         return render_cart_summary(cart)                # read back and ask again
-    if not state.ui_confirmed:
-        return "Waiting for you to tap Confirm."
-    return await swiggy.place_order(cart)
+    if not state.consume_confirm_token(
+        confirm_token=confirm_token,
+        sender_identity=sender_identity,
+        cart_summary_hash=summary_hash(cart),
+    ):
+        return "Invalid, expired, or unauthorized confirmation."
+    return await swiggy.place_order(cart, idempotency_key=idempotency_key)
 ```
+
+---
+
+## Security
+
+> [!WARNING]
+> **Dev session only:** `POST /api/auth/session` currently issues a signed session cookie without verifying any password or OAuth identity. It does **not** authenticate a real user and is **unsafe on a public host** until real login is implemented.
+
+- **Session identity (`POST /api/auth/session`):** Always generates a random server-side `user_id` (ignoring any client-supplied `user_id` in body, query, or headers) and sets an `HttpOnly`, `SameSite=Lax` cookie (`speak2eat_session`), with `secure=True` whenever not running on localhost. `POST /api/livekit/token` requires this cookie via `get_current_user` and returns `401` if missing, invalid, or expired.
+- **Fail-closed secrets (`APP_ENV`, `SESSION_SECRET`):** When `APP_ENV` is not `"dev"`, startup and settings validation fail closed unless `SESSION_SECRET` is at least 32 characters. In `"dev"`, an unset `SESSION_SECRET` logs one warning and uses an ephemeral per-process secret.
+- **Abuse controls (per-IP, hourly cap, global cap):**
+  - Per-IP sliding-window rate limits on both `POST /api/auth/session` and `POST /api/livekit/token` (`429` + `Retry-After`), plus the per-user limit on `/api/livekit/token`. Client IP uses the direct peer address by default and honours `X-Forwarded-For` only when `TRUSTED_PROXY=true`.
+  - Hourly per-IP cap on new session creation (`SESSION_CREATION_HOURLY_LIMIT_PER_IP`, default `15`).
+  - Global concurrent agent session cap (`MAX_CONCURRENT_SESSIONS`, default `20`), returning `503` when reached to bound total spend. Counters sit behind `RateLimiterBackend` / `ConcurrentSessionStore` interfaces in `backend/app/security.py`.
+- **Hardened LiveKit tokens (`POST /api/livekit/token`):** Generates a fresh unguessable `s2e-*` room per request, pins `identity` to `user_id`, sets a 5-minute TTL, restricts publishing to `["microphone"]` plus data, and uses explicit `RoomAgentDispatch(agent_name="speak2eat-agent")` (matching `WorkerOptions(agent_name="speak2eat-agent")` in `agent/agent.py`).
+- **Strict CORS:** `CORS_ORIGINS` is validated to forbid `"*"` and empty lists, with `allow_credentials=True`, `allow_methods=["GET", "POST"]`, and `allow_headers=["Content-Type"]`.
+- **Confirmation gate & data-message binding (`agent/gate.py`, `agent/agent.py`):** Confirm tokens are single-use, expire after a short TTL, and are bound to `(user_id, session_id, cart_summary_hash)`. Any cart change invalidates the token. The agent ignores `data_received` packets whose `participant.identity` does not match the dispatched `user_id`. `place_order` requires an `idempotency_key`.
+- **Still open:**
+  - **Real login** (replacing the unverified dev session endpoint).
+  - **Per-user caps** keyed on the authenticated user id.
+  - **Redis-backed rate limiter and concurrent-session store** for multi-worker deployments.
+  - **Verify concurrent-session slots are released on disconnect**, with a TTL for abandoned ones.
+  - **Tune the per-IP hourly session cap** for shared mobile NAT addresses.
+
+### Prompt injection defenses
+
+- **Untrusted-data wrapper (`agent/untrusted.py`, `agent/prompts.py`):** Every third-party string (menu items, restaurant descriptions, tool results, tool descriptions, errors) passes through `sanitize_untrusted_text` / `wrap_untrusted_text`: NFKC normalization, stripping control/zero-width/bidi characters, collapsing whitespace, per-field length caps, homoglyph-aware injection detection (logging `field`, `reason`, and `length` only—never the full text), and `<untrusted_data>` delimiting. `build_prompt` keeps the stable `SYSTEM_PROMPT` first and dynamic data last.
+- **Structured memory (`agent/memory.py`):** `StructuredMemory` and `parse_post_order_memory` enforce typed fields (`cuisines`, `spice_level`, `diet`, `budget_band`, `dislikes`, `usual_pairings`) with allowlists/bounded patterns, count/length limits, and `extra="forbid"`. No raw free-text summary enters the prompt.
+- **Tool argument validation (`agent/tools/__init__.py`):** `ALLOWED_MODEL_TOOLS` explicitly excludes `place_order`; `ToolDispatcher` enforces `extra="forbid"` schemas, normalizes `null` quantity to `1`, rejects negatives/non-integers, caps quantity per item (`10`), distinct items per cart (`15`), and tool calls per turn (`5`), wraps all tool outputs, and limits `request_checkout` to returning the deterministic summary.
+- **Reply check (`agent/guard.py`):** `verify_spoken_reply` replaces any spoken reply that states a mismatched total, claims an item not in the fetched cart, or echoes flagged untrusted text verbatim with `render_cart_summary(cart)`.
+- **Still open:**
+  - **Real MCP tool-description pinning** (hash/allowlist verification against live Swiggy MCP servers once wired).
+  - **Storage & persistence design** for taste profiles, combo derivation, and order history.
 
 ---
 
@@ -402,10 +450,10 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 - [ ] Swiggy tool names, and whether the cart tool **adds** or **sets** quantity (test in the simulator).
 - [x] The Python LiveKit OpenAI plugin accepts `gpt-transcribe`, and exposes keyword hints (`keywords` on `openai.STT` in `livekit-plugins-openai` 1.9.0).
 - [x] Keyword hints can be changed per restaurant after the session starts (`openai.STT.update_options(keywords=...)`).
-- [ ] Silero VAD behaves as needed with a per-turn STT model in your plugin version.
-- [x] Kokoro time to first audio on your CPU (if too slow, try Piper). (~2.48s cold, ~1.21s warm for a short greeting)
+- [x] Silero VAD behaves as needed with a per-turn STT model in your plugin version. (Verified with `min_interruption_words=0`, `min_interruption_duration=0.4`)
+- [x] Kokoro time to first audio on your CPU (if too slow, try Piper). (~2.48s cold, ~1.21s warm standalone; 1966ms median / 2738ms worst `llm_to_audio_ms` in M1)
 - [ ] Kokoro-FastAPI custom pronunciation syntax.
-- [ ] Your OpenAI credits put the account on a paid tier for the speech models.
+- [x] Your OpenAI credits put the account on a paid tier for the speech models. (`gpt-transcribe` + `gpt-4o-mini` verified in M1)
 - [ ] Swiggy rate limits and whether a cancel path exists.
 - [ ] Accuracy of GPT-Transcribe on Indian-accented English with dish names (use your audio test set).
 
@@ -431,7 +479,7 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 | Milestone | Goal |
 | --- | --- |
 | M0 (Done) | Compose up, Kokoro speaks, LiveKit session works, agent echoes a greeting |
-| M1 | Full voice loop with GPT-Transcribe, LLM, and Kokoro, no tools. Measure per-stage latency |
+| M1 (Done) | Full voice loop with GPT-Transcribe, LLM, and Kokoro, no tools. Measure per-stage latency (median `6502ms` / worst `9215ms` end-of-speech to first audio across 14 turns) |
 | M2 | Swiggy simulator tools wrapped, cart flow end to end, menu fuzzy matching |
 | M3 | Preferences and order history in Postgres, recommender with pgvector |
 | M4 | Confirmation gate with the Confirm button, full tests, audio test set results |
