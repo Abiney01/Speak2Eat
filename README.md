@@ -99,12 +99,13 @@ speak2eat/
 │   ├── app/
 │   │   ├── main.py                 # FastAPI app + GET /health
 │   │   ├── settings.py             # Pydantic settings (ORDERING_ENABLED defaults to false)
-│   │   ├── api/                    # routes: auth.py, preferences.py, orders.py
+│   │   ├── api/                    # routes: livekit.py (POST /api/livekit/token), auth.py, preferences.py, orders.py
 │   │   ├── services/               # preferences.py, orders.py
 │   │   ├── db/                     # session.py (Prisma client), repositories.py
 │   │   └── swiggy_auth/            # oauth.py (OAuth 2.1 + PKCE), token_store.py (Fernet)
 │   └── tests/
-│       └── test_health.py
+│       ├── test_health.py
+│       └── test_livekit_token.py
 ├── agent/
 │   ├── pyproject.toml
 │   ├── agent.py                    # AgentSession wiring (Silero VAD, OpenAI STT/LLM, Kokoro TTS)
@@ -203,7 +204,7 @@ Both scripts copy `.env.example` to `.env` (if missing), start Docker Compose, e
    docker compose exec db psql -U app -d voicefood -c "CREATE EXTENSION IF NOT EXISTS vector;"
    ```
 
-   > **Notes:** LiveKit runs with `--dev` (`devkey` / `secret`) for local development only. If WebRTC over Docker is fiddly on macOS/Windows, use LiveKit Cloud's free tier and update `LIVEKIT_URL`.
+   > **Notes:** LiveKit runs with `--dev --bind 0.0.0.0 --node-ip 127.0.0.1` (`devkey` / `secret`) for local development only. If WebRTC over Docker still fails on macOS/Windows, use LiveKit Cloud's free tier and update `LIVEKIT_URL`.
 
 3. **Install backend dependencies & push database schema**
 
@@ -313,7 +314,7 @@ def create_session() -> AgentSession:
     )
 ```
 
-Speech-to-text returns text only after each turn ends, so everything downstream waits for end of speech. Silero VAD provides end-of-speech and interruption detection.
+Speech-to-text returns text only after each turn ends, so everything downstream waits for end of speech. Silero VAD provides end-of-speech and interruption detection. In `agent/agent.py`, `stt` and `llm` are attached when `OPENAI_API_KEY` (and `OPENAI_CHAT_MODEL` for LLM) are set in `.env`, so M0's Kokoro greeting works before OpenAI credentials are added.
 
 ---
 
@@ -402,7 +403,7 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 - [x] The Python LiveKit OpenAI plugin accepts `gpt-transcribe`, and exposes keyword hints (`keywords` on `openai.STT` in `livekit-plugins-openai` 1.9.0).
 - [x] Keyword hints can be changed per restaurant after the session starts (`openai.STT.update_options(keywords=...)`).
 - [ ] Silero VAD behaves as needed with a per-turn STT model in your plugin version.
-- [ ] Kokoro time to first audio on your CPU (if too slow, try Piper).
+- [x] Kokoro time to first audio on your CPU (if too slow, try Piper). (~2.48s cold, ~1.21s warm for a short greeting)
 - [ ] Kokoro-FastAPI custom pronunciation syntax.
 - [ ] Your OpenAI credits put the account on a paid tier for the speech models.
 - [ ] Swiggy rate limits and whether a cancel path exists.
@@ -420,7 +421,7 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 | Dish names heard wrong | Add keyword hints, rely on fuzzy match, check the audio test set |
 | `429` from the LLM | Do not retry daily limits. Back off only on per-minute limits |
 | `401` from Swiggy | Token expired. Re-run the login flow |
-| Browser cannot connect to LiveKit in Docker | UDP port mapping. Check ports `7881` and `7882/udp`, or use LiveKit Cloud |
+| Browser cannot connect to LiveKit in Docker | UDP port mapping or ICE IP. Check `--node-ip 127.0.0.1` and ports `7881` and `7882/udp`, or use LiveKit Cloud |
 | Agent says a total that does not match the cart | Reply check is missing. Replace with the deterministic summary |
 
 ---
@@ -429,7 +430,7 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 
 | Milestone | Goal |
 | --- | --- |
-| M0 | Compose up, Kokoro speaks, LiveKit session works, agent echoes a greeting |
+| M0 (Done) | Compose up, Kokoro speaks, LiveKit session works, agent echoes a greeting |
 | M1 | Full voice loop with GPT-Transcribe, LLM, and Kokoro, no tools. Measure per-stage latency |
 | M2 | Swiggy simulator tools wrapped, cart flow end to end, menu fuzzy matching |
 | M3 | Preferences and order history in Postgres, recommender with pgvector |
