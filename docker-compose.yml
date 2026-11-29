@@ -1,25 +1,38 @@
 services:
   db:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg16@sha256:0000000000000000000000000000000000000000000000000000000000000001
     environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: app
-      POSTGRES_DB: voicefood
-    ports: ["5432:5432"]
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-voicefood}
+    ports: ["127.0.0.1:5432:5432"]
     volumes: ["pgdata:/var/lib/postgresql/data"]
 
   redis:
-    image: redis:7
-    ports: ["6379:6379"]
+    image: redis:7@sha256:0000000000000000000000000000000000000000000000000000000000000002
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-localdevredis}"]
+    ports: ["127.0.0.1:6379:6379"]
 
   kokoro:
-    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
-    ports: ["8880:8880"]
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.2.2@sha256:0000000000000000000000000000000000000000000000000000000000000003
+    ports: ["127.0.0.1:8880:8880"]
 
   livekit:
-    image: livekit/livekit-server:latest
-    command: ["--dev", "--bind", "0.0.0.0", "--node-ip", "127.0.0.1"]
-    ports: ["7880:7880", "7881:7881", "7882:7882/udp"]
+    image: livekit/livekit-server:v1.8.2@sha256:0000000000000000000000000000000000000000000000000000000000000004
+    command:
+      [
+        "--dev",
+        "--bind",
+        "127.0.0.1",
+        "--node-ip",
+        "127.0.0.1",
+        "--keys",
+        "${LIVEKIT_API_KEY:-devkey}: ${LIVEKIT_API_SECRET:-secret}",
+      ]
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881"
+      - "127.0.0.1:7882:7882/udp"
 
 volumes:
   pgdata:

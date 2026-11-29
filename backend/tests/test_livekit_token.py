@@ -9,54 +9,61 @@ from livekit.api import TokenVerifier
 from app.api.auth import SESSION_COOKIE_NAME, create_session_token
 from app.api.livekit import AGENT_NAME
 from app.main import app
-from app.security import rate_limiter
 from app.settings import settings
+
+CSRF_HEADERS = {"X-Requested-With": "Speak2Eat"}
 
 
 def test_unauthenticated_token_request_rejected() -> None:
     """Verify POST /api/livekit/token rejects requests without a session cookie."""
-    rate_limiter.reset()
     client = TestClient(app, base_url="http://localhost")
-    response = client.post("/api/livekit/token")
+    response = client.post("/api/livekit/token", json={}, headers=CSRF_HEADERS)
     assert response.status_code == 401
 
 
 def test_expired_session_cookie_rejected() -> None:
     """Verify POST /api/livekit/token rejects an expired session cookie."""
-    rate_limiter.reset()
-    expired = create_session_token("user-expired", "sess-1", ttl_seconds=-10)
+    expired = create_session_token(
+        "user-1",
+        numeric_user_id=1,
+        session_id="sess-1",
+        session_version=1,
+        ttl_seconds=-10,
+    )
     client = TestClient(app, base_url="http://localhost")
     client.cookies.set(SESSION_COOKIE_NAME, expired)
-    response = client.post("/api/livekit/token")
+    response = client.post("/api/livekit/token", json={}, headers=CSRF_HEADERS)
     assert response.status_code == 401
 
 
 def test_tampered_session_cookie_rejected() -> None:
     """Verify POST /api/livekit/token rejects a tampered session cookie."""
-    rate_limiter.reset()
     client = TestClient(app, base_url="http://localhost")
     client.cookies.set(SESSION_COOKIE_NAME, "not-a-valid-jwt")
-    response = client.post("/api/livekit/token")
+    response = client.post("/api/livekit/token", json={}, headers=CSRF_HEADERS)
     assert response.status_code == 401
 
 
 def test_authenticated_token_is_hardened_and_scoped() -> None:
     """Verify authenticated token has fresh room, short TTL, mic-only grant, and explicit dispatch."""
-    rate_limiter.reset()
     client = TestClient(app, base_url="http://localhost")
 
-    auth_resp = client.post("/api/auth/session", json={"user_id": "alice"})
+    auth_resp = client.post(
+        "/api/auth/register",
+        json={"email": "Alice@example.com", "password": "correct-horse-battery"},
+        headers=CSRF_HEADERS,
+    )
     assert auth_resp.status_code == 200
     assert SESSION_COOKIE_NAME in auth_resp.cookies
     auth_body = auth_resp.json()
-    assert auth_body["user_id"].startswith("user-")
-    assert auth_body["user_id"] != "alice"
+    assert auth_body["user_id"] == "user-1"
+    assert auth_body["email"] == "alice@example.com"
     set_cookie = auth_resp.headers["set-cookie"].lower()
     assert "httponly" in set_cookie
     assert "samesite=lax" in set_cookie
 
-    resp1 = client.post("/api/livekit/token")
-    resp2 = client.post("/api/livekit/token")
+    resp1 = client.post("/api/livekit/token", json={}, headers=CSRF_HEADERS)
+    resp2 = client.post("/api/livekit/token", json={}, headers=CSRF_HEADERS)
     assert resp1.status_code == 200
     assert resp2.status_code == 200
 
@@ -91,24 +98,29 @@ def test_authenticated_token_is_hardened_and_scoped() -> None:
     assert agents[0].agent_name == AGENT_NAME
     meta = json.loads(agents[0].metadata)
     assert meta["user_id"] == auth_body["user_id"]
-    assert meta["session_id"] == auth_body["session_id"]
+    assert meta["session_id"].startswith("sess-")
 
 
 def test_livekit_token_rate_limit_triggers() -> None:
     """Verify POST /api/livekit/token returns 429 when rate limit is exceeded."""
-    rate_limiter.reset()
     client = TestClient(app, base_url="http://localhost")
-    auth_resp = client.post("/api/auth/session", json={"user_id": "rate-user"})
+    auth_resp = client.post(
+        "/api/auth/register",
+        json={"email": "rate@example.com", "password": "correct-horse-battery"},
+        headers=CSRF_HEADERS,
+    )
     assert auth_resp.status_code == 200
 
     for _ in range(settings.livekit_token_rate_limit):
-        resp = client.post("/api/livekit/token")
+        resp = client.post("/api/livekit/token", json={}, headers=CSRF_HEADERS)
         assert resp.status_code == 200
+        room = resp.json()["room"]
+        rel = client.post("/api/livekit/release", json={"room": room}, headers=CSRF_HEADERS)
+        assert rel.status_code == 200
 
-    blocked = client.post("/api/livekit/token")
+    blocked = client.post("/api/livekit/token", json={}, headers=CSRF_HEADERS)
     assert blocked.status_code == 429
     assert "retry-after" in {k.lower() for k in blocked.headers}
-    rate_limiter.reset()
 
 
 def test_strict_cors_allowlist() -> None:

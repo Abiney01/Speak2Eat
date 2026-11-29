@@ -3,9 +3,14 @@
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
-export interface AuthSessionResponse {
+const JSON_CSRF_HEADERS = {
+  "Content-Type": "application/json",
+  "X-Requested-With": "Speak2Eat",
+};
+
+export interface AuthUser {
   user_id: string;
-  session_id: string;
+  email: string;
 }
 
 export interface LiveKitTokenResponse {
@@ -15,32 +20,140 @@ export interface LiveKitTokenResponse {
   identity: string;
 }
 
-export async function ensureAuthSession(): Promise<AuthSessionResponse> {
-  const response = await fetch(`${API_BASE_URL}/api/auth/session`, {
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (typeof body.detail === "string" && body.detail) {
+      return body.detail;
+    }
+  } catch {
+    // Ignore non-JSON error responses.
+  }
+  return fallback;
+}
+
+export async function fetchCurrentUser(): Promise<AuthUser | null> {
+  const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+    method: "GET",
+    credentials: "include",
+  });
+
+  if (response.status === 401) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      await readErrorMessage(response, `Failed to verify session: ${response.status}`),
+      response.status,
+    );
+  }
+  return (await response.json()) as AuthUser;
+}
+
+export async function registerUser(
+  email: string,
+  password: string,
+): Promise<AuthUser> {
+  const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
+    headers: JSON_CSRF_HEADERS,
+    body: JSON.stringify({ email, password }),
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to establish session: ${response.status}`);
+    throw new ApiError(
+      await readErrorMessage(response, "Unable to complete registration."),
+      response.status,
+    );
   }
+  return (await response.json()) as AuthUser;
+}
 
-  return (await response.json()) as AuthSessionResponse;
+export async function loginUser(
+  email: string,
+  password: string,
+): Promise<AuthUser> {
+  const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
+    method: "POST",
+    credentials: "include",
+    headers: JSON_CSRF_HEADERS,
+    body: JSON.stringify({ email, password }),
+  });
+
+  if (!response.ok) {
+    throw new ApiError(
+      await readErrorMessage(response, "Invalid email or password"),
+      response.status,
+    );
+  }
+  return (await response.json()) as AuthUser;
+}
+
+export async function logoutUser(): Promise<void> {
+  await fetch(`${API_BASE_URL}/api/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+    headers: JSON_CSRF_HEADERS,
+    body: JSON.stringify({}),
+  });
+}
+
+export async function deleteMyData(password: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+    method: "DELETE",
+    credentials: "include",
+    headers: JSON_CSRF_HEADERS,
+    body: JSON.stringify({ password }),
+  });
+
+  if (!response.ok) {
+    throw new ApiError(
+      await readErrorMessage(response, "Unable to delete account data."),
+      response.status,
+    );
+  }
 }
 
 export async function fetchLiveKitToken(): Promise<LiveKitTokenResponse> {
-  await ensureAuthSession();
-
   const response = await fetch(`${API_BASE_URL}/api/livekit/token`, {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
+    headers: JSON_CSRF_HEADERS,
+    body: JSON.stringify({}),
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to fetch LiveKit token: ${response.status}`);
+    throw new ApiError(
+      await readErrorMessage(response, `Failed to fetch LiveKit token: ${response.status}`),
+      response.status,
+    );
   }
 
   return (await response.json()) as LiveKitTokenResponse;
+}
+
+export async function releaseLiveKitSession(room: string): Promise<void> {
+  if (!room) return;
+  try {
+    await fetch(`${API_BASE_URL}/api/livekit/release`, {
+      method: "POST",
+      credentials: "include",
+      keepalive: true,
+      headers: JSON_CSRF_HEADERS,
+      body: JSON.stringify({ room }),
+    });
+  } catch {
+    // Best-effort slot release; server TTL also expires abandoned slots.
+  }
 }

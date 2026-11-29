@@ -375,24 +375,28 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
 
 ## Security
 
-> [!WARNING]
-> **Dev session only:** `POST /api/auth/session` currently issues a signed session cookie without verifying any password or OAuth identity. It does **not** authenticate a real user and is **unsafe on a public host** until real login is implemented.
-
-- **Session identity (`POST /api/auth/session`):** Always generates a random server-side `user_id` (ignoring any client-supplied `user_id` in body, query, or headers) and sets an `HttpOnly`, `SameSite=Lax` cookie (`speak2eat_session`), with `secure=True` whenever not running on localhost. `POST /api/livekit/token` requires this cookie via `get_current_user` and returns `401` if missing, invalid, or expired.
-- **Fail-closed secrets (`APP_ENV`, `SESSION_SECRET`):** When `APP_ENV` is not `"dev"`, startup and settings validation fail closed unless `SESSION_SECRET` is at least 32 characters. In `"dev"`, an unset `SESSION_SECRET` logs one warning and uses an ephemeral per-process secret.
-- **Abuse controls (per-IP, hourly cap, global cap):**
-  - Per-IP sliding-window rate limits on both `POST /api/auth/session` and `POST /api/livekit/token` (`429` + `Retry-After`), plus the per-user limit on `/api/livekit/token`. Client IP uses the direct peer address by default and honours `X-Forwarded-For` only when `TRUSTED_PROXY=true`.
-  - Hourly per-IP cap on new session creation (`SESSION_CREATION_HOURLY_LIMIT_PER_IP`, default `15`).
-  - Global concurrent agent session cap (`MAX_CONCURRENT_SESSIONS`, default `20`), returning `503` when reached to bound total spend. Counters sit behind `RateLimiterBackend` / `ConcurrentSessionStore` interfaces in `backend/app/security.py`.
-- **Hardened LiveKit tokens (`POST /api/livekit/token`):** Generates a fresh unguessable `s2e-*` room per request, pins `identity` to `user_id`, sets a 5-minute TTL, restricts publishing to `["microphone"]` plus data, and uses explicit `RoomAgentDispatch(agent_name="speak2eat-agent")` (matching `WorkerOptions(agent_name="speak2eat-agent")` in `agent/agent.py`).
-- **Strict CORS:** `CORS_ORIGINS` is validated to forbid `"*"` and empty lists, with `allow_credentials=True`, `allow_methods=["GET", "POST"]`, and `allow_headers=["Content-Type"]`.
+- **Login & password hashing (`backend/app/api/auth.py`):** Minimal email + password authentication (`POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`). Emails are normalized to lowercase and passwords (10–128 chars) are hashed with Argon2id (`argon2-cffi`, parameters in `settings.py`). Unknown-email logins run a dummy Argon2id verify for uniform timing, errors never reveal whether an email exists, and hashes are upgraded automatically if parameters change.
+- **Session cookies & rotation:** Signed JWT cookie (`speak2eat_session`, `HttpOnly`, `SameSite=Lax`, `Secure` off localhost, `Path=/`, 7-day max age) carrying `user_id`, `session_version`, and expiry. `get_current_user` verifies signature, expiry, and `session_version` against the database; login rotates the cookie and logout bumps `session_version` so old cookies stop working. `SESSION_SECRETS` supports a list of secrets (first signs, all verify during rollover).
+- **CSRF & XSS controls:**
+  - State-changing endpoints require `Content-Type: application/json`, `X-Requested-With`, and an `Origin`/`Referer` matching the explicit `CORS_ORIGINS` allowlist (`allow_credentials=True`, `allow_headers=["Content-Type", "X-Requested-With"]`).
+  - API responses include `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`.
+  - Frontend keeps the LiveKit token in memory only (no `localStorage`, `sessionStorage`, or `dangerouslySetInnerHTML`), renders transcript/menu text as plain text, and sets a strict CSP (`script-src 'self'`, no inline scripts, `connect-src` limited to API and LiveKit URLs) in `vite.config.ts` and `index.html`.
+- **Abuse limits & budgets (`backend/app/security.py`, `agent/limits.py`):**
+  - Sliding-window rate limiters (per-IP & per-email login brute-force protection, registration, and LiveKit token requests returning `429` + `Retry-After`), concurrent session store (global `20`, per-user `2`), and per-user daily token budgets are backed by Redis. In `APP_ENV=dev`, Redis errors fall back to in-memory; in non-dev, login, registration, and session creation **fail closed** (`503`).
+  - `SESSION_CREATION_HOURLY_LIMIT_PER_IP` defaults to `60` (raised from `15` to avoid blocking shared mobile CGNAT/NAT addresses).
+  - Concurrent slots are released on disconnect (`/api/livekit/release`, `/api/livekit/internal/release`) and expire by TTL (`livekit_token_ttl_seconds + max_session_duration_seconds`).
+  - The voice agent enforces max session duration (`900s`), idle timeout (`120s`), turns-per-minute (`12`), per-turn history (`12` turns) and `max_completion_tokens` (`300`), per-session token budget (`16000`), and per-user daily token budget (`100000`), speaking a pre-written closing line and disconnecting cleanly on limit hit without retrying daily-limit `429`s.
+- **Key rotation (`backend/app/swiggy_auth/token_store.py`):** `TOKEN_ENCRYPTION_KEYS` configures `MultiFernet` (first key encrypts, all keys decrypt), with `reencrypt_stored_swiggy_tokens` to rotate stored `swiggy_tokens` rows. Non-dev startup fails closed if `SESSION_SECRETS`, `TOKEN_ENCRYPTION_KEYS`, or default Postgres/LiveKit credentials are missing or unsafe.
+- **Logging, retention & privacy (`backend/app/logging_config.py`, `agent/latency.py`):** A `RedactingFilter` masks phone numbers, emails, long digit strings, address-like fragments, passwords, tokens, and cookies; `httpx` stays at `WARNING`; latency logs record timings only. Transcripts are not stored by default (`TRANSCRIPT_RETENTION_DAYS=0`). The frontend shows a privacy & consent notice before starting the microphone.
+- **Delete my data (`DELETE /api/auth/me`):** Password-verified endpoint that deletes the user's rows across `users`, `preferences`, `orders`, `order_items`, `swiggy_tokens`, and `dish_embeddings`, clears their Redis keys, and clears the session cookie.
+- **Docker hardening (`docker-compose.yml`, `.env.example`):** All published ports bind to `127.0.0.1`, images are pinned by digest (no `:latest`), Postgres and LiveKit credentials are read from `.env`, and Redis is password-protected (`--requirepass`). Replace all `.env.example` dev credentials before any real deployment.
 - **Confirmation gate & data-message binding (`agent/gate.py`, `agent/agent.py`):** Confirm tokens are single-use, expire after a short TTL, and are bound to `(user_id, session_id, cart_summary_hash)`. Any cart change invalidates the token. The agent ignores `data_received` packets whose `participant.identity` does not match the dispatched `user_id`. `place_order` requires an `idempotency_key`.
 - **Still open:**
-  - **Real login** (replacing the unverified dev session endpoint).
-  - **Per-user caps** keyed on the authenticated user id.
-  - **Redis-backed rate limiter and concurrent-session store** for multi-worker deployments.
-  - **Verify concurrent-session slots are released on disconnect**, with a TTL for abandoned ones.
-  - **Tune the per-IP hourly session cap** for shared mobile NAT addresses.
+  - Email verification, password reset, MFA, OAuth login, and account lockout notifications.
+  - Data export endpoint.
+  - Full privacy policy and DPDP Act review.
+  - Real MCP tool-description pinning and taste/order storage design.
+  - Deployment hardening, monitoring, and alerts in M6.
 
 ### Prompt injection defenses
 

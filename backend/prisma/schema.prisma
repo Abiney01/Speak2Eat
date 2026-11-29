@@ -13,6 +13,9 @@ datasource db {
 
 model User {
   id             Int             @id @default(autoincrement())
+  email          String          @unique @db.VarChar(320)
+  passwordHash   String          @map("password_hash")
+  sessionVersion Int             @default(1) @map("session_version")
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   preference     Preference?
   orders         Order[]
