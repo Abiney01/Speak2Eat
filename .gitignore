@@ -1,0 +1,28 @@
+# Environment
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+
+# Models & local audio recordings
+models/
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.flac
+
+# OS / Editor
+.DS_Store
+Thumbs.db

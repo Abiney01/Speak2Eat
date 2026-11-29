@@ -1,0 +1,23 @@
+[project]
+name = "agent"
+version = "0.1.0"
+description = "Speak2Eat LiveKit voice agent"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.29.0",
+    "livekit-agents[openai,silero]~=1.8",
+    "mcp>=2.3.0",
+    "python-dotenv>=1.2.4",
+]
+
+[dependency-groups]
+dev = [
+    "jiwer>=4.0.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "function"
