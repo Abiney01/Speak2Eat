@@ -5,20 +5,24 @@ import { defineConfig } from 'vite'
 const apiUrl = process.env.VITE_API_BASE_URL || 'http://localhost:8000'
 const livekitUrl = process.env.VITE_LIVEKIT_URL || 'ws://localhost:7880'
 
-const cspDirectives = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com",
-  "img-src 'self' data:",
-  `connect-src 'self' ${apiUrl} ${livekitUrl} http://127.0.0.1:8000 ws://127.0.0.1:7880`,
-  "object-src 'none'",
-  "base-uri 'self'",
-  "frame-ancestors 'none'",
-].join('; ')
+// @vitejs/plugin-react injects an inline Refresh preamble only during `vite dev`.
+const viteDevPreambleHash = "'sha256-Z2/iFzh9VMlVkEOar1f/oSHWwQk3ve1qk/C2WdsC4Xk='"
 
-const securityHeaders = {
-  'Content-Security-Policy': cspDirectives,
+function buildCsp(scriptSrc: string): string {
+  return [
+    "default-src 'self'",
+    `script-src ${scriptSrc}`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data:",
+    `connect-src 'self' ${apiUrl} ${livekitUrl} http://127.0.0.1:8000 ws://127.0.0.1:7880`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ')
+}
+
+const baseSecurityHeaders = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
@@ -28,9 +32,15 @@ const securityHeaders = {
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    headers: securityHeaders,
+    headers: {
+      ...baseSecurityHeaders,
+      'Content-Security-Policy': buildCsp(`'self' ${viteDevPreambleHash}`),
+    },
   },
   preview: {
-    headers: securityHeaders,
+    headers: {
+      ...baseSecurityHeaders,
+      'Content-Security-Policy': buildCsp("'self'"),
+    },
   },
 })
