@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Participant,
@@ -10,14 +11,8 @@ import {
 } from "livekit-client";
 import {
   ApiError,
-  deleteMyData,
-  fetchCurrentUser,
   fetchLiveKitToken,
-  loginUser,
-  logoutUser,
-  registerUser,
   releaseLiveKitSession,
-  type AuthUser,
 } from "./api";
 import {
   PlateIndicator,
@@ -27,6 +22,12 @@ import {
   TranscriptList,
   type TranscriptEntry,
 } from "./components/TranscriptList";
+import {
+  CURRENT_USER_QUERY_KEY,
+  useCurrentUser,
+  useDeleteAccount,
+  useLogout,
+} from "./hooks/useAuth";
 
 function stopAndCleanupRoom(
   room: Room | null,
@@ -46,17 +47,14 @@ function stopAndCleanupRoom(
 }
 
 export function App() {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [authMode, setAuthMode] = useState<"login" | "register">("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [authSubmitting, setAuthSubmitting] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const { data: user } = useCurrentUser();
+  const logoutMutation = useLogout();
+  const deleteAccountMutation = useDeleteAccount();
+
   const [showDeleteForm, setShowDeleteForm] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
   const [voiceState, setVoiceState] = useState<VoiceState>("disconnected");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -64,7 +62,6 @@ export function App() {
 
   const isUnmountedRef = useRef(false);
   const isConnectingRef = useRef(false);
-  const authCheckedRef = useRef(false);
   const roomRef = useRef<Room | null>(null);
   const roomNameRef = useRef<string | null>(null);
   const audioContainerRef = useRef<HTMLDivElement | null>(null);
@@ -72,23 +69,6 @@ export function App() {
   useEffect(() => {
     isUnmountedRef.current = false;
     const audioContainer = audioContainerRef.current;
-
-    if (!authCheckedRef.current) {
-      authCheckedRef.current = true;
-      void fetchCurrentUser()
-        .then((currentUser) => {
-          if (!isUnmountedRef.current) {
-            setUser(currentUser);
-            setAuthLoading(false);
-          }
-        })
-        .catch(() => {
-          if (!isUnmountedRef.current) {
-            setUser(null);
-            setAuthLoading(false);
-          }
-        });
-    }
 
     return () => {
       isUnmountedRef.current = true;
@@ -269,9 +249,8 @@ export function App() {
       }
       if (!isUnmountedRef.current) {
         if (err instanceof ApiError && err.status === 401) {
-          setUser(null);
           setVoiceState("disconnected");
-          setAuthError("Please sign in to start a voice session.");
+          void queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
           return;
         }
         setVoiceState("error");
@@ -280,60 +259,27 @@ export function App() {
         );
       }
     }
-  }, [upsertTranscript]);
-
-  const handleAuthSubmit = useCallback(
-    async (e: FormEvent<HTMLFormElement>) => {
-      e.preventDefault();
-      if (authSubmitting) return;
-      setAuthSubmitting(true);
-      setAuthError(null);
-      try {
-        const authenticated =
-          authMode === "register"
-            ? await registerUser(email, password)
-            : await loginUser(email, password);
-        if (!isUnmountedRef.current) {
-          setUser(authenticated);
-          setPassword("");
-        }
-      } catch (err) {
-        if (!isUnmountedRef.current) {
-          setAuthError(
-            err instanceof Error ? err.message : "Authentication failed",
-          );
-        }
-      } finally {
-        if (!isUnmountedRef.current) {
-          setAuthSubmitting(false);
-        }
-      }
-    },
-    [authMode, authSubmitting, email, password],
-  );
+  }, [queryClient, upsertTranscript]);
 
   const handleLogout = useCallback(async () => {
     handleDisconnect();
-    await logoutUser();
+    await logoutMutation.mutateAsync();
     if (!isUnmountedRef.current) {
-      setUser(null);
       setTranscript([]);
       setErrorMessage(null);
       setShowDeleteForm(false);
     }
-  }, [handleDisconnect]);
+  }, [handleDisconnect, logoutMutation]);
 
   const handleDeleteAccount = useCallback(
     async (e: FormEvent<HTMLFormElement>) => {
       e.preventDefault();
-      if (deleteSubmitting) return;
-      setDeleteSubmitting(true);
+      if (deleteAccountMutation.isPending) return;
       setDeleteError(null);
       try {
-        await deleteMyData(deletePassword);
+        await deleteAccountMutation.mutateAsync(deletePassword);
         handleDisconnect();
         if (!isUnmountedRef.current) {
-          setUser(null);
           setTranscript([]);
           setErrorMessage(null);
           setDeletePassword("");
@@ -345,13 +291,9 @@ export function App() {
             err instanceof Error ? err.message : "Unable to delete account data.",
           );
         }
-      } finally {
-        if (!isUnmountedRef.current) {
-          setDeleteSubmitting(false);
-        }
       }
     },
-    [deletePassword, deleteSubmitting, handleDisconnect],
+    [deleteAccountMutation, deletePassword, handleDisconnect],
   );
 
   const isActive = voiceState === "listening" || voiceState === "speaking";
@@ -396,163 +338,88 @@ export function App() {
           </div>
         </header>
 
-        {authLoading ? (
-          <p className="py-8 text-center text-sm text-ink-soft">Checking session...</p>
-        ) : !user ? (
-          <section
-            aria-label="Account sign in"
-            className="mx-auto w-full max-w-sm rounded-2xl border border-line bg-surface p-6"
-          >
-            <h2 className="mb-4 text-lg font-semibold">
-              {authMode === "login" ? "Sign in" : "Create account"}
-            </h2>
-            <form onSubmit={(e) => void handleAuthSubmit(e)} className="flex flex-col gap-4">
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="text-ink-soft">Email</span>
-                <input
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="rounded-lg border border-line bg-bg px-3 py-2 text-base text-ink focus:border-ink focus:outline-none"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="text-ink-soft">
-                  Password{authMode === "register" ? " (10+ characters)" : ""}
-                </span>
+        <>
+          {showDeleteForm && (
+            <section
+              aria-label="Delete account data"
+              className="mx-auto w-full max-w-md rounded-2xl border border-line bg-surface p-4"
+            >
+              <p className="mb-3 text-sm text-ink-soft">
+                Enter your password to permanently delete your account,
+                preferences, order history, and tokens.
+              </p>
+              <form
+                onSubmit={(e) => void handleDeleteAccount(e)}
+                className="flex flex-col gap-3 sm:flex-row sm:items-center"
+              >
                 <input
                   type="password"
                   required
-                  minLength={authMode === "register" ? 10 : 1}
-                  maxLength={128}
-                  autoComplete={
-                    authMode === "register" ? "new-password" : "current-password"
-                  }
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="rounded-lg border border-line bg-bg px-3 py-2 text-base text-ink focus:border-ink focus:outline-none"
+                  placeholder="Current password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  className="flex-1 rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-ink focus:outline-none"
                 />
-              </label>
-
-              {authError && (
-                <p role="alert" className="rounded-lg bg-alert-soft px-3 py-2 text-sm text-alert">
-                  {authError}
+                <button
+                  type="submit"
+                  disabled={deleteAccountMutation.isPending}
+                  className="rounded-lg bg-alert-soft px-4 py-2 text-sm font-medium text-alert disabled:opacity-50"
+                >
+                  {deleteAccountMutation.isPending ? "Deleting..." : "Confirm delete"}
+                </button>
+              </form>
+              {deleteError && (
+                <p role="alert" className="mt-2 text-sm text-alert">
+                  {deleteError}
                 </p>
               )}
+            </section>
+          )}
 
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                className="min-h-11 rounded-full bg-go px-6 text-base font-medium text-go-ink transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                {authSubmitting
-                  ? "Please wait..."
-                  : authMode === "login"
-                    ? "Sign in"
-                    : "Create account"}
-              </button>
-            </form>
+          <div className="flex flex-col items-center gap-6 py-4">
+            <PlateIndicator state={voiceState} />
 
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode((m) => (m === "login" ? "register" : "login"));
-                setAuthError(null);
-              }}
-              className="mt-4 text-sm text-ink-soft underline hover:text-ink"
-            >
-              {authMode === "login"
-                ? "Need an account? Create one"
-                : "Already have an account? Sign in"}
-            </button>
-          </section>
-        ) : (
-          <>
-            {showDeleteForm && (
-              <section
-                aria-label="Delete account data"
-                className="mx-auto w-full max-w-md rounded-2xl border border-line bg-surface p-4"
-              >
-                <p className="mb-3 text-sm text-ink-soft">
-                  Enter your password to permanently delete your account,
-                  preferences, order history, and tokens.
-                </p>
-                <form
-                  onSubmit={(e) => void handleDeleteAccount(e)}
-                  className="flex flex-col gap-3 sm:flex-row sm:items-center"
+            <div className="flex flex-col items-center gap-3">
+              {!isActive ? (
+                <button
+                  type="button"
+                  onClick={() => void handleConnect()}
+                  disabled={isConnecting}
+                  className="min-h-14 rounded-full bg-go px-8 text-base font-medium text-go-ink transition-opacity duration-150 ease-out hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-50"
                 >
-                  <input
-                    type="password"
-                    required
-                    placeholder="Current password"
-                    value={deletePassword}
-                    onChange={(e) => setDeletePassword(e.target.value)}
-                    className="flex-1 rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink focus:border-ink focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={deleteSubmitting}
-                    className="rounded-lg bg-alert-soft px-4 py-2 text-sm font-medium text-alert disabled:opacity-50"
-                  >
-                    {deleteSubmitting ? "Deleting..." : "Confirm delete"}
-                  </button>
-                </form>
-                {deleteError && (
-                  <p role="alert" className="mt-2 text-sm text-alert">
-                    {deleteError}
-                  </p>
-                )}
-              </section>
-            )}
-
-            <div className="flex flex-col items-center gap-6 py-4">
-              <PlateIndicator state={voiceState} />
-
-              <div className="flex flex-col items-center gap-3">
-                {!isActive ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleConnect()}
-                    disabled={isConnecting}
-                    className="min-h-14 rounded-full bg-go px-8 text-base font-medium text-go-ink transition-opacity duration-150 ease-out hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-50"
-                  >
-                    {isConnecting ? "Connecting" : "Start voice session"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleDisconnect}
-                    className="min-h-14 rounded-full border border-line bg-surface px-8 text-base font-medium text-ink transition-colors duration-150 ease-out hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-                  >
-                    End session
-                  </button>
-                )}
-
-                <p className="max-w-md text-center text-sm text-ink-soft">
-                  Privacy notice: hosted speech-to-text sends your voice to
-                  OpenAI during a session. Speak2Eat stores your account email,
-                  preferences, and orders until you delete them (transcripts are
-                  not stored by default). Use &ldquo;Delete data&rdquo; above to
-                  erase all stored data at any time.
-                </p>
-              </div>
-
-              {errorMessage && (
-                <p
-                  role="alert"
-                  className="rounded-xl bg-alert-soft px-4 py-3 text-sm text-alert"
+                  {isConnecting ? "Connecting" : "Start voice session"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleDisconnect}
+                  className="min-h-14 rounded-full border border-line bg-surface px-8 text-base font-medium text-ink transition-colors duration-150 ease-out hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                 >
-                  {errorMessage}
-                </p>
+                  End session
+                </button>
               )}
+
+              <p className="max-w-md text-center text-sm text-ink-soft">
+                Privacy notice: hosted speech-to-text sends your voice to
+                OpenAI during a session. Speak2Eat stores your account email,
+                preferences, and orders until you delete them (transcripts are
+                not stored by default). Use &ldquo;Delete data&rdquo; above to
+                erase all stored data at any time.
+              </p>
             </div>
 
-            <TranscriptList entries={transcript} />
-          </>
-        )}
+            {errorMessage && (
+              <p
+                role="alert"
+                className="rounded-xl bg-alert-soft px-4 py-3 text-sm text-alert"
+              >
+                {errorMessage}
+              </p>
+            )}
+          </div>
+
+          <TranscriptList entries={transcript} />
+        </>
 
         <div ref={audioContainerRef} className="hidden" />
       </main>

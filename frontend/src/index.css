@@ -55,3 +55,31 @@ html {
   color: var(--ink);
   font-family: var(--font-sans);
 }
+
+[data-theme="light"] {
+  --bg: #F6F7F4;
+  --surface: #FFFFFF;
+  --ink: #16382B;
+  --ink-soft: #4F6258;
+  --line: #DDE3DC;
+  --live: #E3A008;
+  --live-ink: #16382B;
+  --go: #16382B;
+  --go-ink: #F6F7F4;
+  --alert: #B8361F;
+  --alert-soft: #F8E7E3;
+}
+
+[data-theme="dark"] {
+  --bg: #0E1A14;
+  --surface: #15251D;
+  --ink: #EAF0E9;
+  --ink-soft: #9DB0A3;
+  --line: #25382E;
+  --live: #F0B429;
+  --live-ink: #0E1A14;
+  --go: #8FD5AE;
+  --go-ink: #0E1A14;
+  --alert: #F08A75;
+  --alert-soft: #2E1C17;
+}
