@@ -20,6 +20,22 @@ export interface LiveKitTokenResponse {
   identity: string;
 }
 
+export type OperatorProvider = "SWIGGY" | "ZOMATO";
+
+export interface OperatorStatus {
+  provider: OperatorProvider;
+  label: string;
+  connected: boolean;
+  mode: string;
+}
+
+export interface UserProfile {
+  user_id: string;
+  email: string;
+  name: string | null;
+  phone: string | null;
+}
+
 export class ApiError extends Error {
   status: number;
 
@@ -156,4 +172,78 @@ export async function releaseLiveKitSession(room: string): Promise<void> {
   } catch {
     // Best-effort slot release; server TTL also expires abandoned slots.
   }
+}
+
+export async function fetchOperators(): Promise<OperatorStatus[]> {
+  const response = await fetch(`${API_BASE_URL}/api/operators`, {
+    method: "GET",
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    throw new ApiError(
+      await readErrorMessage(response, "Unable to load operators."),
+      response.status,
+    );
+  }
+  return (await response.json()) as OperatorStatus[];
+}
+
+export async function connectOperator(
+  provider: OperatorProvider,
+  credential: string,
+): Promise<OperatorStatus> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/operators/${encodeURIComponent(provider)}/connect`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: JSON_CSRF_HEADERS,
+      body: JSON.stringify({ credential }),
+    },
+  );
+
+  if (!response.ok) {
+    throw new ApiError(
+      await readErrorMessage(response, "Unable to connect operator."),
+      response.status,
+    );
+  }
+  return (await response.json()) as OperatorStatus;
+}
+
+export async function disconnectOperator(
+  provider: OperatorProvider,
+): Promise<OperatorStatus> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/operators/${encodeURIComponent(provider)}/connect`,
+    {
+      method: "DELETE",
+      credentials: "include",
+      headers: JSON_CSRF_HEADERS,
+    },
+  );
+
+  if (!response.ok) {
+    throw new ApiError(
+      await readErrorMessage(response, "Unable to disconnect operator."),
+      response.status,
+    );
+  }
+  return (await response.json()) as OperatorStatus;
+}
+
+export async function fetchProfile(): Promise<UserProfile> {
+  const response = await fetch(`${API_BASE_URL}/api/me/profile`, {
+    method: "GET",
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    throw new ApiError(
+      await readErrorMessage(response, "Unable to load profile."),
+      response.status,
+    );
+  }
+  return (await response.json()) as UserProfile;
 }

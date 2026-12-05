@@ -22,12 +22,17 @@ import {
   TranscriptList,
   type TranscriptEntry,
 } from "./components/TranscriptList";
+import { UserMenu } from "./components/UserMenu";
+import { Skeleton } from "./components/ui";
 import {
   CURRENT_USER_QUERY_KEY,
   useCurrentUser,
   useDeleteAccount,
   useLogout,
 } from "./hooks/useAuth";
+import { useOperator } from "./hooks/useOperators";
+import { useProfile } from "./hooks/useProfile";
+import { OperatorPage } from "./pages/OperatorPage";
 
 function stopAndCleanupRoom(
   room: Room | null,
@@ -49,9 +54,12 @@ function stopAndCleanupRoom(
 export function App() {
   const queryClient = useQueryClient();
   const { data: user } = useCurrentUser();
+  const { data: profile } = useProfile();
+  const { selectedOperator, isLoading: isOperatorLoading } = useOperator();
   const logoutMutation = useLogout();
   const deleteAccountMutation = useDeleteAccount();
 
+  const [showOperatorPicker, setShowOperatorPicker] = useState(false);
   const [showDeleteForm, setShowDeleteForm] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -299,6 +307,26 @@ export function App() {
   const isActive = voiceState === "listening" || voiceState === "speaking";
   const isConnecting = voiceState === "connecting";
 
+  if (isOperatorLoading) {
+    return (
+      <main className="min-h-screen bg-bg text-ink flex items-center justify-center px-4">
+        <div className="w-full max-w-md space-y-3">
+          <Skeleton label="Loading food apps" className="h-8 w-44" />
+          <Skeleton className="h-44 w-full rounded-panel" />
+        </div>
+      </main>
+    );
+  }
+
+  if (!selectedOperator || showOperatorPicker) {
+    return (
+      <OperatorPage
+        onContinue={() => setShowOperatorPicker(false)}
+        onBack={selectedOperator ? () => setShowOperatorPicker(false) : undefined}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-bg text-ink">
       <div className="bg-alert-soft px-4 py-2 text-center text-sm text-alert">
@@ -312,26 +340,16 @@ export function App() {
           </h1>
           <div className="flex items-center gap-3 text-sm text-ink-soft">
             {user ? (
-              <>
-                <span>{user.email}</span>
-                <button
-                  type="button"
-                  onClick={() => void handleLogout()}
-                  className="rounded-lg border border-line bg-surface px-3 py-1 text-ink transition-colors hover:border-ink"
-                >
-                  Sign out
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowDeleteForm((v) => !v);
-                    setDeleteError(null);
-                  }}
-                  className="rounded-lg border border-line bg-surface px-3 py-1 text-alert transition-colors hover:border-alert"
-                >
-                  Delete data
-                </button>
-              </>
+              <UserMenu
+                displayName={profile?.name ?? user.email}
+                operatorLabel={selectedOperator.label}
+                onSwitchOperator={() => setShowOperatorPicker(true)}
+                onLogout={() => void handleLogout()}
+                onToggleDeleteForm={() => {
+                  setShowDeleteForm((v) => !v);
+                  setDeleteError(null);
+                }}
+              />
             ) : (
               <span>Voice preview</span>
             )}
