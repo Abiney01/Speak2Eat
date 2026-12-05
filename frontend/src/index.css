@@ -48,6 +48,8 @@
   --radius-field: 10px;
   --radius-panel: 20px;
   --radius-pill: 999px;
+
+  --container-page: 1120px;
 }
 
 html {

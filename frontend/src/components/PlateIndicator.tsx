@@ -2,6 +2,7 @@ export type VoiceState =
   | "disconnected"
   | "connecting"
   | "listening"
+  | "thinking"
   | "speaking"
   | "error";
 
@@ -13,6 +14,7 @@ const STATE_LABEL: Record<VoiceState, string> = {
   disconnected: "Tap to start",
   connecting: "Connecting",
   listening: "Listening",
+  thinking: "Thinking",
   speaking: "Speaking",
   error: "Needs attention",
 };
@@ -23,9 +25,11 @@ export function PlateIndicator({ state }: PlateIndicatorProps) {
       ? "border-ink/40"
       : state === "connecting"
         ? "border-dashed border-ink motion-safe:animate-spin"
-        : state === "error"
-          ? "border-alert"
-          : "border-ink";
+        : state === "thinking"
+          ? "border-ink/25 border-t-ink motion-safe:animate-spin"
+          : state === "error"
+            ? "border-alert"
+            : "border-ink";
 
   const innerClass =
     state === "listening"

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { OperatorProvider } from "../api";
+import { AppShell } from "../components/AppShell";
 import { ConnectStep } from "../components/ConnectStep";
 import { OperatorCard } from "../components/OperatorCard";
 import { Banner, Button, Skeleton } from "../components/ui";
@@ -92,25 +93,26 @@ export function OperatorPage({ onContinue, onBack }: OperatorPageProps) {
     }
   };
 
-  return (
-    <div className="min-h-screen bg-bg text-ink">
-      <div className="bg-alert-soft px-4 py-2 text-center text-sm text-alert">
+  const practiceBanner = (
+    <div className="mx-auto max-w-page px-4 pt-3 sm:px-8">
+      <Banner variant="alert">
         Practice mode. Orders are not sent to Swiggy.
-      </div>
+      </Banner>
+    </div>
+  );
 
-      <main className="mx-auto flex max-w-[1120px] flex-col gap-8 px-4 py-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-8">
-        <header className="flex items-baseline justify-between gap-4">
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-            Speak2Eat
-          </h1>
-          {onBack && (
-            <Button variant="ghost" size="sm" onClick={onBack}>
-              Back to session
-            </Button>
-          )}
-        </header>
-
-        <section className="flex flex-col gap-2">
+  return (
+    <AppShell
+      banner={practiceBanner}
+      right={
+        onBack ? (
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            Back to session
+          </Button>
+        ) : undefined
+      }
+    >
+      <section className="flex flex-col gap-2">
           <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
             Choose your food app
           </h2>
@@ -163,7 +165,6 @@ export function OperatorPage({ onContinue, onBack }: OperatorPageProps) {
           onClose={handleCloseConnect}
           onSubmit={handleConnectSubmit}
         />
-      </main>
-    </div>
+    </AppShell>
   );
 }

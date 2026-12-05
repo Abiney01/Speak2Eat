@@ -44,6 +44,7 @@ describe("Screen B: OperatorPage and App operator flows", () => {
       name: "Asha",
       phone: null,
     });
+    vi.spyOn(api, "fetchAddresses").mockResolvedValue([]);
   });
 
   it("runs the first-time flow through ConnectStep to Home and shows Zomato practice-only copy", async () => {
