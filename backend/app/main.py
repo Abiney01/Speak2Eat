@@ -9,6 +9,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.auth import _get_signing_secret
 from app.api.auth import router as auth_router
 from app.api.livekit import router as livekit_router
+from app.api.me import router as me_router
+from app.api.operators import router as operators_router
+from app.api.orders import router as orders_router
 from app.db.session import disconnect_db
 from app.logging_config import configure_logging
 from app.settings import settings
@@ -61,12 +64,15 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-Requested-With"],
 )
 
 app.include_router(auth_router)
 app.include_router(livekit_router)
+app.include_router(me_router)
+app.include_router(operators_router)
+app.include_router(orders_router)
 
 
 @app.get("/health")

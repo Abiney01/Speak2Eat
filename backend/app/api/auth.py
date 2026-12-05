@@ -10,6 +10,11 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
 
+from app.db.account_repositories import (
+    get_address_repository,
+    get_order_repository,
+    get_provider_connection_repository,
+)
 from app.db.repositories import DuplicateEmailError, get_user_repository
 from app.security import (
     clear_user_redis_keys,
@@ -394,6 +399,9 @@ async def delete_my_data(
             detail="Invalid password",
         ) from exc
 
+    await get_address_repository().delete_by_user(user.id)
+    await get_provider_connection_repository().delete_by_user(user.id)
+    await get_order_repository().delete_by_user(user.id)
     await repo.delete_user_data(user.id)
     clear_user_redis_keys(current.user_id, user.email)
 

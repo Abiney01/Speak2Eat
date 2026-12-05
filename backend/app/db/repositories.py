@@ -16,6 +16,8 @@ class UserRecord:
     email: str
     password_hash: str
     session_version: int
+    name: str | None = None
+    phone: str | None = None
 
 
 class DuplicateEmailError(Exception):
@@ -45,6 +47,18 @@ class UserRepository(Protocol):
         """Increment session_version to invalidate existing session cookies."""
         ...
 
+    async def update_profile(
+        self,
+        user_id: int,
+        *,
+        name: str | None,
+        phone: str | None,
+        update_name: bool = False,
+        update_phone: bool = False,
+    ) -> UserRecord | None:
+        """Update optional profile fields for user_id."""
+        ...
+
     async def delete_user_data(self, user_id: int) -> None:
         """Delete the user and all associated rows across all user-owned tables."""
         ...
@@ -63,6 +77,8 @@ class PrismaUserRepository:
             email=row.email,
             password_hash=row.passwordHash,
             session_version=row.sessionVersion,
+            name=row.name,
+            phone=row.phone,
         )
 
     async def get_by_id(self, user_id: int) -> UserRecord | None:
@@ -75,6 +91,8 @@ class PrismaUserRepository:
             email=row.email,
             password_hash=row.passwordHash,
             session_version=row.sessionVersion,
+            name=row.name,
+            phone=row.phone,
         )
 
     async def create_user(self, email: str, password_hash: str) -> UserRecord:
@@ -111,6 +129,35 @@ class PrismaUserRepository:
         )
         return row.sessionVersion if row is not None else 0
 
+    async def update_profile(
+        self,
+        user_id: int,
+        *,
+        name: str | None,
+        phone: str | None,
+        update_name: bool = False,
+        update_phone: bool = False,
+    ) -> UserRecord | None:
+        await ensure_db_connected()
+        data: dict[str, str | None] = {}
+        if update_name:
+            data["name"] = name
+        if update_phone:
+            data["phone"] = phone
+        if not data:
+            return await self.get_by_id(user_id)
+        row = await db.user.update(where={"id": user_id}, data=data)
+        if row is None:
+            return None
+        return UserRecord(
+            id=row.id,
+            email=row.email,
+            password_hash=row.passwordHash,
+            session_version=row.sessionVersion,
+            name=row.name,
+            phone=row.phone,
+        )
+
     async def delete_user_data(self, user_id: int) -> None:
         await ensure_db_connected()
         orders = await db.order.find_many(where={"userId": user_id})
@@ -118,8 +165,9 @@ class PrismaUserRepository:
         if order_ids:
             await db.orderitem.delete_many(where={"orderId": {"in": order_ids}})
         await db.order.delete_many(where={"userId": user_id})
+        await db.address.delete_many(where={"userId": user_id})
         await db.preference.delete_many(where={"userId": user_id})
-        await db.swiggytoken.delete_many(where={"userId": user_id})
+        await db.providerconnection.delete_many(where={"userId": user_id})
         await db.dishembedding.delete_many(where={"userId": user_id})
         await db.user.delete_many(where={"id": user_id})
 
@@ -165,6 +213,24 @@ class InMemoryUserRepository:
             return 0
         rec.session_version += 1
         return rec.session_version
+
+    async def update_profile(
+        self,
+        user_id: int,
+        *,
+        name: str | None,
+        phone: str | None,
+        update_name: bool = False,
+        update_phone: bool = False,
+    ) -> UserRecord | None:
+        rec = self._users_by_id.get(user_id)
+        if rec is None:
+            return None
+        if update_name:
+            rec.name = name
+        if update_phone:
+            rec.phone = phone
+        return rec
 
     async def delete_user_data(self, user_id: int) -> None:
         rec = self._users_by_id.pop(user_id, None)

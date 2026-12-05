@@ -49,24 +49,24 @@ def rotate_token(ciphertext: str, keys: list[str] | None = None) -> str:
     return mf.rotate(ciphertext.encode("utf-8")).decode("utf-8")
 
 
-async def reencrypt_stored_swiggy_tokens(keys: list[str] | None = None) -> int:
-    """Re-encrypt all stored swiggy_tokens rows to the newest key. Returns updated count."""
+async def reencrypt_stored_provider_tokens(keys: list[str] | None = None) -> int:
+    """Re-encrypt all stored provider_connections rows to the newest key. Returns updated count."""
     await ensure_db_connected()
     mf = get_multi_fernet(keys)
-    rows = await db.swiggytoken.find_many()
+    rows = await db.providerconnection.find_many()
     updated = 0
     for row in rows:
         rotated = mf.rotate(row.encryptedToken.encode("utf-8")).decode("utf-8")
         if rotated != row.encryptedToken:
-            await db.swiggytoken.update(
-                where={"userId": row.userId},
+            await db.providerconnection.update(
+                where={"id": row.id},
                 data={"encryptedToken": rotated},
             )
             updated += 1
-    logger.info("Re-encrypted %d swiggy_tokens rows to the primary key.", updated)
+    logger.info("Re-encrypted %d provider_connections rows to the primary key.", updated)
     return updated
 
 
 if __name__ == "__main__":
-    count = asyncio.run(reencrypt_stored_swiggy_tokens())
-    print(f"Rotated {count} swiggy_tokens row(s).")
+    count = asyncio.run(reencrypt_stored_provider_tokens())
+    print(f"Rotated {count} provider_connections row(s).")

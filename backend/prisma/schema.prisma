@@ -11,18 +11,42 @@ datasource db {
   extensions = [vector]
 }
 
+enum Provider {
+  SWIGGY
+  ZOMATO
+}
+
 model User {
-  id             Int             @id @default(autoincrement())
-  email          String          @unique @db.VarChar(320)
-  passwordHash   String          @map("password_hash")
-  sessionVersion Int             @default(1) @map("session_version")
-  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
-  preference     Preference?
-  orders         Order[]
-  swiggyToken    SwiggyToken?
-  dishEmbeddings DishEmbedding[]
+  id                  Int                  @id @default(autoincrement())
+  email               String               @unique @db.VarChar(320)
+  name                String?              @db.VarChar(120)
+  phone               String?              @db.VarChar(20)
+  passwordHash        String               @map("password_hash")
+  sessionVersion      Int                  @default(1) @map("session_version")
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  preference          Preference?
+  addresses           Address[]
+  orders              Order[]
+  providerConnections ProviderConnection[]
+  dishEmbeddings      DishEmbedding[]
 
   @@map("users")
+}
+
+model Address {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  label     String   @db.VarChar(64)
+  line1     String   @db.VarChar(255)
+  line2     String?  @db.VarChar(255)
+  city      String   @db.VarChar(100)
+  pincode   String   @db.VarChar(10)
+  isDefault Boolean  @default(false) @map("is_default")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("addresses")
 }
 
 model Preference {
@@ -38,14 +62,15 @@ model Preference {
 }
 
 model Order {
-  id             Int         @id @default(autoincrement())
-  userId         Int         @map("user_id")
-  swiggyOrderRef String?     @map("swiggy_order_ref") @db.VarChar(128)
-  status         String      @db.VarChar(32)
-  total          Decimal     @db.Decimal(10, 2)
-  placedAt       DateTime    @default(now()) @map("placed_at") @db.Timestamptz(6)
-  user           User        @relation(fields: [userId], references: [id])
-  items          OrderItem[]
+  id               Int         @id @default(autoincrement())
+  userId           Int         @map("user_id")
+  provider         Provider    @default(SWIGGY)
+  providerOrderRef String?     @map("provider_order_ref") @db.VarChar(128)
+  status           String      @db.VarChar(32)
+  total            Decimal     @db.Decimal(10, 2)
+  placedAt         DateTime    @default(now()) @map("placed_at") @db.Timestamptz(6)
+  user             User        @relation(fields: [userId], references: [id])
+  items            OrderItem[]
 
   @@map("orders")
 }
@@ -61,13 +86,18 @@ model OrderItem {
   @@map("order_items")
 }
 
-model SwiggyToken {
-  userId         Int       @id @map("user_id")
+model ProviderConnection {
+  id             Int       @id @default(autoincrement())
+  userId         Int       @map("user_id")
+  provider       Provider
   encryptedToken String    @map("encrypted_token")
   expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
+  status         String    @db.VarChar(32)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   user           User      @relation(fields: [userId], references: [id])
 
-  @@map("swiggy_tokens")
+  @@unique([userId, provider])
+  @@map("provider_connections")
 }
 
 model DishEmbedding {

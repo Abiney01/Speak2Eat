@@ -95,15 +95,15 @@ speak2eat/
 ├── backend/
 │   ├── pyproject.toml
 │   ├── prisma/
-│   │   └── schema.prisma           # 6 models + pgvector extension
+│   │   └── schema.prisma           # 7 models + Provider enum + pgvector extension
 │   ├── app/
 │   │   ├── main.py                 # FastAPI app + GET /health
 │   │   ├── settings.py             # Pydantic settings (ORDERING_ENABLED defaults to false)
 │   │   ├── security.py             # client IP extraction, rate limiter, concurrent session cap
-│   │   ├── api/                    # routes: auth.py (POST /api/auth/session), livekit.py (POST /api/livekit/token), preferences.py, orders.py
-│   │   ├── services/               # preferences.py, orders.py
-│   │   ├── db/                     # session.py (Prisma client), repositories.py
-│   │   └── swiggy_auth/            # oauth.py (OAuth 2.1 + PKCE), token_store.py (Fernet)
+│   │   ├── api/                    # routes: auth.py, livekit.py, me.py, operators.py, orders.py, preferences.py
+│   │   ├── services/               # validation.py, addresses.py, operators.py, orders.py, preferences.py
+│   │   ├── db/                     # session.py (Prisma client), repositories.py, account_repositories.py
+│   │   └── swiggy_auth/            # oauth.py (OAuth 2.1 + PKCE), token_store.py (MultiFernet)
 │   └── tests/
 │       ├── test_health.py
 │       ├── test_livekit_token.py
@@ -148,12 +148,30 @@ Defined in `backend/prisma/schema.prisma` (`postgresqlExtensions` with `vector`)
 
 | Table | Model | Key columns |
 | --- | --- | --- |
-| `users` | `User` | `id`, `created_at` |
+| `users` | `User` | `id`, `email`, `name`, `phone`, `created_at` |
+| `addresses` | `Address` | `id`, `user_id`, `label`, `line1`, `line2`, `city`, `pincode`, `is_default`, `created_at` |
 | `preferences` | `Preference` | `user_id`, `cuisines`, `spice_level`, `diet`, `budget`, `dislikes` |
-| `orders` | `Order` | `id`, `user_id`, `swiggy_order_ref`, `status`, `total`, `placed_at` |
+| `orders` | `Order` | `id`, `user_id`, `provider`, `provider_order_ref`, `status`, `total`, `placed_at` |
 | `order_items` | `OrderItem` | `id`, `order_id`, `name`, `quantity`, `price` |
-| `swiggy_tokens` | `SwiggyToken` | `user_id`, `encrypted_token`, `expires_at` |
+| `provider_connections` | `ProviderConnection` | `id`, `user_id`, `provider`, `encrypted_token`, `expires_at`, `status`, `created_at` |
 | `dish_embeddings` | `DishEmbedding` | `id`, `user_id`, `dish_name`, `embedding` (`vector(512)`) |
+
+### Backend API routes
+
+All `/api/me/*`, `/api/operators/*`, and `/api/orders` routes require an authenticated session (`get_current_user`); mutating routes also require CSRF headers (`Content-Type: application/json`, `X-Requested-With`, allowed `Origin`/`Referer`).
+
+| Method & Path | Purpose |
+| --- | --- |
+| `GET /api/me/profile` | Return the authenticated user's `user_id`, `email`, `name`, `phone` |
+| `PATCH /api/me/profile` | Update `name` and/or `phone` (control chars stripped, phone format validated) |
+| `GET /api/me/addresses` | List delivery addresses for the current user |
+| `POST /api/me/addresses` | Create an address (6-digit Indian `pincode`; enforces at most one `is_default`) |
+| `PATCH /api/me/addresses/{id}` | Update an owned address or promote it to default |
+| `DELETE /api/me/addresses/{id}` | Delete an owned address |
+| `GET /api/operators` | List supported providers (`SWIGGY`, `ZOMATO`) with `connected` status and `mode: "mock"` |
+| `POST /api/operators/{provider}/connect` | Store an encrypted mock credential (`status: "CONNECTED"`; real OAuth TODO) |
+| `DELETE /api/operators/{provider}/connect` | Disconnect the provider for the current user |
+| `GET /api/orders` | List current user's orders newest-first with `items` and `limit`/`offset` pagination |
 
 HNSW index for cosine similarity search on `dish_embeddings`:
 
@@ -387,9 +405,9 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
   - `SESSION_CREATION_HOURLY_LIMIT_PER_IP` defaults to `60` (raised from `15` to avoid blocking shared mobile CGNAT/NAT addresses).
   - Concurrent slots are released on disconnect (`/api/livekit/release`, `/api/livekit/internal/release`) and expire by TTL (`livekit_token_ttl_seconds + max_session_duration_seconds`).
   - The voice agent enforces max session duration (`900s`), idle timeout (`120s`), turns-per-minute (`12`), per-turn history (`12` turns) and `max_completion_tokens` (`300`), per-session token budget (`16000`), and per-user daily token budget (`100000`), speaking a pre-written closing line and disconnecting cleanly on limit hit without retrying daily-limit `429`s.
-- **Key rotation (`backend/app/swiggy_auth/token_store.py`):** `TOKEN_ENCRYPTION_KEYS` configures `MultiFernet` (first key encrypts, all keys decrypt), with `reencrypt_stored_swiggy_tokens` to rotate stored `swiggy_tokens` rows. Non-dev startup fails closed if `SESSION_SECRETS`, `TOKEN_ENCRYPTION_KEYS`, or default Postgres/LiveKit credentials are missing or unsafe.
+- **Key rotation (`backend/app/swiggy_auth/token_store.py`):** `TOKEN_ENCRYPTION_KEYS` configures `MultiFernet` (first key encrypts, all keys decrypt), with `reencrypt_stored_provider_tokens` to rotate stored `provider_connections` rows. Non-dev startup fails closed if `SESSION_SECRETS`, `TOKEN_ENCRYPTION_KEYS`, or default Postgres/LiveKit credentials are missing or unsafe.
 - **Logging, retention & privacy (`backend/app/logging_config.py`, `agent/latency.py`):** A `RedactingFilter` masks phone numbers, emails, long digit strings, address-like fragments, passwords, tokens, and cookies; `httpx` stays at `WARNING`; latency logs record timings only. Transcripts are not stored by default (`TRANSCRIPT_RETENTION_DAYS=0`). The frontend shows a privacy & consent notice before starting the microphone.
-- **Delete my data (`DELETE /api/auth/me`):** Password-verified endpoint that deletes the user's rows across `users`, `preferences`, `orders`, `order_items`, `swiggy_tokens`, and `dish_embeddings`, clears their Redis keys, and clears the session cookie.
+- **Delete my data (`DELETE /api/auth/me`):** Password-verified endpoint that deletes the user's rows across `users`, `addresses`, `preferences`, `orders`, `order_items`, `provider_connections`, and `dish_embeddings`, clears their Redis keys, and clears the session cookie.
 - **Docker hardening (`docker-compose.yml`, `.env.example`):** All published ports bind to `127.0.0.1`, images are pinned by digest (no `:latest`), Postgres and LiveKit credentials are read from `.env`, and Redis is password-protected (`--requirepass`). Replace all `.env.example` dev credentials before any real deployment.
 - **Confirmation gate & data-message binding (`agent/gate.py`, `agent/agent.py`):** Confirm tokens are single-use, expire after a short TTL, and are bound to `(user_id, session_id, cart_summary_hash)`. Any cart change invalidates the token. The agent ignores `data_received` packets whose `participant.identity` does not match the dispatched `user_id`. `place_order` requires an `idempotency_key`.
 - **Still open:**
