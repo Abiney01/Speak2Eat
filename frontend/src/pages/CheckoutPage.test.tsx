@@ -1,0 +1,160 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "../api";
+import type { CartState } from "../hooks/useCart";
+import type { CheckoutPayload } from "../hooks/useCheckout";
+import { CheckoutPage } from "./CheckoutPage";
+
+const CART: CartState = {
+  version: 1,
+  provider: "mock",
+  items: [{ id: "dosa-masala", name: "Masala Dosa", qty: 2, price: 14000 }],
+  subtotal: 28000,
+  fees: 3000,
+  total: 31000,
+  summary_hash: "hash-1",
+  changed_since_heard: false,
+};
+
+const CHECKOUT: CheckoutPayload = {
+  confirm_token: "tok-123",
+  session_id: "sess-1",
+  expires_at: Date.now() + 120_000,
+  summary_hash: "hash-1",
+  summary_text: "Your cart has 2 Masala Dosa, total rupees 310.",
+};
+
+function renderCheckout(
+  overrides: Partial<React.ComponentProps<typeof CheckoutPage>> = {},
+) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <CheckoutPage
+        cart={CART}
+        checkout={CHECKOUT}
+        orderResult={null}
+        isSending={false}
+        onConfirm={vi.fn().mockResolvedValue(true)}
+        onCancel={vi.fn().mockResolvedValue(true)}
+        onBackToVoice={vi.fn()}
+        {...overrides}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+describe("CheckoutPage", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(api, "fetchOperators").mockResolvedValue([
+      { provider: "SWIGGY", connected: true, mode: "mock", label: "Swiggy" },
+    ]);
+    vi.spyOn(api, "fetchAddresses").mockResolvedValue([
+      {
+        id: 1,
+        label: "Home",
+        line1: "12 MG Road",
+        line2: null,
+        city: "Bengaluru",
+        pincode: "560038",
+        is_default: true,
+        created_at: "2026-12-01T10:00:00Z",
+      },
+    ]);
+  });
+
+  it("renders summary, address, 56px Confirm button, and calls onConfirm", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn().mockResolvedValue(true);
+    renderCheckout({ onConfirm });
+
+    expect(await screen.findByText(/12 MG Road/)).toBeInTheDocument();
+    expect(screen.getByText("Masala Dosa")).toBeInTheDocument();
+    expect(screen.getByText("₹310")).toBeInTheDocument();
+    expect(screen.getByText(/Expires in/)).toBeInTheDocument();
+
+    const confirmBtn = screen.getByRole("button", { name: "Confirm order" });
+    expect(confirmBtn).toBeEnabled();
+    await user.click(confirmBtn);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Confirm when changed_since_heard or summary_hash mismatches", () => {
+    renderCheckout({
+      cart: { ...CART, summary_hash: "different-hash" },
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Confirm order" }),
+    ).toBeDisabled();
+    const alerts = screen.getAllByRole("alert");
+    expect(
+      alerts.some((el) =>
+        el.textContent?.includes("Your cart changed since I last read it out."),
+      ),
+    ).toBe(true);
+  });
+
+  it("disables Confirm and Cancel when expired", () => {
+    renderCheckout({
+      checkout: { ...CHECKOUT, expires_at: Date.now() - 1000 },
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Confirm order" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(screen.getByText("Confirmation expired")).toBeInTheDocument();
+  });
+
+  it("redirects back to voice when cart or checkout is missing", () => {
+    const onBackToVoice = vi.fn();
+    renderCheckout({ checkout: null, onBackToVoice });
+    expect(onBackToVoice).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows practice mode result and placed order reference result", () => {
+    const { rerender } = renderCheckout({
+      orderResult: {
+        status: "ordering_disabled",
+        message: "Ordering is disabled in this environment.",
+        order_ref: null,
+      },
+    });
+    expect(
+      screen.getByText("Practice mode: nothing was ordered."),
+    ).toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider
+        client={
+          new QueryClient({
+            defaultOptions: { queries: { retry: false } },
+          })
+        }
+      >
+        <CheckoutPage
+          cart={CART}
+          checkout={CHECKOUT}
+          orderResult={{
+            status: "placed",
+            message: "Order placed",
+            order_ref: "SWG-9988",
+          }}
+          isSending={false}
+          onConfirm={vi.fn().mockResolvedValue(true)}
+          onCancel={vi.fn().mockResolvedValue(true)}
+          onBackToVoice={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByText("Order reference: SWG-9988. Saved to your history."),
+    ).toBeInTheDocument();
+  });
+});

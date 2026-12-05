@@ -173,6 +173,29 @@ All `/api/me/*`, `/api/operators/*`, and `/api/orders` routes require an authent
 | `DELETE /api/operators/{provider}/connect` | Disconnect the provider for the current user |
 | `GET /api/orders` | List current user's orders newest-first with `items` and `limit`/`offset` pagination |
 
+### LiveKit data topics
+
+All data messages use `reliable=True` and `destination_identities` scoped to the authenticated participant (agent → user or user → agent only).
+
+| Topic | Direction | Payload | Notes |
+| --- | --- | --- | --- |
+| `s2e.cart` | Agent → User | `{version, provider, items:[{id,name,qty,price}], subtotal, fees, total, summary_hash, changed_since_heard}` | Money values are integer paise; built from provider cart only |
+| `s2e.status` | Agent → User | `{ordering_enabled, agent_state}` | Sent on join and on `agent_state_changed` |
+| `s2e.checkout` | Agent → User | `{confirm_token, session_id, expires_at, summary_hash, summary_text}` | Sent after `request_checkout`; `expires_at` is Unix epoch ms |
+| `s2e.confirm` | User → Agent | `{type:"confirm", confirm_token, session_id}` | Validated against sender identity, cart hash, expiry, and single-use |
+| `s2e.cancel` | User → Agent | `{type:"cancel", session_id}` | Clears active `CheckoutState` |
+| `s2e.order_result` | Agent → User | `{status, message, order_ref}` | `status` is `ordering_disabled`, `rejected`, `cancelled`, or `placed` |
+
+### Frontend screens & routes
+
+| Screen | Route / Trigger | Purpose |
+| --- | --- | --- |
+| Login | `RequireAuth` / `LoginPage` | Email + password sign-in and account registration |
+| Operator | `OperatorPage` | Select and connect food app (`Swiggy` / `Zomato` mock) |
+| Home | `/` (`App.tsx`) | Desktop 55/45 (`VoicePanel` + `CartPanel` + `OrderHistoryList`); mobile `VoicePanel` + sticky bottom bar opening `Cart` / `History` `Sheet` |
+| Checkout | `/checkout` (`CheckoutPage.tsx`) | `CheckoutSummary`, `ConfirmBar` (56px `Confirm order`, `Cancel`, expiry countdown), `CartChangedAlert`, and practice/order result; redirects to `/` if cart or checkout payload is missing |
+| UI Kit | `/_kit` (`KitPage.tsx`, dev only) | Quiet Kitchen primitive gallery |
+
 HNSW index for cosine similarity search on `dish_embeddings`:
 
 ```sql

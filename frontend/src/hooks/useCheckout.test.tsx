@@ -1,0 +1,104 @@
+import { act, renderHook } from "@testing-library/react";
+import { ParticipantKind, RoomEvent, type Room } from "livekit-client";
+import { describe, expect, it, vi } from "vitest";
+import {
+  TOPIC_CANCEL,
+  TOPIC_CHECKOUT,
+  TOPIC_CONFIRM,
+  TOPIC_ORDER_RESULT,
+  useCheckout,
+} from "./useCheckout";
+
+type DataListener = (...args: unknown[]) => void;
+
+class FakeRoom {
+  localParticipant = {
+    identity: "user-1",
+    publishData: vi.fn().mockResolvedValue(undefined),
+  };
+  remoteParticipants = new Map();
+  private listeners = new Set<DataListener>();
+
+  on(event: RoomEvent, cb: DataListener) {
+    if (event === RoomEvent.DataReceived) {
+      this.listeners.add(cb);
+    }
+  }
+
+  off(event: RoomEvent, cb: DataListener) {
+    if (event === RoomEvent.DataReceived) {
+      this.listeners.delete(cb);
+    }
+  }
+
+  emitAgentData(topic: string, payload: unknown) {
+    const encoded = new TextEncoder().encode(JSON.stringify(payload));
+    const agent = {
+      identity: "speak2eat-agent",
+      isAgent: true,
+      kind: ParticipantKind.AGENT,
+    };
+    for (const cb of this.listeners) {
+      cb(encoded, agent, undefined, topic);
+    }
+  }
+}
+
+describe("useCheckout", () => {
+  it("handles checkout -> confirm -> practice result and checkout -> cancel", async () => {
+    const room = new FakeRoom();
+    const { result } = renderHook(() => useCheckout(room as unknown as Room));
+
+    act(() => {
+      room.emitAgentData(TOPIC_CHECKOUT, {
+        confirm_token: "tok-1",
+        session_id: "sess-1",
+        expires_at: Date.now() + 120_000,
+        summary_hash: "hash-1",
+        summary_text: "Your cart has 1 Masala Dosa, total rupees 170.",
+      });
+    });
+
+    expect(result.current.checkout?.confirm_token).toBe("tok-1");
+
+    await act(async () => {
+      await result.current.sendConfirm();
+    });
+
+    const confirmCall = room.localParticipant.publishData.mock.calls.at(-1);
+    expect(confirmCall?.[1]).toEqual({
+      reliable: true,
+      destinationIdentities: ["speak2eat-agent"],
+      topic: TOPIC_CONFIRM,
+    });
+    expect(JSON.parse(new TextDecoder().decode(confirmCall?.[0] as Uint8Array))).toEqual({
+      type: "confirm",
+      confirm_token: "tok-1",
+      session_id: "sess-1",
+    });
+
+    act(() => {
+      room.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "ordering_disabled",
+        message: "Ordering is disabled in this environment.",
+        order_ref: null,
+      });
+    });
+    expect(result.current.orderResult?.status).toBe("ordering_disabled");
+
+    await act(async () => {
+      await result.current.sendCancel();
+    });
+    const cancelCall = room.localParticipant.publishData.mock.calls.at(-1);
+    expect(cancelCall?.[1]).toEqual({
+      reliable: true,
+      destinationIdentities: ["speak2eat-agent"],
+      topic: TOPIC_CANCEL,
+    });
+    expect(JSON.parse(new TextDecoder().decode(cancelCall?.[0] as Uint8Array))).toEqual({
+      type: "cancel",
+      session_id: "sess-1",
+    });
+    expect(result.current.checkout).toBeNull();
+  });
+});

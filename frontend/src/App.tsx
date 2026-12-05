@@ -1,20 +1,27 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AddressChip } from "./components/AddressChip";
 import { AppShell } from "./components/AppShell";
+import { CartPanel } from "./components/CartPanel";
+import { MobileCartBar } from "./components/MobileCartBar";
+import { OrderHistoryList } from "./components/OrderHistoryList";
+import { PracticeBanner } from "./components/PracticeBanner";
 import { UserMenu } from "./components/UserMenu";
 import { VoicePanel } from "./components/VoicePanel";
-import { Badge, Banner, Skeleton } from "./components/ui";
+import { Badge, Skeleton } from "./components/ui";
 import {
   useCurrentUser,
   useDeleteAccount,
   useLogout,
 } from "./hooks/useAuth";
+import { useCart } from "./hooks/useCart";
+import { useCheckout } from "./hooks/useCheckout";
 import { useOperator } from "./hooks/useOperators";
 import { useProfile } from "./hooks/useProfile";
 import {
   VoiceSessionProvider,
   useVoiceSession,
 } from "./hooks/useVoiceSession";
+import { CheckoutPage } from "./pages/CheckoutPage";
 import { OperatorPage } from "./pages/OperatorPage";
 
 function HomeSessionView({
@@ -28,6 +35,29 @@ function HomeSessionView({
   const logoutMutation = useLogout();
   const deleteAccountMutation = useDeleteAccount();
   const { disconnect } = useVoiceSession();
+  const cart = useCart();
+  const {
+    checkout,
+    orderResult,
+    isSending,
+    sendConfirm,
+    sendCancel,
+    clearCheckout,
+  } = useCheckout();
+  const [pathname, setPathname] = useState(() => window.location.pathname);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const navigate = useCallback((to: "/" | "/checkout") => {
+    if (window.location.pathname !== to) {
+      window.history.pushState({}, "", to);
+    }
+    setPathname(to);
+  }, []);
 
   const handleLogout = useCallback(async () => {
     disconnect();
@@ -40,14 +70,6 @@ function HomeSessionView({
       disconnect();
     },
     [deleteAccountMutation, disconnect],
-  );
-
-  const practiceBanner = (
-    <div className="mx-auto max-w-page px-4 pt-3 sm:px-8">
-      <Banner variant="alert">
-        Practice mode. Orders are not sent to Swiggy.
-      </Banner>
-    </div>
   );
 
   const headerRight =
@@ -67,23 +89,47 @@ function HomeSessionView({
       <span className="text-sm text-ink-soft">Voice preview</span>
     );
 
+  if (pathname === "/checkout") {
+    return (
+      <CheckoutPage
+        cart={cart}
+        checkout={checkout}
+        orderResult={orderResult}
+        isSending={isSending}
+        onConfirm={sendConfirm}
+        onCancel={sendCancel}
+        onBackToVoice={() => {
+          clearCheckout();
+          navigate("/");
+        }}
+      />
+    );
+  }
+
   return (
     <AppShell
-      banner={practiceBanner}
+      banner={<PracticeBanner />}
       center={user ? <AddressChip /> : undefined}
       right={headerRight}
     >
-      <VoicePanel
-        footer={
-          <p className="max-w-md text-center text-sm text-ink-soft">
-            Privacy notice: hosted speech-to-text sends your voice to OpenAI
-            during a session. Speak2Eat stores your account email, preferences,
-            and orders until you delete them (transcripts are not stored by
-            default). Use &ldquo;Delete my data&rdquo; above to erase all
-            stored data at any time.
-          </p>
-        }
-      />
+      <div className="grid grid-cols-1 gap-8 pb-20 md:grid-cols-[55fr_45fr] md:items-start md:pb-0">
+        <VoicePanel
+          footer={
+            <p className="max-w-md text-center text-sm text-ink-soft">
+              Privacy notice: hosted speech-to-text sends your voice to OpenAI
+              during a session. Speak2Eat stores your account email,
+              preferences, and orders until you delete them (transcripts are
+              not stored by default). Use &ldquo;Delete my data&rdquo; above to
+              erase all stored data at any time.
+            </p>
+          }
+        />
+        <aside className="hidden flex-col gap-6 md:flex">
+          <CartPanel cart={cart} onCheckout={() => navigate("/checkout")} />
+          <OrderHistoryList />
+        </aside>
+      </div>
+      <MobileCartBar cart={cart} />
     </AppShell>
   );
 }

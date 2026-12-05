@@ -8,6 +8,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from gate import CheckoutState, render_cart_summary
+from tools.mock_provider import MockFoodProvider
 from untrusted import PLACEHOLDER, sanitize_untrusted_text, wrap_untrusted_text
 
 MAX_QUANTITY_PER_ITEM = 10
@@ -121,9 +122,10 @@ _TOOL_SCHEMAS: dict[str, type[_StrictArgs]] = {
 }
 
 
-class MockFoodProvider(Protocol):
-    """Protocol for mock/stub restaurant, menu, and cart operations."""
+class FoodProvider(Protocol):
+    """Protocol for restaurant, menu, and cart operations."""
 
+    # Note: methods may become async when swapping in a real provider.
     def search_restaurants(self, query: str, cuisine: str | None) -> list[dict[str, Any]]: ...
     def get_menu(self, restaurant_id: str) -> list[dict[str, Any]]: ...
     def add_to_cart(self, item_id: str, quantity: int) -> dict[str, Any]: ...
@@ -152,7 +154,7 @@ def _format_cart_result(cart: dict[str, Any]) -> str:
 class ToolDispatcher:
     """Enforces tool allowlist, per-turn call cap, strict schemas, and result wrapping."""
 
-    def __init__(self, provider: MockFoodProvider, checkout_state: CheckoutState) -> None:
+    def __init__(self, provider: FoodProvider, checkout_state: CheckoutState) -> None:
         self._provider = provider
         self._checkout_state = checkout_state
         self._calls_this_turn = 0
@@ -231,3 +233,15 @@ class ToolDispatcher:
         cart = self._provider.get_cart()
         self._checkout_state.issue_confirm_token(cart)
         return f"{render_cart_summary(cart)} Tap Confirm in the app to place the order."
+
+
+__all__ = [
+    "ALLOWED_MODEL_TOOLS",
+    "MAX_ITEMS_PER_CART",
+    "MAX_QUANTITY_PER_ITEM",
+    "MAX_TOOL_CALLS_PER_TURN",
+    "FoodProvider",
+    "MockFoodProvider",
+    "ToolDispatcher",
+    "sanitize_tool_description",
+]
