@@ -340,6 +340,7 @@ Speech-to-text returns text only after each turn ends, so everything downstream 
 6. **Reply check.** If the reply states a total or an item the fetched cart does not contain, replace it with the deterministic summary.
 7. **Gate.** Only the confirmation gate can place the order.
 8. **Background memory.** After an order, one consolidated LLM call updates the summary and preferences, using the verified order record, not just the transcript.
+9. **Slow-turn holding line (`agent/latency.py`).** After a final user transcript (`is_final=True`), if no TTS audio begins within `HOLDING_LINE_THRESHOLD_MS` (default `1500`), `TurnLatencyTracker` speaks an interruptible, context-aware filler phrase (`add_to_chat_ctx=False`) chosen from domain pools (`general`, `searching_restaurants`, `menu_lookup`, `cart_changes`, `checkout_summary`, `recommendation`) based on active `tool_execution_updated` calls. Bare VAD blips, fast-path/guard turns, and consecutive-turn repeats are skipped (1-turn cooldown, no back-to-back phrase repeats), and `FILLER_STYLE` (`plain` default, or `casual`) selects the phrasing style.
 
 ---
 
@@ -454,7 +455,7 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 - [ ] Swiggy tool names, and whether the cart tool **adds** or **sets** quantity (test in the simulator).
 - [x] The Python LiveKit OpenAI plugin accepts `gpt-transcribe`, and exposes keyword hints (`keywords` on `openai.STT` in `livekit-plugins-openai` 1.9.0).
 - [x] Keyword hints can be changed per restaurant after the session starts (`openai.STT.update_options(keywords=...)`).
-- [x] Silero VAD behaves as needed with a per-turn STT model in your plugin version. (Verified with `min_interruption_words=0`, `min_interruption_duration=0.4`)
+- [x] Silero VAD behaves as needed with a per-turn STT model in your plugin version. (Verified with `mode="vad"`, `min_words=0`, `min_duration=0.4`, `resume_false_interruption=True`, `false_interruption_timeout=1.5`, `aec_warmup_duration=0.5`)
 - [x] Kokoro time to first audio on your CPU (if too slow, try Piper). (~2.48s cold, ~1.21s warm standalone; 1966ms median / 2738ms worst `llm_to_audio_ms` in M1)
 - [ ] Kokoro-FastAPI custom pronunciation syntax.
 - [x] Your OpenAI credits put the account on a paid tier for the speech models. (`gpt-transcribe` + `gpt-4o-mini` verified in M1)
@@ -484,7 +485,7 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 | --- | --- |
 | M0 (Done) | Compose up, Kokoro speaks, LiveKit session works, agent echoes a greeting |
 | M1 (Done) | Full voice loop with GPT-Transcribe, LLM, and Kokoro, no tools. Measure per-stage latency (median `6502ms` / worst `9215ms` end-of-speech to first audio across 14 turns) |
-| M2 | Swiggy simulator tools wrapped, cart flow end to end, menu fuzzy matching |
+| M2 | Swiggy simulator tools wrapped, cart flow end to end, menu fuzzy matching (keep `TOOL_TO_POOL` in `agent/latency.py` in sync with registered tool names) |
 | M3 | Preferences and order history in Postgres, recommender with pgvector |
 | M4 | Confirmation gate with the Confirm button, full tests, audio test set results |
 | M5 | Real Swiggy OAuth after approval, ordering still gated and off by default |

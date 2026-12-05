@@ -4,13 +4,18 @@ import asyncio
 import json
 import logging
 import os
+from collections.abc import AsyncIterable
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
+from livekit import rtc
 from livekit.agents import (
     Agent,
     AgentSession,
     JobContext,
+    ModelSettings,
+    TurnHandlingOptions,
     WorkerOptions,
     cli,
     metrics,
@@ -20,6 +25,7 @@ from livekit.agents import (
 from livekit.plugins import openai, silero
 
 from gate import CheckoutState
+from guard import verify_spoken_reply
 from latency import TurnLatencyTracker, configure_logging
 from limits import (
     AgentLimitsConfig,
@@ -48,6 +54,39 @@ INITIAL_DISH_KEYWORDS = [
     "tandoori",
     "korma",
 ]
+
+
+class Speak2EatAgent(Agent):
+    """Voice agent with a fetched-cart reply verification hook."""
+
+    def __init__(self, *, instructions: str, cart: dict[str, Any] | None = None) -> None:
+        super().__init__(instructions=instructions)
+        self._fetched_cart: dict[str, Any] = (
+            cart if cart is not None else {"items": [], "total": 0}
+        )
+
+    def set_fetched_cart(self, cart: dict[str, Any]) -> None:
+        """Update the latest fetched cart used to verify spoken replies."""
+        self._fetched_cart = cart
+
+    def verify_reply(self, reply_text: str) -> str:
+        """Verify reply text against the latest fetched cart."""
+        return verify_spoken_reply(reply_text, self._fetched_cart)
+
+    async def tts_node(
+        self, text: AsyncIterable[str], model_settings: ModelSettings
+    ) -> AsyncIterable[rtc.AudioFrame]:
+        """Buffer short reply text, verify against fetched cart, then synthesize."""
+        chunks = [chunk async for chunk in text]
+        full_text = "".join(chunks)
+        verified = self.verify_reply(full_text) if full_text.strip() else full_text
+
+        async def _verified_stream() -> AsyncIterable[str]:
+            if verified:
+                yield verified
+
+        async for frame in Agent.default.tts_node(self, _verified_stream(), model_settings):
+            yield frame
 
 
 def create_session(limits_config: AgentLimitsConfig | None = None) -> AgentSession:
@@ -92,10 +131,17 @@ def create_session(limits_config: AgentLimitsConfig | None = None) -> AgentSessi
             tts=kokoro_tts,
             sentence_tokenizer=tokenize.basic.SentenceTokenizer(),
         ),
-        allow_interruptions=True,
-        min_interruption_duration=0.4,
-        min_interruption_words=0,
-        resume_false_interruption=False,
+        turn_handling=TurnHandlingOptions(
+            interruption={
+                "enabled": True,
+                "mode": "vad",
+                "min_duration": 0.4,
+                "min_words": 0,
+                "resume_false_interruption": True,
+                "false_interruption_timeout": 1.5,
+            },
+        ),
+        aec_warmup_duration=0.5,
     )
 
 
@@ -196,11 +242,12 @@ async def entrypoint(ctx: JobContext) -> None:
     ctx.room.on("disconnected", _on_disconnected)
     ctx.room.on("participant_disconnected", _on_disconnected)
 
-    TurnLatencyTracker(session).attach()
+    latency_tracker = TurnLatencyTracker(session)
+    latency_tracker.attach()
     timeout_task = asyncio.create_task(monitor_session_timeouts(limits, _end_with_line))
     try:
         await session.start(
-            agent=Agent(instructions=SYSTEM_PROMPT),
+            agent=Speak2EatAgent(instructions=SYSTEM_PROMPT),
             room=ctx.room,
         )
         await session.say(
@@ -209,6 +256,7 @@ async def entrypoint(ctx: JobContext) -> None:
         )
     finally:
         timeout_task.cancel()
+        await latency_tracker.aclose()
         if not limits.ended:
             limits.ended = True
             await limits.release_slot()
