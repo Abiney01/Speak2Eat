@@ -1,14 +1,161 @@
 """Internal backend HTTP helpers for order persistence and user preferences."""
 
+import asyncio
 import logging
+import math
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
 
-from limits import AgentLimitsConfig
+from env import _warn_once
+from limits import AgentLimitsConfig, get_shared_http_client
 from memory import StructuredMemory, format_memory_for_prompt
 
 logger = logging.getLogger("speak2eat.agent")
+
+ORDER_PERSIST_FAILED_SPEECH = (
+    "Your practice order was placed, but I couldn't save it to your history."
+)
+MAX_RETRY_AFTER_SECONDS = 2.0
+_DEFAULT_RETRY_DELAY_SECONDS = 0.25
+
+
+def _parse_retry_after(raw: str | None) -> float:
+    """Parse numeric or HTTP-date Retry-After header, capped at MAX_RETRY_AFTER_SECONDS."""
+    if not raw or not raw.strip():
+        return _DEFAULT_RETRY_DELAY_SECONDS
+    text = raw.strip()
+    try:
+        val = float(text)
+        if not math.isfinite(val) or val < 0:
+            return _DEFAULT_RETRY_DELAY_SECONDS
+        return min(val, MAX_RETRY_AFTER_SECONDS)
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        delta = (dt - datetime.now(UTC)).total_seconds()
+        if not math.isfinite(delta) or delta < 0:
+            return _DEFAULT_RETRY_DELAY_SECONDS
+        return min(delta, MAX_RETRY_AFTER_SECONDS)
+    except (TypeError, ValueError, OverflowError):
+        return _DEFAULT_RETRY_DELAY_SECONDS
+
+
+def _serialize_placed_at_iso(raw: object) -> str | None:
+    """Serialize a timezone-aware datetime or ISO string to UTC ISO-8601; reject naive/invalid."""
+    if isinstance(raw, datetime):
+        dt = raw
+    elif isinstance(raw, str):
+        try:
+            dt = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+    else:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt.astimezone(UTC).isoformat()
+
+
+def build_order_persist_payload(
+    *,
+    user_id: int,
+    idempotency_key: str,
+    gate_result: Any,
+) -> dict[str, Any] | None:
+    """Build a verified POST /api/internal/orders payload from OrderResult and placed_cart.
+
+    Returns None without fabricating defaults if any required field is missing,
+    wrongly typed, naive, or fails the local total reconciliation check.
+    """
+    cart = getattr(gate_result, "placed_cart", None)
+    if not isinstance(cart, dict):
+        return None
+
+    provider_raw = cart.get("provider")
+    rest_id = cart.get("restaurant_id")
+    rest_name = cart.get("restaurant_name")
+    raw_items = cart.get("items")
+    fees_raw = cart.get("fees_paise")
+    total_raw = getattr(gate_result, "total_paise", None)
+    order_ref = getattr(gate_result, "order_ref", None)
+    placed_at_iso = _serialize_placed_at_iso(getattr(gate_result, "placed_at", None))
+
+    if (
+        not isinstance(provider_raw, str)
+        or provider_raw.upper() not in {"SWIGGY", "ZOMATO"}
+        or not isinstance(rest_id, str)
+        or not rest_id.strip()
+        or not isinstance(rest_name, str)
+        or not rest_name.strip()
+        or not isinstance(raw_items, list)
+        or not raw_items
+        or isinstance(fees_raw, bool)
+        or not isinstance(fees_raw, int)
+        or fees_raw < 0
+        or isinstance(total_raw, bool)
+        or not isinstance(total_raw, int)
+        or total_raw < 0
+        or not isinstance(order_ref, str)
+        or not order_ref.strip()
+        or not idempotency_key.strip()
+        or placed_at_iso is None
+    ):
+        return None
+
+    items: list[dict[str, Any]] = []
+    items_sum = 0
+    for item in raw_items:
+        if not isinstance(item, dict):
+            return None
+        iid = item.get("id")
+        name = item.get("name")
+        qty = item.get("quantity")
+        price = item.get("price_paise")
+        if (
+            not isinstance(iid, str)
+            or not iid.strip()
+            or not isinstance(name, str)
+            or not name.strip()
+            or isinstance(qty, bool)
+            or not isinstance(qty, int)
+            or qty <= 0
+            or isinstance(price, bool)
+            or not isinstance(price, int)
+            or price < 0
+        ):
+            return None
+        items_sum += price * qty
+        items.append(
+            {
+                "item_id": iid,
+                "name": name,
+                "quantity": qty,
+                "price_paise": price,
+            }
+        )
+
+    if items_sum + fees_raw != total_raw:
+        return None
+
+    return {
+        "user_id": user_id,
+        "provider": provider_raw.upper(),
+        "provider_order_ref": order_ref,
+        "idempotency_key": idempotency_key,
+        "status": "SIMULATED",
+        "total_paise": total_raw,
+        "fees_paise": fees_raw,
+        "restaurant_id": rest_id,
+        "restaurant_name": rest_name,
+        "placed_at": placed_at_iso,
+        "items": items,
+    }
 
 
 async def _persist_placed_order(
@@ -17,44 +164,74 @@ async def _persist_placed_order(
     ordering_mode: str,
     idempotency_key: str,
     gate_result: Any,
-) -> None:
-    """Persist a placed/simulated order to POST /api/internal/orders (never logs secrets)."""
-    if not user_id.isdigit():
-        return
-    cart = gate_result.placed_cart or {}
-    items = [
-        {
-            "name": str(item.get("name", "")),
-            "quantity": int(item.get("quantity", item.get("qty", 1))),
-            "price_paise": int(item.get("price_paise", 0)),
-        }
-        for item in cart.get("items", [])
-    ]
-    if not items or not gate_result.order_ref or gate_result.total_paise is None:
-        return
+    http_client: httpx.AsyncClient | None = None,
+) -> bool:
+    """Persist a simulated order to POST /api/internal/orders (never logs secrets or PII)."""
+    if ordering_mode != "simulated":
+        return False
+    if not (user_id.isascii() and user_id.isdigit()):
+        return False
+
     limits_cfg = AgentLimitsConfig.from_env()
-    payload = {
-        "user_id": int(user_id),
-        "provider": "SWIGGY",
-        "provider_order_ref": gate_result.order_ref,
-        "idempotency_key": idempotency_key,
-        "status": "SIMULATED" if ordering_mode == "simulated" else "PLACED",
-        "total_paise": int(gate_result.total_paise),
-        "fees_paise": int(cart.get("fees_paise", 0)),
-        "placed_at": gate_result.placed_at,
-        "items": items,
-    }
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+    secret = limits_cfg.agent_secret.get_secret_value()
+    if not secret:
+        _warn_once(
+            "agent_internal_secret_persist_empty",
+            "AGENT_INTERNAL_SECRET is empty; skipping order persist.",
+        )
+        return False
+
+    payload = build_order_persist_payload(
+        user_id=int(user_id),
+        idempotency_key=idempotency_key,
+        gate_result=gate_result,
+    )
+    order_ref = getattr(gate_result, "order_ref", None)
+    if payload is None:
+        logger.warning("Order persist skipped: invalid cart/result order_ref=%s", order_ref)
+        return False
+
+    client = http_client or get_shared_http_client()
+    for attempt in range(2):
+        try:
             resp = await client.post(
                 f"{limits_cfg.backend_url}/api/internal/orders",
                 json=payload,
-                headers={"X-Agent-Secret": limits_cfg.agent_secret.get_secret_value()},
+                headers={"X-Agent-Secret": secret},
             )
-            if resp.status_code >= 400:
-                logger.warning("Failed to persist order status=%d", resp.status_code)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Order persistence request failed: %s", type(exc).__name__)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            if attempt == 0:
+                await asyncio.sleep(_DEFAULT_RETRY_DELAY_SECONDS)
+                continue
+            logger.warning(
+                "Order persist failed=%s order_ref=%s",
+                type(exc).__name__,
+                order_ref,
+            )
+            return False
+
+        if resp.status_code in (200, 201):
+            return True
+        if resp.status_code == 409:
+            logger.warning("Order persist conflict status=409 order_ref=%s", order_ref)
+            return False
+        if resp.status_code == 503 or resp.status_code >= 500:
+            if attempt == 0:
+                await asyncio.sleep(_parse_retry_after(resp.headers.get("Retry-After")))
+                continue
+            logger.warning(
+                "Order persist failed status=%d order_ref=%s",
+                resp.status_code,
+                order_ref,
+            )
+            return False
+        logger.warning(
+            "Order persist rejected status=%d order_ref=%s",
+            resp.status_code,
+            order_ref,
+        )
+        return False
+    return False
 
 
 async def _load_user_preferences_context(
@@ -62,17 +239,17 @@ async def _load_user_preferences_context(
     limits_config: AgentLimitsConfig,
 ) -> str | None:
     """Fetch saved user preferences from the backend and format safely for the prompt."""
-    if not user_id.isdigit():
+    if not (user_id.isascii() and user_id.isdigit()):
         return None
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            resp = await client.get(
-                f"{limits_config.backend_url}/api/internal/preferences/{int(user_id)}",
-                headers={"X-Agent-Secret": limits_config.agent_secret.get_secret_value()},
-            )
-            if resp.status_code != 200:
-                return None
-            data = resp.json()
+        client = get_shared_http_client()
+        resp = await client.get(
+            f"{limits_config.backend_url}/api/internal/preferences/{int(user_id)}",
+            headers={"X-Agent-Secret": limits_config.agent_secret.get_secret_value()},
+        )
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
     except Exception:  # noqa: BLE001
         return None
     if not isinstance(data, dict):

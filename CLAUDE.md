@@ -32,6 +32,8 @@
 ## Remaining Work
 - **History UI stale until sub-step 5, do not merge before**: `frontend/src/api/orders.ts` and `OrderHistoryList.tsx` still expect the old `{ items, total, limit, offset }` / `total` / `price` shape (since Phase B) until Step 5 updates them.
 - **FAILED orders**: `POST /api/internal/orders` supports and tests `FAILED` (requiring `<key>:failed`), though nothing writes `FAILED` rows yet (Step 4 persists only successful orders).
+- **Live-mode persist**: Live-mode persist (status `PLACED`) is not implemented and must be done with `SwiggyProvider`.
+- **Failed persist retry policy**: A failed persist is not retried later in the background, so that order is missing from history (acceptable for practice mode; live mode will need durable retry or reconciliation).
 - Step 4: Agent order persistence wiring + failure speech/UI handling.
 - Step 5: Frontend `/history` route, `OrderHistoryList`, `api/orders.ts` updates.
 - Step 6: Full hermetic test suite.

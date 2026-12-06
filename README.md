@@ -537,6 +537,7 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 | Agent says a total that does not match the cart | Reply check is missing. Replace with the deterministic summary |
 | Orders not saved in dev | Run `./scripts/init.sh --ensure-secrets` (or `.\scripts\init.ps1 -EnsureSecrets`), then restart backend and agent |
 | `placed_at is too far in the future` (422) | Sync system clocks between the agent and backend hosts (max 5-minute future skew) |
+| Practice orders not saved | Check that the agent and backend `ORDERING_MODE` agree (both `simulated`) |
 
 ---
 

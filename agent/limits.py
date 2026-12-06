@@ -18,6 +18,25 @@ from settings import get_agent_settings
 
 logger = logging.getLogger("speak2eat.limits")
 _DEFAULT_SSL_CONTEXT = ssl.create_default_context()
+_SHARED_HTTP_CLIENT: httpx.AsyncClient | None = None
+_SHARED_HTTP_LOOP: asyncio.AbstractEventLoop | None = None
+
+
+def get_shared_http_client() -> httpx.AsyncClient:
+    """Return a shared httpx.AsyncClient bound to the current running event loop."""
+    global _SHARED_HTTP_CLIENT, _SHARED_HTTP_LOOP
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+    if (
+        _SHARED_HTTP_CLIENT is None
+        or _SHARED_HTTP_CLIENT.is_closed
+        or (current_loop is not None and _SHARED_HTTP_LOOP is not current_loop)
+    ):
+        _SHARED_HTTP_CLIENT = httpx.AsyncClient(timeout=5.0, verify=_DEFAULT_SSL_CONTEXT)
+        _SHARED_HTTP_LOOP = current_loop
+    return _SHARED_HTTP_CLIENT
 
 T = TypeVar("T")
 

@@ -112,6 +112,7 @@ async def test_cart_payload_never_contains_model_written_text_and_tracks_changed
     room = _FakeRoom()
     publisher = RoomDataPublisher(room, target_identity="user-42")
     provider = MockFoodProvider()
+
     checkout_state = CheckoutState(user_id="user-42", session_id="sess-1")
 
     async def _on_cart_changed(cart: dict[str, Any], _hash: str) -> None:
@@ -216,6 +217,8 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
     room = _FakeRoom()
     publisher = RoomDataPublisher(room, target_identity="user-42")
     provider = MockFoodProvider()
+    from data_handler import SessionPersistState
+
     checkout_state = CheckoutState(user_id="user-42", session_id="sess-1")
 
     async def _on_checkout(token_obj: Any, summary_text: str) -> None:
@@ -241,12 +244,15 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
     assert "Masala Dosa" in chk["summary_text"]
     token = chk["confirm_token"]
 
+    persist_state = SessionPersistState()
+
     # 1. Confirm from another participant is ignored (does not consume token)
     res_other = await agent_module.handle_user_data_packet(
         _make_packet(TOPIC_CONFIRM, {"type": "confirm", "confirm_token": token, "session_id": "sess-1"}, "attacker"),
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
+        persist_state=persist_state,
         ordering_mode="disabled",
     )
     assert res_other is None
@@ -258,6 +264,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
+        persist_state=persist_state,
         ordering_mode="disabled",
     )
     assert res_ok == "ordering_disabled"
@@ -270,6 +277,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
+        persist_state=persist_state,
         ordering_mode="disabled",
     )
     assert res_reuse == "rejected"
@@ -283,6 +291,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
+        persist_state=persist_state,
         ordering_mode="disabled",
     )
     assert res_changed == "rejected"
@@ -297,6 +306,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
+        persist_state=persist_state,
         ordering_mode="disabled",
     )
     assert res_expired == "rejected"
@@ -309,6 +319,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
+        persist_state=persist_state,
         ordering_mode="disabled",
     )
     assert res_cancel == "cancelled"

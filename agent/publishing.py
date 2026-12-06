@@ -129,13 +129,17 @@ def build_order_result_payload(
     status: str,
     message: str,
     order_ref: str | None = None,
+    history_saved: bool | None = None,
 ) -> dict[str, Any]:
     """Build an s2e.order_result payload."""
-    return {
+    payload: dict[str, Any] = {
         "status": status,
         "message": message,
         "order_ref": order_ref,
     }
+    if history_saved is not None:
+        payload["history_saved"] = history_saved
+    return payload
 
 
 class RoomDataPublisher:
@@ -202,12 +206,14 @@ class RoomDataPublisher:
         status: str,
         message: str,
         order_ref: str | None = None,
+        history_saved: bool | None = None,
     ) -> dict[str, Any] | None:
         """Publish s2e.order_result reliably to the authenticated user participant only."""
         payload = build_order_result_payload(
             status=status,
             message=message,
             order_ref=order_ref,
+            history_saved=history_saved,
         )
         sent = await self._publish(TOPIC_ORDER_RESULT, payload)
         return payload if sent else None

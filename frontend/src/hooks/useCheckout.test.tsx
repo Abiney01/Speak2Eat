@@ -101,4 +101,50 @@ describe("useCheckout", () => {
     });
     expect(result.current.checkout).toBeNull();
   });
+
+  it("parses history_saved defensively for true, false, missing, and garbage values", () => {
+    const room = new FakeRoom();
+    const { result } = renderHook(() => useCheckout(room as unknown as Room));
+
+    act(() => {
+      room.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Practice order placed (sim-1).",
+        order_ref: "sim-1",
+        history_saved: true,
+      });
+    });
+    expect(result.current.orderResult?.history_saved).toBe(true);
+
+    act(() => {
+      room.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Practice order placed (sim-2).",
+        order_ref: "sim-2",
+        history_saved: false,
+      });
+    });
+    expect(result.current.orderResult?.history_saved).toBe(false);
+
+    act(() => {
+      room.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Practice order placed (sim-3).",
+        order_ref: "sim-3",
+      });
+    });
+    expect(result.current.orderResult?.history_saved).toBeUndefined();
+
+    for (const bad of ["false", 123, null]) {
+      act(() => {
+        room.emitAgentData(TOPIC_ORDER_RESULT, {
+          status: "placed",
+          message: "Practice order placed (sim-4).",
+          order_ref: "sim-4",
+          history_saved: bad,
+        });
+      });
+      expect(result.current.orderResult?.history_saved).toBeUndefined();
+    }
+  });
 });

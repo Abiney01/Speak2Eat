@@ -51,6 +51,8 @@ async def test_contract_search_and_menu(provider: FoodProvider) -> None:
 async def test_contract_cart_shape_and_add_remove_set_semantics(provider: FoodProvider) -> None:
     """Cart uses integer paise and enforces add/set/remove semantics."""
     empty = await provider.get_cart()
+    assert isinstance(empty["restaurant_id"], str)
+    assert isinstance(empty["restaurant_name"], str)
     assert empty["items"] == []
     assert empty["subtotal_paise"] == 0
     assert empty["fees_paise"] == 0

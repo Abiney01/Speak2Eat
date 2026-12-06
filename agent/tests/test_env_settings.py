@@ -251,8 +251,6 @@ async def test_agent_failed_persist_never_logs_secret(
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    import httpx
-
     import backend_client
     from settings import get_agent_settings
 
@@ -273,13 +271,20 @@ async def test_agent_failed_persist_never_logs_secret(
 
         post = AsyncMock(return_value=SimpleNamespace(status_code=401))
 
-    monkeypatch.setattr(httpx, "AsyncClient", _FailClient)
+    fail_client = _FailClient()
+    monkeypatch.setattr(backend_client, "get_shared_http_client", lambda: fail_client)
     caplog.set_level("DEBUG")
     gate_result = SimpleNamespace(
         order_ref="sim-1",
         total_paise=10000,
         placed_at="2026-12-06T00:00:00Z",
-        placed_cart={"items": [{"name": "Dosa", "quantity": 1, "price_paise": 10000}], "fees_paise": 0},
+        placed_cart={
+            "provider": "SWIGGY",
+            "restaurant_id": "rest-1",
+            "restaurant_name": "Dosa Plaza",
+            "items": [{"id": "dosa-1", "name": "Dosa", "quantity": 1, "price_paise": 10000}],
+            "fees_paise": 0,
+        },
     )
     await backend_client._persist_placed_order(
         user_id="1",

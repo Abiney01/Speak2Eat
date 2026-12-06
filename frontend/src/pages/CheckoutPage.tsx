@@ -9,6 +9,23 @@ import type { CheckoutPayload, OrderResultPayload } from "../hooks/useCheckout";
 import { useOperator } from "../hooks/useOperators";
 import { useAddresses } from "../hooks/useProfile";
 
+const ORDER_SAVED_LINE = "Saved to your history.";
+const ORDER_NOT_SAVED_LINE = "Could not be saved to your history.";
+const ORDER_REF_ONLY_LINE = "";
+
+function historyStatusLine(orderResult: OrderResultPayload): string {
+  const refPrefix = orderResult.order_ref
+    ? `Order reference: ${orderResult.order_ref}.`
+    : orderResult.message;
+  if (orderResult.history_saved === true) {
+    return `${refPrefix} ${ORDER_SAVED_LINE}`;
+  }
+  if (orderResult.history_saved === false) {
+    return `${refPrefix} ${ORDER_NOT_SAVED_LINE}`;
+  }
+  return ORDER_REF_ONLY_LINE ? `${refPrefix} ${ORDER_REF_ONLY_LINE}` : refPrefix;
+}
+
 function formatCountdown(remainingMs: number): string {
   const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
   const mins = Math.floor(totalSeconds / 60);
@@ -267,9 +284,9 @@ export function CheckoutPage({
             }
           >
             <div className="flex flex-col gap-2">
-              <span>
+              <span className="text-ink">
                 {orderResult.status === "placed" && orderResult.order_ref
-                  ? `Order reference: ${orderResult.order_ref}. Saved to your history.`
+                  ? historyStatusLine(orderResult)
                   : orderResult.status === "ordering_disabled"
                     ? "Practice mode: nothing was ordered."
                     : orderResult.message}
