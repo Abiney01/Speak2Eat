@@ -39,15 +39,17 @@ def test_no_deprecated_order_total_or_item_price_in_app_code() -> None:
 
 
 def test_init_scripts_include_table_scoped_order_check_constraints() -> None:
-    """Both init.sh and init.ps1 must apply idempotent, table-scoped CHECK constraints after prisma db push."""
+    """Both init.sh and init.ps1 must run scripts/db_constraints.sql after prisma db push."""
+    sql_text = (REPO_ROOT / "scripts" / "db_constraints.sql").read_text(encoding="utf-8")
+    assert "conrelid = 'order_items'::regclass" in sql_text
+    assert "conrelid = 'orders'::regclass" in sql_text
+    assert "CHECK (quantity > 0)" in sql_text
+    assert "CHECK (price_paise >= 0)" in sql_text
+    assert "CHECK (total_paise >= 0)" in sql_text
     for rel in ("scripts/init.sh", "scripts/init.ps1"):
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
         assert "prisma db push" in text
-        assert "conrelid = 'order_items'::regclass" in text
-        assert "conrelid = 'orders'::regclass" in text
-        assert "CHECK (quantity > 0)" in text
-        assert "CHECK (price_paise >= 0)" in text
-        assert "CHECK (total_paise >= 0)" in text
+        assert "db_constraints.sql" in text
 
 
 @pytest.mark.asyncio

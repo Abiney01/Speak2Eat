@@ -125,6 +125,19 @@ def check_env_dict(env: dict[str, str], *, profile: str) -> list[tuple[str, bool
             if not mode_ok
             else "ORDERING_MODE allowed for development",
         )
+        dev_agent_secret = env.get("AGENT_INTERNAL_SECRET", "")
+        dev_lk_secret = env.get("LIVEKIT_API_SECRET", "")
+        dev_agent_failures = _s2e_env.agent_internal_secret_failures(dev_agent_secret, dev_lk_secret)
+        if "empty" in dev_agent_failures:
+            _record("dev_agent_internal_secret", False, "run init --ensure-secrets")
+        elif dev_agent_failures:
+            _record(
+                "dev_agent_internal_secret",
+                False,
+                f"AGENT_INTERNAL_SECRET failed: {', '.join(dev_agent_failures)}",
+            )
+        else:
+            _record("dev_agent_internal_secret", True, "AGENT_INTERNAL_SECRET valid")
         return results
 
     # Production profile rules
@@ -197,6 +210,16 @@ def check_env_dict(env: dict[str, str], *, profile: str) -> list[tuple[str, bool
         "LIVEKIT_API_KEY / LIVEKIT_API_SECRET missing, default, or placeholder"
         if not lk_ok
         else "LiveKit credentials set",
+    )
+
+    agent_secret = env.get("AGENT_INTERNAL_SECRET", "")
+    agent_failures = _s2e_env.agent_internal_secret_failures(agent_secret, lk_secret)
+    _record(
+        "prod_agent_internal_secret",
+        not agent_failures,
+        f"AGENT_INTERNAL_SECRET failed: {', '.join(agent_failures)}"
+        if agent_failures
+        else "AGENT_INTERNAL_SECRET valid",
     )
 
     db_url = env.get("DATABASE_URL", "").strip()

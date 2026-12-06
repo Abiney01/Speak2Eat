@@ -51,6 +51,7 @@ def test_ordering_mode_live_requires_production_and_swiggy_guard() -> None:
         "token_encryption_keys": ["B" * 43 + "="],
         "livekit_api_key": "prodkey",
         "livekit_api_secret": "prodsecret",
+        "agent_internal_secret": "prod-agent-internal-secret-value-0123456789",
         "database_url": "postgresql://prod:prodpass@localhost:5432/voicefood",
     }
 

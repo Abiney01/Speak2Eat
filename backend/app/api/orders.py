@@ -3,11 +3,11 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, model_validator
 
 from app.api.auth import AuthenticatedUser, get_current_user
-from app.api.livekit import _verify_agent_secret
+from app.api.internal_auth import verify_agent_secret
 from app.db.account_repositories import OrderRecord
 from app.services.orders import create_internal_order, list_user_orders
 from app.settings import settings
@@ -130,10 +130,9 @@ class InternalCreateOrderRequest(BaseModel):
 async def create_order_internal(
     body: InternalCreateOrderRequest,
     response: Response,
-    x_agent_secret: Annotated[str | None, Header()] = None,
+    _: Annotated[None, Depends(verify_agent_secret)],
 ) -> OrderResponse:
     """Persist a placed or simulated order on behalf of the voice agent."""
-    _verify_agent_secret(x_agent_secret)
 
     if settings.ordering_mode == "disabled":
         raise HTTPException(

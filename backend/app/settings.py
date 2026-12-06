@@ -1,13 +1,23 @@
 """Application settings loaded from environment variables."""
 
 from cryptography.fernet import Fernet
-from pydantic import AliasChoices, Field, PrivateAttr, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.env import (
     LIVE_PROVIDER_AVAILABLE,
+    MIN_SECRET_LENGTH,
     AppEnv,
     OrderingMode,
+    _warn_once,
+    agent_internal_secret_failures,
     is_truthy_flag,
     is_valid_app_env,
     live_guard_failures,
@@ -15,7 +25,7 @@ from app.env import (
     parse_ordering_mode,
 )
 
-MIN_SESSION_SECRET_LENGTH = 32
+MIN_SESSION_SECRET_LENGTH = MIN_SECRET_LENGTH
 DEFAULT_DEV_POSTGRES_PASSWORDS = {"app", "postgres", ""}
 DEFAULT_DEV_LIVEKIT_KEYS = {"devkey", ""}
 DEFAULT_DEV_LIVEKIT_SECRETS = {"secret", ""}
@@ -42,7 +52,8 @@ class Settings(BaseSettings):
     # LiveKit
     livekit_url: str = "ws://localhost:7880"
     livekit_api_key: str = "devkey"
-    livekit_api_secret: str = "secret"
+    livekit_api_secret: SecretStr = SecretStr("secret")
+    agent_internal_secret: SecretStr = Field(default=SecretStr(""), alias="AGENT_INTERNAL_SECRET")
 
     # Data
     database_url: str = "postgresql://app:app@localhost:5432/voicefood"
@@ -147,6 +158,16 @@ class Settings(BaseSettings):
         """Return True when LOG_TOOL_RESULTS is truthy."""
         return is_truthy_flag(self.log_tool_results)
 
+    @field_validator("agent_internal_secret", "livekit_api_secret", mode="before")
+    @classmethod
+    def _strip_secret_field(cls, value: object) -> object:
+        """Strip whitespace from secret strings or SecretStr inputs on load."""
+        if isinstance(value, SecretStr):
+            return SecretStr(value.get_secret_value().strip())
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
     @field_validator("cors_origins")
     @classmethod
     def _validate_cors_origins(cls, origins: list[str]) -> list[str]:
@@ -168,6 +189,11 @@ class Settings(BaseSettings):
     def _parse_and_validate(self) -> "Settings":
         """Parse environment/mode once and enforce non-dev secret requirements."""
         self._reparse()
+        if self.is_dev and not self.agent_internal_secret.get_secret_value():
+            _warn_once(
+                "agent_internal_secret_unset",
+                "AGENT_INTERNAL_SECRET is unset; internal endpoints will reject requests.",
+            )
         self._validate_non_dev_secrets()
         return self
 
@@ -203,10 +229,19 @@ class Settings(BaseSettings):
 
         if (
             self.livekit_api_key.strip() in DEFAULT_DEV_LIVEKIT_KEYS
-            or self.livekit_api_secret.strip() in DEFAULT_DEV_LIVEKIT_SECRETS
+            or self.livekit_api_secret.get_secret_value().strip() in DEFAULT_DEV_LIVEKIT_SECRETS
         ):
             raise ValueError(
                 "Default LiveKit devkey/secret is forbidden when APP_ENV is not 'development'."
+            )
+
+        agent_failures = agent_internal_secret_failures(
+            self.agent_internal_secret.get_secret_value(),
+            self.livekit_api_secret.get_secret_value(),
+        )
+        if agent_failures:
+            raise ValueError(
+                f"AGENT_INTERNAL_SECRET invalid ({', '.join(agent_failures)}) when APP_ENV is not 'development'."
             )
 
         if "://app:app@" in self.database_url:

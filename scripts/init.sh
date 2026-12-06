@@ -4,11 +4,41 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+ENSURE_SECRETS=false
+if [ "${1:-}" = "--ensure-secrets" ]; then
+  ENSURE_SECRETS=true
+fi
+
+run_ensure_secrets() {
+  local skip_backup="${1:-false}"
+  local -a args=()
+  if [ "$skip_backup" = "true" ]; then
+    args+=("--skip-backup")
+  fi
+  if command -v uv >/dev/null 2>&1; then
+    uv run --no-project python "$ROOT_DIR/scripts/ensure_secrets.py" "${args[@]}"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 "$ROOT_DIR/scripts/ensure_secrets.py" "${args[@]}"
+  else
+    echo "Error: uv or python3 is required to generate cryptographic secrets." >&2
+    exit 1
+  fi
+}
+
 echo "==> 1. Checking .env (development profile)..."
 if [ ! -f .env ]; then
   cp .env.development.example .env
+  run_ensure_secrets "true"
+  if [ "$ENSURE_SECRETS" = true ]; then
+    echo "    Created .env and populated generated secrets."
+    exit 0
+  fi
   echo "    Created .env from .env.development.example (fill in OPENAI_API_KEY, OPENAI_CHAT_MODEL, TOKEN_ENCRYPTION_KEY)."
 else
+  if [ "$ENSURE_SECRETS" = true ]; then
+    run_ensure_secrets "false"
+    exit 0
+  fi
   echo "    .env already exists, skipping."
 fi
 
@@ -19,7 +49,7 @@ echo "==> 3. Waiting for PostgreSQL and enabling pgvector..."
 until docker compose exec -T db pg_isready -U app -d voicefood >/dev/null 2>&1; do
   sleep 1
 done
-docker compose exec -T db psql -U app -d voicefood -c "CREATE EXTENSION IF NOT EXISTS vector;"
+docker compose exec -T db psql -U app -d voicefood -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector;"
 
 echo "==> 4. Installing backend dependencies and pushing Prisma schema..."
 (
@@ -32,21 +62,7 @@ echo "==> 4. Installing backend dependencies and pushing Prisma schema..."
   uv run prisma generate
   uv run prisma db push
 )
-docker compose exec -T db psql -U app -d voicefood -c \
-  "CREATE INDEX IF NOT EXISTS ix_dish_embeddings_embedding_hnsw ON dish_embeddings USING hnsw (embedding vector_cosine_ops);"
-docker compose exec -T db psql -U app -d voicefood -c "
-DO \$\$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_order_items_quantity_positive' AND conrelid = 'order_items'::regclass) THEN
-    ALTER TABLE order_items ADD CONSTRAINT chk_order_items_quantity_positive CHECK (quantity > 0);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_order_items_price_paise_nonneg' AND conrelid = 'order_items'::regclass) THEN
-    ALTER TABLE order_items ADD CONSTRAINT chk_order_items_price_paise_nonneg CHECK (price_paise >= 0);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_orders_total_paise_nonneg' AND conrelid = 'orders'::regclass) THEN
-    ALTER TABLE orders ADD CONSTRAINT chk_orders_total_paise_nonneg CHECK (total_paise >= 0);
-  END IF;
-END \$\$;
-"
+docker compose exec -T db psql -U app -d voicefood -v ON_ERROR_STOP=1 < "$ROOT_DIR/scripts/db_constraints.sql"
 
 echo "==> 5. Installing voice agent dependencies..."
 (

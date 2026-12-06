@@ -8,10 +8,11 @@ import ssl
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TypeVar
 
 import httpx
+from pydantic import SecretStr
 
 from settings import get_agent_settings
 
@@ -49,7 +50,7 @@ class AgentLimitsConfig:
     max_session_tokens: int = 16000
     max_user_daily_tokens: int = 100000
     backend_url: str = "http://localhost:8000"
-    agent_secret: str = "secret"
+    agent_secret: SecretStr = field(default_factory=lambda: SecretStr(""), repr=False)
 
     @classmethod
     def from_env(cls) -> AgentLimitsConfig:
@@ -64,7 +65,7 @@ class AgentLimitsConfig:
             max_session_tokens=cfg.max_session_tokens,
             max_user_daily_tokens=cfg.max_user_daily_tokens,
             backend_url=cfg.backend_internal_url,
-            agent_secret=cfg.livekit_api_secret.get_secret_value(),
+            agent_secret=cfg.agent_internal_secret,
         )
 
 
@@ -195,7 +196,7 @@ class SessionLimitsController:
             resp = await client.post(
                 f"{self.config.backend_url}/api/livekit/internal/budget",
                 json={"user_id": self.user_id, "tokens": tokens},
-                headers={"X-Agent-Secret": self.config.agent_secret},
+                headers={"X-Agent-Secret": self.config.agent_secret.get_secret_value()},
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -219,7 +220,7 @@ class SessionLimitsController:
             await client.post(
                 f"{self.config.backend_url}/api/livekit/internal/release",
                 json={"room": self.room, "user_id": self.user_id or None},
-                headers={"X-Agent-Secret": self.config.agent_secret},
+                headers={"X-Agent-Secret": self.config.agent_secret.get_secret_value()},
             )
         except httpx.HTTPError:
             pass

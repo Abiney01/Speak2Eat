@@ -49,7 +49,7 @@ async def _persist_placed_order(
             resp = await client.post(
                 f"{limits_cfg.backend_url}/api/internal/orders",
                 json=payload,
-                headers={"X-Agent-Secret": limits_cfg.agent_secret},
+                headers={"X-Agent-Secret": limits_cfg.agent_secret.get_secret_value()},
             )
             if resp.status_code >= 400:
                 logger.warning("Failed to persist order status=%d", resp.status_code)
@@ -68,7 +68,7 @@ async def _load_user_preferences_context(
         async with httpx.AsyncClient(timeout=3.0) as client:
             resp = await client.get(
                 f"{limits_config.backend_url}/api/internal/preferences/{int(user_id)}",
-                headers={"X-Agent-Secret": limits_config.agent_secret},
+                headers={"X-Agent-Secret": limits_config.agent_secret.get_secret_value()},
             )
             if resp.status_code != 200:
                 return None

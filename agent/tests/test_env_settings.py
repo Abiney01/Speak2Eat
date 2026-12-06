@@ -72,6 +72,7 @@ def test_agent_production_startup_validation(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("LIVEKIT_API_SECRET", "prod-secret-value")
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", "prod-agent-internal-secret-value-0123456789")
 
     monkeypatch.setenv("ORDERING_MODE", "")
     validate_agent_startup_settings(AgentSettings.from_env())
@@ -185,3 +186,105 @@ async def test_agent_startup_banner_contains_no_secrets(
     assert "env=development ordering_mode=simulated provider=mock" in banners[0]
     assert "sk-agent-banner-secret-key" not in banners[0]
     assert "agent-banner-lk-secret" not in banners[0]
+
+
+def test_agent_placeholder_table_and_prod_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify agent refuses empty, placeholder, too_short, and matches_livekit_secret in production."""
+    import secrets
+
+    from env import agent_internal_secret_failures, is_placeholder_secret
+    from settings import AgentSettings, validate_agent_startup_settings
+
+    gen = secrets.token_urlsafe(32)
+    assert is_placeholder_secret(gen) is False
+    assert is_placeholder_secret("change-me-please") is True
+    assert is_placeholder_secret("secret") is True
+    assert is_placeholder_secret("a" * 40) is True
+    assert is_placeholder_secret("my-legit-secret-token-with-32-plus-chars") is False
+    assert agent_internal_secret_failures("my-legit-secret-token-with-32-plus-chars", "other") == []
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ORDERING_MODE", "disabled")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "prod-livekit-secret-value-0123456789")
+    for bad_val, expected_tag in (
+        ("", "empty"),
+        ("change-me-please", "placeholder"),
+        ("too-short-unique-chars-123", "too_short"),
+        ("prod-livekit-secret-value-0123456789", "matches_livekit_secret"),
+    ):
+        monkeypatch.setenv("AGENT_INTERNAL_SECRET", bad_val)
+        with pytest.raises(RuntimeError, match=expected_tag):
+            validate_agent_startup_settings(AgentSettings.from_env())
+
+
+def test_agent_settings_and_limits_repr_str_and_strip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify AgentSettings and AgentLimitsConfig strip secrets and never leak them in repr/str."""
+    from limits import AgentLimitsConfig
+    from settings import AgentSettings, get_agent_settings
+
+    raw_agent = "agent-secret-with-32-plus-chars-0123456"
+    raw_lk = "lk-secret-with-32-plus-chars-01234567"
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", f" {raw_agent}\n")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", f"\t{raw_lk} ")
+    get_agent_settings.cache_clear()
+
+    cfg = get_agent_settings()
+    limits_cfg = AgentLimitsConfig.from_env()
+    assert cfg.agent_internal_secret.get_secret_value() == raw_agent
+    assert cfg.livekit_api_secret.get_secret_value() == raw_lk
+    assert limits_cfg.agent_secret.get_secret_value() == raw_agent
+
+    for obj in (cfg, limits_cfg, AgentSettings.from_env()):
+        assert raw_agent not in repr(obj)
+        assert raw_agent not in str(obj)
+        assert raw_lk not in repr(obj)
+        assert raw_lk not in str(obj)
+
+
+@pytest.mark.asyncio
+async def test_agent_failed_persist_never_logs_secret(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify failed _persist_placed_order never logs X-Agent-Secret."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    import backend_client
+    from settings import get_agent_settings
+
+    secret_val = "persist-log-test-agent-secret-0123456789"
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", secret_val)
+    get_agent_settings.cache_clear()
+
+    class _FailClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> "_FailClient":  # noqa: PYI034
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        post = AsyncMock(return_value=SimpleNamespace(status_code=401))
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FailClient)
+    caplog.set_level("DEBUG")
+    gate_result = SimpleNamespace(
+        order_ref="sim-1",
+        total_paise=10000,
+        placed_at="2026-12-06T00:00:00Z",
+        placed_cart={"items": [{"name": "Dosa", "quantity": 1, "price_paise": 10000}], "fees_paise": 0},
+    )
+    await backend_client._persist_placed_order(
+        user_id="1",
+        ordering_mode="simulated",
+        idempotency_key="k1",
+        gate_result=gate_result,
+    )
+    assert secret_val not in caplog.text

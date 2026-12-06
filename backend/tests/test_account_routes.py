@@ -414,10 +414,12 @@ async def test_internal_orders_auth_validation_idempotency_and_user_isolation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify POST /api/internal/orders checks secret, validates totals/mode, and deduplicates per user."""
+    from pydantic import SecretStr
+
     from app.settings import settings
 
     monkeypatch.setattr(settings, "ordering_mode", "simulated")
-    monkeypatch.setattr(settings, "livekit_api_secret", "test-agent-secret")
+    monkeypatch.setattr(settings, "agent_internal_secret", SecretStr("test-agent-secret"))
 
     client_a = _register_and_login("internal-a@example.com")
     client_b = _register_and_login("internal-b@example.com")
@@ -528,9 +530,11 @@ async def test_preferences_public_and_internal_routes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify GET/PUT /api/preferences and /api/internal/preferences/{user_id} persist and isolate."""
+    from pydantic import SecretStr
+
     from app.settings import settings
 
-    monkeypatch.setattr(settings, "livekit_api_secret", "test-agent-secret")
+    monkeypatch.setattr(settings, "agent_internal_secret", SecretStr("test-agent-secret"))
     client = _register_and_login("prefs-user@example.com")
     user = await get_user_repository().get_by_email("prefs-user@example.com")
     assert user is not None
@@ -574,3 +578,72 @@ async def test_preferences_public_and_internal_routes(
     )
     assert int_get.status_code == 200
     assert int_get.json()["dislikes"] == ["mushrooms"]
+
+
+@pytest.mark.asyncio
+async def test_internal_auth_cross_service_whitespace_and_rejections(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify cross-service AgentSettings->verify_agent_secret, rejections, whitespace, and no secret in logs."""
+    import sys
+    from pathlib import Path
+
+    from pydantic import SecretStr
+
+    from app.settings import Settings, settings
+
+    agent_dir = str(Path(__file__).resolve().parents[2] / "agent")
+    if agent_dir not in sys.path:
+        sys.path.insert(0, agent_dir)
+    from settings import AgentSettings
+
+    shared_secret = "cross-service-agent-secret-value-0123456789"
+    lk_secret = "separate-livekit-secret-value-0123456789"
+
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", f"{shared_secret}  \n")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", lk_secret)
+    backend_cfg = Settings(_env_file=None)
+    agent_cfg = AgentSettings.from_env()
+
+    monkeypatch.setattr(settings, "agent_internal_secret", backend_cfg.agent_internal_secret)
+    monkeypatch.setattr(settings, "livekit_api_secret", SecretStr(lk_secret))
+
+    client = _register_and_login("cross-svc@example.com")
+    user = await get_user_repository().get_by_email("cross-svc@example.com")
+    assert user is not None
+
+    # AgentSettings header accepted
+    ok_res = client.get(
+        f"/api/internal/preferences/{user.id}",
+        headers={"X-Agent-Secret": agent_cfg.agent_internal_secret.get_secret_value()},
+    )
+    assert ok_res.status_code == 200
+
+    # Trailing whitespace on incoming header also accepted
+    ws_res = client.get(
+        f"/api/internal/preferences/{user.id}",
+        headers={"X-Agent-Secret": f" {shared_secret}\t"},
+    )
+    assert ws_res.status_code == 200
+
+    # LiveKit secret, wrong secret, missing secret rejected (401) and never logged
+    bad_header = "wrong-header-secret-never-appear-in-logs"
+    caplog.set_level("DEBUG")
+    for hdrs in (
+        {},
+        {"X-Agent-Secret": lk_secret},
+        {"X-Agent-Secret": bad_header},
+    ):
+        res = client.get(f"/api/internal/preferences/{user.id}", headers=hdrs)
+        assert res.status_code == 401
+    assert bad_header not in caplog.text
+    assert lk_secret not in caplog.text
+
+    # Empty configured secret rejects everything
+    monkeypatch.setattr(settings, "agent_internal_secret", SecretStr(""))
+    empty_res = client.get(
+        f"/api/internal/preferences/{user.id}",
+        headers={"X-Agent-Secret": shared_secret},
+    )
+    assert empty_res.status_code == 401
