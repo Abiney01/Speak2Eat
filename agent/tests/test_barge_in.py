@@ -73,7 +73,8 @@ class _FakeAudioOutput(AudioOutput):
         )
 
 
-def test_session_interruption_config_uses_vad_and_false_interruption_resume(
+@pytest.mark.asyncio
+async def test_session_interruption_config_uses_vad_and_false_interruption_resume(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """create_session() configures VAD-only barge-in with false-interruption resume."""

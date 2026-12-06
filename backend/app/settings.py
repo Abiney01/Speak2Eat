@@ -146,7 +146,7 @@ class Settings(BaseSettings):
     def _normalize_ordering_mode(cls, value: object) -> str:
         """Normalize ORDERING_MODE to lowercase and validate allowed values."""
         if not isinstance(value, str):
-            raise ValueError("ORDERING_MODE must be one of: disabled, simulated, live.")
+            raise TypeError("ORDERING_MODE must be one of: disabled, simulated, live.")
         normalized = value.strip().lower()
         if normalized not in {"disabled", "simulated", "live"}:
             raise ValueError("ORDERING_MODE must be one of: disabled, simulated, live.")

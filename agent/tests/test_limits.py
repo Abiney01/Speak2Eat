@@ -116,7 +116,7 @@ def test_agent_redacting_filter_masks_pii_and_secrets() -> None:
 async def test_limits_reuses_shared_http_client_and_closes(monkeypatch: pytest.MonkeyPatch) -> None:
     import httpx
 
-    created: list["_TrackingClient"] = []
+    created: list[object] = []
 
     class _FakeResp:
         status_code = 200

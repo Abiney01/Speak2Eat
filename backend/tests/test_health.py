@@ -1,8 +1,7 @@
 """Smoke tests for the Speak2Eat FastAPI backend."""
 
-from fastapi.testclient import TestClient
-
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.main import app

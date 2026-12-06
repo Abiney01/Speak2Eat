@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Self
+
 import pytest
 
 from gate import CheckoutState
@@ -355,7 +357,7 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
         def __init__(self, *args, **kwargs) -> None:
             pass
 
-        async def __aenter__(self) -> "_FakeAsyncClient":
+        async def __aenter__(self) -> Self:
             return self
 
         async def __aexit__(self, *args) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal, TypedDict
 
 MAX_QUANTITY_PER_ITEM = 10
@@ -360,7 +360,7 @@ class MockFoodProvider:
             provider_order_ref=f"sim-{self._order_seq:04d}-{idempotency_key[:8]}",
             status="SIMULATED",
             total_paise=int(cart["total_paise"]),
-            placed_at=datetime.now(timezone.utc).isoformat(),
+            placed_at=datetime.now(UTC).isoformat(),
         )
         self._orders_by_key[idempotency_key] = result
         self._cart_quantities.clear()
