@@ -61,17 +61,28 @@ model Preference {
   @@map("preferences")
 }
 
+enum OrderStatus {
+  PLACED
+  DELIVERED
+  SIMULATED
+  FAILED
+  CANCELLED
+}
+
 model Order {
   id               Int         @id @default(autoincrement())
   userId           Int         @map("user_id")
   provider         Provider    @default(SWIGGY)
   providerOrderRef String?     @map("provider_order_ref") @db.VarChar(128)
-  status           String      @db.VarChar(32)
+  idempotencyKey   String?     @map("idempotency_key") @db.VarChar(128)
+  status           OrderStatus @default(PLACED)
   total            Decimal     @db.Decimal(10, 2)
   placedAt         DateTime    @default(now()) @map("placed_at") @db.Timestamptz(6)
   user             User        @relation(fields: [userId], references: [id])
   items            OrderItem[]
 
+  @@unique([userId, idempotencyKey])
+  @@index([userId, placedAt(sort: Desc)])
   @@map("orders")
 }
 

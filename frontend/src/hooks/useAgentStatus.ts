@@ -5,27 +5,37 @@ import { VoiceSessionContext } from "./useVoiceSession";
 
 export const TOPIC_STATUS = "s2e.status";
 
+export type OrderingMode = "disabled" | "simulated" | "live";
+
 export interface AgentStatusState {
-  orderingEnabled: boolean | null;
+  orderingMode: OrderingMode | null;
   agentState: string | null;
+  scenario: string | null;
 }
 
 const INITIAL_STATUS: AgentStatusState = {
-  orderingEnabled: null,
+  orderingMode: null,
   agentState: null,
+  scenario: null,
 };
 
 interface RawStatusPayload {
-  ordering_enabled: boolean;
+  ordering_mode: OrderingMode;
   agent_state: string;
+  scenario?: string;
 }
 
 function isValidStatusPayload(value: unknown): value is RawStatusPayload {
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
+  const modeValid =
+    record.ordering_mode === "disabled" ||
+    record.ordering_mode === "simulated" ||
+    record.ordering_mode === "live";
   return (
-    typeof record.ordering_enabled === "boolean" &&
-    typeof record.agent_state === "string"
+    modeValid &&
+    typeof record.agent_state === "string" &&
+    (record.scenario === undefined || typeof record.scenario === "string")
   );
 }
 
@@ -53,8 +63,9 @@ export function useAgentStatus(roomOverride?: Room | null): AgentStatusState {
       if (!isValidStatusPayload(parsed)) return;
 
       setStatus({
-        orderingEnabled: parsed.ordering_enabled,
+        orderingMode: parsed.ordering_mode,
         agentState: parsed.agent_state,
+        scenario: typeof parsed.scenario === "string" ? parsed.scenario : null,
       });
     };
 

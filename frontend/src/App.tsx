@@ -40,11 +40,13 @@ function HomeSessionView({
     checkout,
     orderResult,
     isSending,
+    requestCheckout,
     sendConfirm,
     sendCancel,
     clearCheckout,
   } = useCheckout();
   const [pathname, setPathname] = useState(() => window.location.pathname);
+  const [pendingCheckoutNav, setPendingCheckoutNav] = useState(false);
 
   useEffect(() => {
     const onPopState = () => setPathname(window.location.pathname);
@@ -58,6 +60,22 @@ function HomeSessionView({
     }
     setPathname(to);
   }, []);
+
+  useEffect(() => {
+    if (pendingCheckoutNav && checkout) {
+      setPendingCheckoutNav(false);
+      navigate("/checkout");
+    }
+  }, [pendingCheckoutNav, checkout, navigate]);
+
+  const handleCheckoutClick = useCallback(() => {
+    if (checkout) {
+      navigate("/checkout");
+      return;
+    }
+    setPendingCheckoutNav(true);
+    void requestCheckout();
+  }, [checkout, navigate, requestCheckout]);
 
   const handleLogout = useCallback(async () => {
     disconnect();
@@ -125,11 +143,11 @@ function HomeSessionView({
           }
         />
         <aside className="hidden flex-col gap-6 md:flex">
-          <CartPanel cart={cart} onCheckout={() => navigate("/checkout")} />
+          <CartPanel cart={cart} onCheckout={handleCheckoutClick} />
           <OrderHistoryList />
         </aside>
       </div>
-      <MobileCartBar cart={cart} />
+      <MobileCartBar cart={cart} onCheckout={handleCheckoutClick} />
     </AppShell>
   );
 }

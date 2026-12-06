@@ -6,11 +6,12 @@ import { Money, Sheet } from "./ui";
 
 export interface MobileCartBarProps {
   cart: CartState | null;
+  onCheckout?: () => void;
 }
 
 type SheetTab = "cart" | "history";
 
-export function MobileCartBar({ cart }: MobileCartBarProps) {
+export function MobileCartBar({ cart, onCheckout }: MobileCartBarProps) {
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<SheetTab>("cart");
 
@@ -96,8 +97,12 @@ export function MobileCartBar({ cart }: MobileCartBarProps) {
                 cart={cart}
                 onCheckout={() => {
                   setOpen(false);
-                  window.history.pushState({}, "", "/checkout");
-                  window.dispatchEvent(new PopStateEvent("popstate"));
+                  if (onCheckout) {
+                    onCheckout();
+                  } else {
+                    window.history.pushState({}, "", "/checkout");
+                    window.dispatchEvent(new PopStateEvent("popstate"));
+                  }
                 }}
               />
             ) : (

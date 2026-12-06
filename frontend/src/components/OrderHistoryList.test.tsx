@@ -99,4 +99,16 @@ describe("OrderHistoryList", () => {
     expect(await screen.findByText(/Masala Dosa 12/)).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenLastCalledWith(20, 0);
   });
+
+  it("shows Practice badge for SIMULATED orders", async () => {
+    vi.spyOn(api, "fetchOrders").mockResolvedValueOnce({
+      items: [{ ...makeOrder(1), status: "SIMULATED" }],
+      total: 1,
+      limit: 10,
+      offset: 0,
+    });
+
+    renderOrderHistory();
+    expect(await screen.findByText("Practice")).toBeInTheDocument();
+  });
 });

@@ -7,17 +7,20 @@ export interface PracticeBannerProps {
 }
 
 export function PracticeBanner({ room }: PracticeBannerProps) {
-  const { orderingEnabled } = useAgentStatus(room);
+  const { orderingMode } = useAgentStatus(room);
 
-  if (orderingEnabled === true) {
+  if (orderingMode === "live") {
     return null;
   }
 
+  const copy =
+    orderingMode === "simulated"
+      ? "Practice mode: orders are simulated, nothing is sent to Swiggy"
+      : "Practice mode: orders can't be placed";
+
   return (
     <div className="mx-auto max-w-page px-4 pt-3 sm:px-8">
-      <Banner variant="alert">
-        Practice mode. Orders are not sent to Swiggy.
-      </Banner>
+      <Banner variant="alert">{copy}</Banner>
     </div>
   );
 }

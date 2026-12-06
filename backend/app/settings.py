@@ -1,5 +1,9 @@
 """Application settings loaded from environment variables."""
 
+import warnings
+from typing import Literal
+from urllib.parse import urlparse
+
 from cryptography.fernet import Fernet
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -8,6 +12,26 @@ MIN_SESSION_SECRET_LENGTH = 32
 DEFAULT_DEV_POSTGRES_PASSWORDS = {"app", "postgres", ""}
 DEFAULT_DEV_LIVEKIT_KEYS = {"devkey", ""}
 DEFAULT_DEV_LIVEKIT_SECRETS = {"secret", ""}
+DISALLOWED_LIVE_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _normalized_app_env(app_env: str) -> str:
+    """Return normalized lowercase APP_ENV string."""
+    return app_env.strip().lower()
+
+
+def _is_disallowed_live_url(url: str) -> bool:
+    """Return True if URL is empty, points to localhost/loopback, or mentions simulator."""
+    cleaned = url.strip().lower()
+    if not cleaned:
+        return True
+    if "simulator" in cleaned:
+        return True
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    if host in DISALLOWED_LIVE_HOSTS:
+        return True
+    return any(h in cleaned for h in ("localhost", "127.0.0.1"))
 
 
 class Settings(BaseSettings):
@@ -46,7 +70,9 @@ class Settings(BaseSettings):
 
     # Safety & Auth
     app_env: str = "dev"
-    ordering_enabled: bool = False
+    ordering_mode: Literal["disabled", "simulated", "live"] = "disabled"
+    ordering_enabled: bool | None = None
+    swiggy_live_enabled: bool = False
     token_encryption_key: str = ""
     token_encryption_keys: list[str] = []
     session_secret: str = ""
@@ -117,10 +143,61 @@ class Settings(BaseSettings):
             ]
         return keys
 
+    @field_validator("ordering_mode", mode="before")
+    @classmethod
+    def _normalize_ordering_mode(cls, value: object) -> str:
+        """Normalize ORDERING_MODE to lowercase and validate allowed values."""
+        if not isinstance(value, str):
+            raise ValueError("ORDERING_MODE must be one of: disabled, simulated, live.")
+        normalized = value.strip().lower()
+        if normalized not in {"disabled", "simulated", "live"}:
+            raise ValueError("ORDERING_MODE must be one of: disabled, simulated, live.")
+        return normalized
+
+    @model_validator(mode="after")
+    def _validate_ordering_mode(self) -> "Settings":
+        """Handle deprecated ORDERING_ENABLED alias and guard ORDERING_MODE=live."""
+        if self.ordering_enabled is True:
+            raise ValueError(
+                "ORDERING_ENABLED is deprecated and cannot be set to true. "
+                "Use ORDERING_MODE=simulated or ORDERING_MODE=live instead."
+            )
+        if self.ordering_enabled is False:
+            if "ordering_mode" in self.model_fields_set and self.ordering_mode != "disabled":
+                raise ValueError(
+                    f"Conflicting settings: ORDERING_ENABLED=false conflicts with "
+                    f"ORDERING_MODE='{self.ordering_mode}'. Remove ORDERING_ENABLED."
+                )
+            warnings.warn(
+                "ORDERING_ENABLED is deprecated; use ORDERING_MODE=disabled instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+
+        if self.ordering_mode == "live":
+            if _normalized_app_env(self.app_env) != "production":
+                raise ValueError(
+                    "ORDERING_MODE='live' requires APP_ENV='production'."
+                )
+            if not self.swiggy_live_enabled:
+                raise ValueError(
+                    "ORDERING_MODE='live' requires SWIGGY_LIVE_ENABLED=true."
+                )
+            if not self.swiggy_oauth_client_id.strip() or not self.swiggy_mcp_food_url.strip():
+                raise ValueError(
+                    "ORDERING_MODE='live' requires non-empty SWIGGY_OAUTH_CLIENT_ID and SWIGGY_MCP_FOOD_URL."
+                )
+            if _is_disallowed_live_url(self.swiggy_mcp_food_url):
+                raise ValueError(
+                    "ORDERING_MODE='live' cannot use a localhost, 127.0.0.1, or simulator SWIGGY_MCP_FOOD_URL."
+                )
+
+        return self
+
     @model_validator(mode="after")
     def _validate_non_dev_secrets(self) -> "Settings":
         """Fail closed in non-dev when secrets, Fernet keys, or default credentials are unsafe."""
-        if self.app_env.strip().lower() == "dev":
+        if _normalized_app_env(self.app_env) == "dev":
             return self
 
         session_secrets = self.get_session_secrets()

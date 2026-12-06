@@ -2,12 +2,81 @@
 
 from __future__ import annotations
 
+import os
+import re
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Literal, TypedDict
 
 MAX_QUANTITY_PER_ITEM = 10
 MAX_ITEMS_PER_CART = 15
-DELIVERY_FEE_RUPEES = 30
+DELIVERY_FEE_PAISE = 3000
+
+MockScenario = Literal[
+    "ok",
+    "item_unavailable",
+    "price_changed_before_place",
+    "place_timeout",
+    "place_rejected",
+]
+VALID_MOCK_SCENARIOS: frozenset[str] = frozenset(
+    {
+        "ok",
+        "item_unavailable",
+        "price_changed_before_place",
+        "place_timeout",
+        "place_rejected",
+    }
+)
+
+
+class ProviderError(Exception):
+    """Base error for food provider order placement failures."""
+
+
+class ItemUnavailableError(ProviderError):
+    """Raised when a cart item becomes unavailable before placement."""
+
+
+class PriceChangedError(ProviderError):
+    """Raised when cart prices change before placement."""
+
+
+class PlaceOrderTimeoutError(ProviderError, TimeoutError):
+    """Raised when order placement times out."""
+
+
+class PlaceOrderRejectedError(ProviderError):
+    """Raised when the provider rejects order placement."""
+
+
+class CartItem(TypedDict):
+    """Single item in a Cart, with price in integer paise."""
+
+    id: str
+    name: str
+    quantity: int
+    price_paise: int
+
+
+class Cart(TypedDict):
+    """Canonical cart representation with all monetary fields in integer paise."""
+
+    provider: str
+    items: list[CartItem]
+    subtotal_paise: int
+    fees_paise: int
+    total_paise: int
+
+
+@dataclass(frozen=True)
+class OrderResult:
+    """Result returned by FoodProvider.place_order."""
+
+    provider_order_ref: str
+    status: str
+    total_paise: int
+    placed_at: str
 
 
 def _normalize_quantity(value: Any) -> int:
@@ -22,12 +91,22 @@ def _normalize_quantity(value: Any) -> int:
     return value
 
 
+_GENERIC_SEARCH_WORDS: frozenset[str] = frozenset(
+    {"food", "restaurant", "restaurants", "order", "want", "some"}
+)
+
+
+def _tokenize(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
 @dataclass(frozen=True)
 class _Restaurant:
     id: str
     name: str
     cuisine: str
     description: str
+    tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -35,7 +114,7 @@ class _Dish:
     id: str
     restaurant_id: str
     name: str
-    price: int  # integer rupees
+    price_paise: int  # integer paise
     veg: bool
 
 
@@ -45,30 +124,44 @@ _RESTAURANTS: tuple[_Restaurant, ...] = (
         name="Sagar Ratna",
         cuisine="South Indian",
         description="Dosas, idlis, and filter coffee",
+        tags=("breakfast", "south indian", "tiffin"),
     ),
     _Restaurant(
         id="rest-punjab",
         name="Punjab Grill",
         cuisine="North Indian",
         description="Tandoor classics, curries, and biryanis",
+        tags=("north indian", "tandoor", "lunch", "dinner"),
+    ),
+    _Restaurant(
+        id="rest-darshini",
+        name="MTR Darshini",
+        cuisine="South Indian",
+        description="Classic South Indian breakfast: idli, dosa, poha, and upma",
+        tags=("breakfast", "south indian", "tiffin"),
     ),
 )
 
 _DISHES: tuple[_Dish, ...] = (
     # Sagar Ratna (6 dishes)
-    _Dish(id="dosa-masala", restaurant_id="rest-sagar", name="Masala Dosa", price=140, veg=True),
-    _Dish(id="idli-sambar", restaurant_id="rest-sagar", name="Idli Sambar", price=90, veg=True),
-    _Dish(id="vada-medu", restaurant_id="rest-sagar", name="Medu Vada", price=95, veg=True),
-    _Dish(id="uttapam-onion", restaurant_id="rest-sagar", name="Onion Uttapam", price=130, veg=True),
-    _Dish(id="pongal-ven", restaurant_id="rest-sagar", name="Ven Pongal", price=115, veg=True),
-    _Dish(id="coffee-filter", restaurant_id="rest-sagar", name="Filter Coffee", price=60, veg=True),
+    _Dish(id="dosa-masala", restaurant_id="rest-sagar", name="Masala Dosa", price_paise=14000, veg=True),
+    _Dish(id="idli-sambar", restaurant_id="rest-sagar", name="Idli Sambar", price_paise=9000, veg=True),
+    _Dish(id="vada-medu", restaurant_id="rest-sagar", name="Medu Vada", price_paise=9500, veg=True),
+    _Dish(id="uttapam-onion", restaurant_id="rest-sagar", name="Onion Uttapam", price_paise=13000, veg=True),
+    _Dish(id="pongal-ven", restaurant_id="rest-sagar", name="Ven Pongal", price_paise=11500, veg=True),
+    _Dish(id="coffee-filter", restaurant_id="rest-sagar", name="Filter Coffee", price_paise=6000, veg=True),
     # Punjab Grill (6 dishes)
-    _Dish(id="paneer-tikka", restaurant_id="rest-punjab", name="Paneer Tikka", price=260, veg=True),
-    _Dish(id="butter-chicken", restaurant_id="rest-punjab", name="Butter Chicken", price=320, veg=False),
-    _Dish(id="dal-makhani", restaurant_id="rest-punjab", name="Dal Makhani", price=240, veg=True),
-    _Dish(id="naan-garlic", restaurant_id="rest-punjab", name="Garlic Naan", price=75, veg=True),
-    _Dish(id="biryani-chicken", restaurant_id="rest-punjab", name="Chicken Dum Biryani", price=290, veg=False),
-    _Dish(id="lassi-mango", restaurant_id="rest-punjab", name="Mango Lassi", price=110, veg=True),
+    _Dish(id="paneer-tikka", restaurant_id="rest-punjab", name="Paneer Tikka", price_paise=26000, veg=True),
+    _Dish(id="butter-chicken", restaurant_id="rest-punjab", name="Butter Chicken", price_paise=32000, veg=False),
+    _Dish(id="dal-makhani", restaurant_id="rest-punjab", name="Dal Makhani", price_paise=24000, veg=True),
+    _Dish(id="naan-garlic", restaurant_id="rest-punjab", name="Garlic Naan", price_paise=7500, veg=True),
+    _Dish(id="biryani-chicken", restaurant_id="rest-punjab", name="Chicken Dum Biryani", price_paise=29000, veg=False),
+    _Dish(id="lassi-mango", restaurant_id="rest-punjab", name="Mango Lassi", price_paise=11000, veg=True),
+    # MTR Darshini (4 dishes)
+    _Dish(id="darshini-idli", restaurant_id="rest-darshini", name="Idli", price_paise=8000, veg=True),
+    _Dish(id="darshini-dosa", restaurant_id="rest-darshini", name="Dosa", price_paise=11000, veg=True),
+    _Dish(id="darshini-poha", restaurant_id="rest-darshini", name="Poha", price_paise=7500, veg=True),
+    _Dish(id="darshini-upma", restaurant_id="rest-darshini", name="Upma", price_paise=8500, veg=True),
 )
 
 _DISHES_BY_ID: dict[str, _Dish] = {dish.id: dish for dish in _DISHES}
@@ -79,53 +172,101 @@ class MockFoodProvider:
 
     provider_name: str = "mock"
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        provider_name: str = "mock",
+        *,
+        scenario: str | None = None,
+    ) -> None:
+        self.provider_name = provider_name
         self._cart_quantities: dict[str, int] = {}
+        self._orders_by_key: dict[str, OrderResult] = {}
+        self._order_seq: int = 0
+        self._price_overrides: dict[str, int] = {}
+        self._price_bump_applied: bool = False
+        raw_scenario = scenario if scenario is not None else os.getenv("MOCK_SCENARIO", "ok")
+        self.set_scenario(raw_scenario)
 
-    def search_restaurants(self, query: str, cuisine: str | None = None) -> list[dict[str, Any]]:
-        """Search fixed restaurants by query (matching name, description, cuisine, or dishes)."""
-        q = query.strip().lower()
-        c = cuisine.strip().lower() if cuisine else None
-        results: list[dict[str, Any]] = []
+    @property
+    def scenario(self) -> MockScenario:
+        """Return the active failure-injection scenario for this provider instance."""
+        return self._scenario
+
+    def set_scenario(self, scenario: str) -> MockScenario:
+        """Set the failure-injection scenario on this instance only."""
+        normalized = scenario.strip().lower()
+        if normalized not in VALID_MOCK_SCENARIOS:
+            raise ValueError(
+                f"Invalid MOCK_SCENARIO={scenario!r}; expected one of {sorted(VALID_MOCK_SCENARIOS)}"
+            )
+        self._scenario: MockScenario = normalized  # type: ignore[assignment]
+        self._price_bump_applied = False
+        return self._scenario
+
+    async def search_restaurants(self, query: str, cuisine: str | None = None) -> list[dict[str, Any]]:
+        """Search fixed restaurants using ranked token overlap over name, cuisine, tags, and dishes."""
+        q = query.strip()
+        q_tokens = _tokenize(q) - _GENERIC_SEARCH_WORDS
+        c_tokens = _tokenize(cuisine) if cuisine and cuisine.strip() else set()
+        scored: list[tuple[int, dict[str, Any]]] = []
 
         for restaurant in _RESTAURANTS:
-            if c and c not in restaurant.cuisine.lower():
+            rest_cuisine_tokens = _tokenize(restaurant.cuisine)
+            if c_tokens and not c_tokens.issubset(rest_cuisine_tokens):
                 continue
 
-            dish_names = [d.name.lower() for d in _DISHES if d.restaurant_id == restaurant.id]
-            haystack = " ".join(
-                [restaurant.name.lower(), restaurant.description.lower(), restaurant.cuisine.lower(), *dish_names]
-            )
-            if not q or q in ("*", "all") or q in haystack:
-                results.append(
-                    {
-                        "id": restaurant.id,
-                        "name": restaurant.name,
-                        "cuisine": restaurant.cuisine,
-                        "description": restaurant.description,
-                    }
-                )
-        return results
+            row = {
+                "id": restaurant.id,
+                "name": restaurant.name,
+                "cuisine": restaurant.cuisine,
+                "description": restaurant.description,
+                "tags": list(restaurant.tags),
+            }
+            if not q or q in ("*", "all") or not q_tokens:
+                scored.append((1, row))
+                continue
 
-    def get_menu(self, restaurant_id: str) -> list[dict[str, Any]]:
+            dish_names = [d.name for d in _DISHES if d.restaurant_id == restaurant.id]
+            haystack_tokens = (
+                _tokenize(restaurant.name)
+                | rest_cuisine_tokens
+                | _tokenize(" ".join(restaurant.tags))
+                | _tokenize(" ".join(dish_names))
+            )
+            overlap = len(q_tokens & haystack_tokens)
+            if overlap > 0:
+                scored.append((overlap, row))
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [row for _, row in scored]
+
+    async def get_menu(self, restaurant_id: str) -> list[dict[str, Any]]:
         """Return menu items for the given restaurant_id."""
         return [
             {
                 "id": dish.id,
                 "restaurant_id": dish.restaurant_id,
                 "name": dish.name,
-                "price": dish.price,
+                "price_paise": dish.price_paise,
                 "veg": dish.veg,
             }
             for dish in _DISHES
             if dish.restaurant_id == restaurant_id
         ]
 
-    def add_to_cart(self, item_id: str, quantity: int | None = 1) -> dict[str, Any]:
+    async def add_to_cart(self, item_id: str, quantity: int | None = 1) -> Cart:
         """Add quantity of item_id to the cart (null becomes 1; negatives rejected)."""
         dish = _DISHES_BY_ID.get(item_id)
         if dish is None:
             raise ValueError(f"Unknown item_id: {item_id}")
+
+        if self._cart_quantities:
+            first_id = next(iter(self._cart_quantities))
+            cart_rest_id = _DISHES_BY_ID[first_id].restaurant_id
+            if dish.restaurant_id != cart_rest_id:
+                raise ValueError(
+                    "Cannot mix items from different restaurants in the same cart. Clear the cart first."
+                )
 
         qty = _normalize_quantity(quantity)
         existing = self._cart_quantities.get(item_id, 0)
@@ -137,14 +278,14 @@ class MockFoodProvider:
             raise ValueError(f"quantity cannot exceed {MAX_QUANTITY_PER_ITEM}")
 
         self._cart_quantities[item_id] = new_qty
-        return self.get_cart()
+        return await self.get_cart()
 
-    def remove_from_cart(self, item_id: str) -> dict[str, Any]:
+    async def remove_from_cart(self, item_id: str) -> Cart:
         """Remove item_id from the cart completely."""
         self._cart_quantities.pop(item_id, None)
-        return self.get_cart()
+        return await self.get_cart()
 
-    def set_cart_item_quantity(self, item_id: str, quantity: int | None) -> dict[str, Any]:
+    async def set_cart_item_quantity(self, item_id: str, quantity: int | None) -> Cart:
         """Set explicit quantity for item_id in the cart (null becomes 1; negatives rejected)."""
         dish = _DISHES_BY_ID.get(item_id)
         if dish is None:
@@ -155,29 +296,72 @@ class MockFoodProvider:
             raise ValueError(f"Cart cannot exceed {MAX_ITEMS_PER_CART} distinct items")
 
         self._cart_quantities[item_id] = qty
-        return self.get_cart()
+        return await self.get_cart()
 
-    def get_cart(self) -> dict[str, Any]:
-        """Return a fresh snapshot of the current cart with integer rupee totals."""
-        items: list[dict[str, Any]] = []
-        subtotal = 0
+    async def get_cart(self) -> Cart:
+        """Return a fresh snapshot of the current cart with integer paise totals."""
+        items: list[CartItem] = []
+        subtotal_paise = 0
         for item_id, qty in self._cart_quantities.items():
             dish = _DISHES_BY_ID[item_id]
-            subtotal += dish.price * qty
+            unit_price = self._price_overrides.get(item_id, dish.price_paise)
+            subtotal_paise += unit_price * qty
             items.append(
                 {
                     "id": dish.id,
                     "name": dish.name,
                     "quantity": qty,
-                    "price": dish.price,
+                    "price_paise": unit_price,
                 }
             )
 
-        fees = DELIVERY_FEE_RUPEES if items else 0
+        fees_paise = DELIVERY_FEE_PAISE if items else 0
         return {
             "provider": self.provider_name,
             "items": items,
-            "subtotal": subtotal,
-            "fees": fees,
-            "total": subtotal + fees,
+            "subtotal_paise": subtotal_paise,
+            "fees_paise": fees_paise,
+            "total_paise": subtotal_paise + fees_paise,
         }
+
+    async def place_order(self, cart: Cart, idempotency_key: str) -> OrderResult:
+        """Place a simulated order with idempotency and MOCK_SCENARIO failure injection."""
+        if not idempotency_key or not idempotency_key.strip():
+            raise ValueError("idempotency_key must be non-empty")
+
+        existing = self._orders_by_key.get(idempotency_key)
+        if existing is not None:
+            return existing
+
+        if not cart.get("items"):
+            raise ValueError("Cannot place an order with an empty cart")
+
+        if self._scenario == "item_unavailable":
+            raise ItemUnavailableError("One or more items in your cart are no longer available.")
+
+        if self._scenario == "price_changed_before_place" and not self._price_bump_applied:
+            first_id = str(cart["items"][0]["id"])
+            base_price = self._price_overrides.get(
+                first_id,
+                _DISHES_BY_ID[first_id].price_paise if first_id in _DISHES_BY_ID else int(cart["items"][0]["price_paise"]),
+            )
+            self._price_overrides[first_id] = base_price + 1000
+            self._price_bump_applied = True
+            raise PriceChangedError("Item prices changed before order placement.")
+
+        if self._scenario == "place_timeout":
+            raise PlaceOrderTimeoutError("Order placement timed out.")
+
+        if self._scenario == "place_rejected":
+            raise PlaceOrderRejectedError("Order was rejected by the restaurant.")
+
+        self._order_seq += 1
+        result = OrderResult(
+            provider_order_ref=f"sim-{self._order_seq:04d}-{idempotency_key[:8]}",
+            status="SIMULATED",
+            total_paise=int(cart["total_paise"]),
+            placed_at=datetime.now(timezone.utc).isoformat(),
+        )
+        self._orders_by_key[idempotency_key] = result
+        self._cart_quantities.clear()
+        return result

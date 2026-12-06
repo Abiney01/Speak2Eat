@@ -59,6 +59,7 @@ class OrderRecord:
     total: Decimal
     placed_at: datetime
     items: list[OrderItemRecord] = field(default_factory=list)
+    idempotency_key: str | None = None
 
 
 class AddressRepository(Protocol):
@@ -137,6 +138,43 @@ class ProviderConnectionRepository(Protocol):
         ...
 
 
+@dataclass
+class PreferenceRecord:
+    """User food preference record."""
+
+    user_id: int
+    cuisines: list[str] = field(default_factory=list)
+    spice_level: str | None = None
+    diet: str | None = None
+    budget: int | None = None
+    dislikes: list[str] = field(default_factory=list)
+
+
+class PreferenceRepository(Protocol):
+    """Persistence interface for user food preferences."""
+
+    async def get_by_user(self, user_id: int) -> PreferenceRecord | None:
+        """Return preferences for user_id if present."""
+        ...
+
+    async def upsert_by_user(
+        self,
+        user_id: int,
+        *,
+        cuisines: list[str] | None = None,
+        spice_level: str | None = None,
+        diet: str | None = None,
+        budget: int | None = None,
+        dislikes: list[str] | None = None,
+    ) -> PreferenceRecord:
+        """Create or update preferences for user_id."""
+        ...
+
+    async def delete_by_user(self, user_id: int) -> None:
+        """Delete preferences for user_id."""
+        ...
+
+
 class OrderRepository(Protocol):
     """Persistence interface for order history."""
 
@@ -150,12 +188,21 @@ class OrderRepository(Protocol):
         """Return (paginated orders newest-first with items, total count)."""
         ...
 
+    async def get_by_idempotency_key(
+        self,
+        user_id: int,
+        idempotency_key: str,
+    ) -> OrderRecord | None:
+        """Return an existing order for (user_id, idempotency_key) if present."""
+        ...
+
     async def create_order(
         self,
         user_id: int,
         *,
         provider: str,
         provider_order_ref: str | None,
+        idempotency_key: str | None = None,
         status: str,
         total: Decimal,
         items: list[tuple[str, int, Decimal]],
@@ -212,7 +259,8 @@ def _to_order_record(row: object) -> OrderRecord:
         user_id=row.userId,  # type: ignore[attr-defined]
         provider=str(row.provider),  # type: ignore[attr-defined]
         provider_order_ref=row.providerOrderRef,  # type: ignore[attr-defined]
-        status=row.status,  # type: ignore[attr-defined]
+        idempotency_key=getattr(row, "idempotencyKey", None),
+        status=str(row.status),  # type: ignore[attr-defined]
         total=Decimal(str(row.total)),  # type: ignore[attr-defined]
         placed_at=row.placedAt,  # type: ignore[attr-defined]
         items=items,
@@ -372,12 +420,25 @@ class PrismaOrderRepository:
         )
         return [_to_order_record(r) for r in rows], total
 
+    async def get_by_idempotency_key(
+        self,
+        user_id: int,
+        idempotency_key: str,
+    ) -> OrderRecord | None:
+        await ensure_db_connected()
+        row = await db.order.find_first(
+            where={"userId": user_id, "idempotencyKey": idempotency_key},
+            include={"items": True},
+        )
+        return _to_order_record(row) if row is not None else None
+
     async def create_order(
         self,
         user_id: int,
         *,
         provider: str,
         provider_order_ref: str | None,
+        idempotency_key: str | None = None,
         status: str,
         total: Decimal,
         items: list[tuple[str, int, Decimal]],
@@ -389,6 +450,7 @@ class PrismaOrderRepository:
                 "userId": user_id,
                 "provider": provider,
                 "providerOrderRef": provider_order_ref,
+                **({"idempotencyKey": idempotency_key} if idempotency_key is not None else {}),
                 "status": status,
                 "total": total,
                 **({"placedAt": placed_at} if placed_at is not None else {}),
@@ -572,12 +634,23 @@ class InMemoryOrderRepository:
         total = len(user_orders)
         return user_orders[offset : offset + limit], total
 
+    async def get_by_idempotency_key(
+        self,
+        user_id: int,
+        idempotency_key: str,
+    ) -> OrderRecord | None:
+        for order in self._orders.values():
+            if order.user_id == user_id and order.idempotency_key == idempotency_key:
+                return order
+        return None
+
     async def create_order(
         self,
         user_id: int,
         *,
         provider: str,
         provider_order_ref: str | None,
+        idempotency_key: str | None = None,
         status: str,
         total: Decimal,
         items: list[tuple[str, int, Decimal]],
@@ -603,6 +676,7 @@ class InMemoryOrderRepository:
             user_id=user_id,
             provider=provider,
             provider_order_ref=provider_order_ref,
+            idempotency_key=idempotency_key,
             status=status,
             total=total,
             placed_at=placed_at or datetime.now(UTC),
@@ -623,9 +697,128 @@ class InMemoryOrderRepository:
         self._next_item_id = 1
 
 
+def _to_preference_record(row: object) -> PreferenceRecord:
+    raw_cuisines = getattr(row, "cuisines", None)
+    raw_dislikes = getattr(row, "dislikes", None)
+    return PreferenceRecord(
+        user_id=row.userId,  # type: ignore[attr-defined]
+        cuisines=list(raw_cuisines) if isinstance(raw_cuisines, list) else [],
+        spice_level=getattr(row, "spiceLevel", None),
+        diet=getattr(row, "diet", None),
+        budget=getattr(row, "budget", None),
+        dislikes=list(raw_dislikes) if isinstance(raw_dislikes, list) else [],
+    )
+
+
+class PrismaPreferenceRepository:
+    """Prisma-backed user preference repository."""
+
+    async def get_by_user(self, user_id: int) -> PreferenceRecord | None:
+        await ensure_db_connected()
+        row = await db.preference.find_unique(where={"userId": user_id})
+        return _to_preference_record(row) if row is not None else None
+
+    async def upsert_by_user(
+        self,
+        user_id: int,
+        *,
+        cuisines: list[str] | None = None,
+        spice_level: str | None = None,
+        diet: str | None = None,
+        budget: int | None = None,
+        dislikes: list[str] | None = None,
+    ) -> PreferenceRecord:
+        await ensure_db_connected()
+        existing = await self.get_by_user(user_id)
+        merged_cuisines = cuisines if cuisines is not None else (existing.cuisines if existing else [])
+        merged_spice = spice_level if spice_level is not None else (existing.spice_level if existing else None)
+        merged_diet = diet if diet is not None else (existing.diet if existing else None)
+        merged_budget = budget if budget is not None else (existing.budget if existing else None)
+        merged_dislikes = dislikes if dislikes is not None else (existing.dislikes if existing else [])
+
+        from prisma import Json
+
+        row = await db.preference.upsert(
+            where={"userId": user_id},
+            data={
+                "create": {
+                    "userId": user_id,
+                    "cuisines": Json(merged_cuisines),
+                    "spiceLevel": merged_spice,
+                    "diet": merged_diet,
+                    "budget": merged_budget,
+                    "dislikes": Json(merged_dislikes),
+                },
+                "update": {
+                    "cuisines": Json(merged_cuisines),
+                    "spiceLevel": merged_spice,
+                    "diet": merged_diet,
+                    "budget": merged_budget,
+                    "dislikes": Json(merged_dislikes),
+                },
+            },
+        )
+        return _to_preference_record(row)
+
+    async def delete_by_user(self, user_id: int) -> None:
+        await ensure_db_connected()
+        await db.preference.delete_many(where={"userId": user_id})
+
+
+class InMemoryPreferenceRepository:
+    """In-memory preference repository for unit tests."""
+
+    def __init__(self) -> None:
+        self._items: dict[int, PreferenceRecord] = {}
+
+    async def get_by_user(self, user_id: int) -> PreferenceRecord | None:
+        return self._items.get(user_id)
+
+    async def upsert_by_user(
+        self,
+        user_id: int,
+        *,
+        cuisines: list[str] | None = None,
+        spice_level: str | None = None,
+        diet: str | None = None,
+        budget: int | None = None,
+        dislikes: list[str] | None = None,
+    ) -> PreferenceRecord:
+        existing = self._items.get(user_id)
+        rec = PreferenceRecord(
+            user_id=user_id,
+            cuisines=list(cuisines) if cuisines is not None else (list(existing.cuisines) if existing else []),
+            spice_level=spice_level if spice_level is not None else (existing.spice_level if existing else None),
+            diet=diet if diet is not None else (existing.diet if existing else None),
+            budget=budget if budget is not None else (existing.budget if existing else None),
+            dislikes=list(dislikes) if dislikes is not None else (list(existing.dislikes) if existing else []),
+        )
+        self._items[user_id] = rec
+        return rec
+
+    async def delete_by_user(self, user_id: int) -> None:
+        self._items.pop(user_id, None)
+
+    def reset(self) -> None:
+        """Clear all stored preferences."""
+        self._items.clear()
+
+
 address_repo: AddressRepository = PrismaAddressRepository()
 provider_connection_repo: ProviderConnectionRepository = PrismaProviderConnectionRepository()
 order_repo: OrderRepository = PrismaOrderRepository()
+preference_repo: PreferenceRepository = PrismaPreferenceRepository()
+
+
+def set_preference_repository(repo: PreferenceRepository) -> None:
+    """Swap the active preference repository (used by tests)."""
+    global preference_repo
+    preference_repo = repo
+
+
+def get_preference_repository() -> PreferenceRepository:
+    """Return the active preference repository."""
+    return preference_repo
 
 
 def set_address_repository(repo: AddressRepository) -> None:

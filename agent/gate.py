@@ -17,13 +17,23 @@ def summary_hash(cart: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _format_total_rupees(cart: dict[str, Any]) -> str:
+    """Format cart total (from total_paise or legacy total) in rupees."""
+    if "total_paise" in cart:
+        paise = int(cart["total_paise"])
+        if paise % 100 == 0:
+            return str(paise // 100)
+        return f"{paise / 100:.2f}".rstrip("0").rstrip(".")
+    return str(cart.get("total", 0))
+
+
 def render_cart_summary(cart: dict[str, Any]) -> str:
     """Render a short deterministic spoken summary of the cart."""
     items = cart.get("items", [])
-    total = cart.get("total", 0)
+    total_str = _format_total_rupees(cart)
     parts = [f"{item.get('quantity', 1)} {item.get('name', 'item')}" for item in items]
     items_text = ", ".join(parts) if parts else "no items"
-    return f"Your cart has {items_text}, total rupees {total}."
+    return f"Your cart has {items_text}, total rupees {total_str}."
 
 
 @dataclass
@@ -147,36 +157,116 @@ class CheckoutState:
         )
 
 
+@dataclass(frozen=True)
+class GatePlaceOrderResult:
+    """Structured result from the confirmation gate's place_order check."""
+
+    status: str
+    message: str
+    order_ref: str | None = None
+    total_paise: int | None = None
+    placed_at: str | None = None
+    updated_cart: dict[str, Any] | None = None
+    new_confirm_token: ConfirmToken | None = None
+    placed_cart: dict[str, Any] | None = None
+
+
 async def place_order(
     state: CheckoutState,
     *,
     confirm_token: str,
     sender_identity: str | None,
     idempotency_key: str,
-    swiggy_client: Any = None,
-    ordering_enabled: bool = False,
+    provider: Any = None,
+    ordering_mode: str = "disabled",
+    session_id: str | None = None,
     now: float | None = None,
-) -> str:
-    """Gate-enforced order placement stub with idempotency key support."""
-    if not ordering_enabled:
-        return "Ordering is disabled in this environment."
+) -> GatePlaceOrderResult:
+    """Gate-enforced order placement with cart re-fetch, token consumption, and idempotency."""
     if not idempotency_key:
-        return "Missing idempotency key."
-    if swiggy_client is None:
-        return "Swiggy client is not configured."
+        return GatePlaceOrderResult(
+            status="rejected",
+            message="Missing idempotency key.",
+        )
+    if provider is None:
+        return GatePlaceOrderResult(
+            status="failed",
+            message="Food provider is not configured.",
+        )
 
-    cart = await swiggy_client.get_cart()
+    if state.active_token is None or state.active_token.used:
+        return GatePlaceOrderResult(
+            status="rejected",
+            message="Invalid, expired, or unauthorized confirmation.",
+        )
+
+    cart = await provider.get_cart()
     if state.invalidate_on_cart_change(cart):
-        state.last_heard_summary_hash = summary_hash(cart)
-        state.awaiting_confirm = True
-        return render_cart_summary(cart)
+        state.issue_confirm_token(cart, now=now)
+        return GatePlaceOrderResult(
+            status="cart_changed",
+            message=f"Your cart changed. {render_cart_summary(cart)} Tap Confirm to place the order.",
+            updated_cart=cart,
+            new_confirm_token=state.active_token,
+        )
 
     if not state.consume_confirm_token(
         confirm_token=confirm_token,
         sender_identity=sender_identity,
         cart_summary_hash=summary_hash(cart),
+        session_id=session_id,
         now=now,
     ):
-        return "Invalid, expired, or unauthorized confirmation."
+        return GatePlaceOrderResult(
+            status="rejected",
+            message="Invalid, expired, or unauthorized confirmation.",
+        )
 
-    return await swiggy_client.place_order(cart, idempotency_key=idempotency_key)
+    if ordering_mode not in {"simulated", "live"}:
+        return GatePlaceOrderResult(
+            status="ordering_disabled",
+            message="Ordering is disabled in this environment.",
+        )
+
+    from tools.mock_provider import (
+        ItemUnavailableError,
+        PlaceOrderRejectedError,
+        PlaceOrderTimeoutError,
+        PriceChangedError,
+    )
+
+    try:
+        order_res = await provider.place_order(cart, idempotency_key=idempotency_key)
+    except PriceChangedError:
+        fresh_cart = await provider.get_cart()
+        state.issue_confirm_token(fresh_cart, now=now)
+        return GatePlaceOrderResult(
+            status="cart_changed",
+            message=f"Prices changed before placing. {render_cart_summary(fresh_cart)} Tap Confirm to place the order.",
+            updated_cart=fresh_cart,
+            new_confirm_token=state.active_token,
+        )
+    except (PlaceOrderTimeoutError, TimeoutError):
+        return GatePlaceOrderResult(
+            status="timeout",
+            message="Order placement timed out. No order was placed; please try again.",
+        )
+    except (ItemUnavailableError, PlaceOrderRejectedError) as exc:
+        return GatePlaceOrderResult(
+            status="failed",
+            message=str(exc) or "Order could not be placed.",
+        )
+
+    msg = (
+        f"Practice order placed ({order_res.provider_order_ref})."
+        if ordering_mode == "simulated"
+        else f"Order placed ({order_res.provider_order_ref})."
+    )
+    return GatePlaceOrderResult(
+        status="placed",
+        message=msg,
+        order_ref=order_res.provider_order_ref,
+        total_paise=order_res.total_paise,
+        placed_at=order_res.placed_at,
+        placed_cart=cart,
+    )

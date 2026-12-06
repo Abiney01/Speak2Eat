@@ -110,3 +110,39 @@ def test_agent_redacting_filter_masks_pii_and_secrets() -> None:
     record = logging.LogRecord("test", logging.INFO, "x.py", 1, "%s", (raw,), None)
     assert RedactingFilter().filter(record) is True
     assert "bob@example.com" not in record.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_limits_reuses_shared_http_client_and_closes(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    created: list["_TrackingClient"] = []
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self) -> dict[str, object]:
+            return {"exhausted": False}
+
+    class _TrackingClient:
+        def __init__(self, **_kwargs: object) -> None:
+            self.posts = 0
+            self.closed = False
+            created.append(self)
+
+        async def post(self, *_args: object, **_kwargs: object) -> _FakeResp:
+            self.posts += 1
+            return _FakeResp()
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(httpx, "AsyncClient", _TrackingClient)
+    ctrl = SessionLimitsController(AgentLimitsConfig(), user_id="u1", session_id="s1", room="r1")
+    await ctrl.report_daily_tokens(10)
+    await ctrl.report_daily_tokens(20)
+    await ctrl.release_slot()
+    assert len(created) == 1
+    assert created[0].posts == 3
+    await ctrl.aclose()
+    assert created[0].closed is True

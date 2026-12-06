@@ -1,12 +1,15 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { RoomEvent, type Participant, type Room } from "livekit-client";
 import { decodeJsonPayload, isAgentParticipant } from "./livekitData";
+import { ORDERS_QUERY_KEY } from "./useOrders";
 import { VoiceSessionContext } from "./useVoiceSession";
 
 export const TOPIC_CHECKOUT = "s2e.checkout";
 export const TOPIC_CONFIRM = "s2e.confirm";
 export const TOPIC_CANCEL = "s2e.cancel";
 export const TOPIC_ORDER_RESULT = "s2e.order_result";
+export const TOPIC_REQUEST_CHECKOUT = "s2e.request_checkout";
 
 export interface CheckoutPayload {
   confirm_token: string;
@@ -17,7 +20,15 @@ export interface CheckoutPayload {
 }
 
 export interface OrderResultPayload {
-  status: "ordering_disabled" | "rejected" | "cancelled" | "placed" | string;
+  status:
+    | "ordering_disabled"
+    | "rejected"
+    | "cancelled"
+    | "placed"
+    | "cart_changed"
+    | "timeout"
+    | "failed"
+    | string;
   message: string;
   order_ref: string | null;
 }
@@ -63,6 +74,7 @@ export interface UseCheckoutResult {
   checkout: CheckoutPayload | null;
   orderResult: OrderResultPayload | null;
   isSending: boolean;
+  requestCheckout: () => Promise<boolean>;
   sendConfirm: () => Promise<boolean>;
   sendCancel: () => Promise<boolean>;
   clearCheckout: () => void;
@@ -70,6 +82,7 @@ export interface UseCheckoutResult {
 
 export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
   const sessionCtx = useContext(VoiceSessionContext);
+  const queryClient = useContext(QueryClientContext);
   const room = roomOverride !== undefined ? roomOverride : (sessionCtx?.room ?? null);
 
   const [checkout, setCheckout] = useState<CheckoutPayload | null>(null);
@@ -108,6 +121,9 @@ export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
         if (!isValidOrderResult(parsed)) return;
         setOrderResult(parsed);
         setIsSending(false);
+        if (parsed.status === "placed" && queryClient) {
+          void queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY });
+        }
       }
     };
 
@@ -115,6 +131,24 @@ export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
     return () => {
       room.off(RoomEvent.DataReceived, handleData);
     };
+  }, [room]);
+
+  const requestCheckout = useCallback(async (): Promise<boolean> => {
+    if (!room) return false;
+    const targetIdentity = resolveAgentIdentity(room, agentIdentityRef.current);
+    if (!targetIdentity) return false;
+
+    try {
+      const data = encoder.encode(JSON.stringify({ type: "request_checkout" }));
+      await room.localParticipant.publishData(data, {
+        reliable: true,
+        destinationIdentities: [targetIdentity],
+        topic: TOPIC_REQUEST_CHECKOUT,
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }, [room]);
 
   const sendConfirm = useCallback(async (): Promise<boolean> => {
@@ -180,6 +214,7 @@ export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
     checkout,
     orderResult,
     isSending,
+    requestCheckout,
     sendConfirm,
     sendCancel,
     clearCheckout,

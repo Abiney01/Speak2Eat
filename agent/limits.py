@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import ssl
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -14,6 +15,7 @@ from typing import TypeVar
 import httpx
 
 logger = logging.getLogger("speak2eat.limits")
+_DEFAULT_SSL_CONTEXT = ssl.create_default_context()
 
 T = TypeVar("T")
 
@@ -97,18 +99,36 @@ class SessionLimitsController:
         session_id: str = "",
         room: str = "",
         now_fn: Callable[[], float] = time.monotonic,
+        http_client: httpx.AsyncClient | None = None,
+        ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         self.config = config
         self.user_id = user_id
         self.session_id = session_id
         self.room = room
         self._now = now_fn
+        self._http_client = http_client
+        self._owns_http_client = http_client is None
+        self._ssl_context = ssl_context or _DEFAULT_SSL_CONTEXT
         now = self._now()
         self.started_at = now
         self.last_activity_at = now
         self.turn_timestamps: deque[float] = deque()
         self.session_tokens = 0
         self.ended = False
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        if self._http_client is None:
+            self._http_client = httpx.AsyncClient(timeout=2.0, verify=self._ssl_context)
+        return self._http_client
+
+    async def aclose(self) -> None:
+        """Close the shared httpx.AsyncClient if owned by this controller."""
+        if self._owns_http_client and self._http_client is not None:
+            client = self._http_client
+            self._http_client = None
+            if hasattr(client, "aclose"):
+                await client.aclose()
 
     def touch_activity(self) -> None:
         """Reset idle timer on user/agent activity."""
@@ -179,21 +199,21 @@ class SessionLimitsController:
         if not self.user_id or tokens <= 0:
             return None
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
-                resp = await client.post(
-                    f"{self.config.backend_url}/api/livekit/internal/budget",
-                    json={"user_id": self.user_id, "tokens": tokens},
-                    headers={"X-Agent-Secret": self.config.agent_secret},
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    if data.get("exhausted"):
-                        logger.info(
-                            "BUDGET_EVENT reason=user_daily_tokens user_id=%s session_id=%s",
-                            self.user_id,
-                            self.session_id,
-                        )
-                        return CLOSING_LINE_DAILY_BUDGET
+            client = self._get_http_client()
+            resp = await client.post(
+                f"{self.config.backend_url}/api/livekit/internal/budget",
+                json={"user_id": self.user_id, "tokens": tokens},
+                headers={"X-Agent-Secret": self.config.agent_secret},
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                if data.get("exhausted"):
+                    logger.info(
+                        "BUDGET_EVENT reason=user_daily_tokens user_id=%s session_id=%s",
+                        self.user_id,
+                        self.session_id,
+                    )
+                    return CLOSING_LINE_DAILY_BUDGET
         except httpx.HTTPError:
             pass
         return None
@@ -203,12 +223,12 @@ class SessionLimitsController:
         if not self.room:
             return
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
-                await client.post(
-                    f"{self.config.backend_url}/api/livekit/internal/release",
-                    json={"room": self.room, "user_id": self.user_id or None},
-                    headers={"X-Agent-Secret": self.config.agent_secret},
-                )
+            client = self._get_http_client()
+            await client.post(
+                f"{self.config.backend_url}/api/livekit/internal/release",
+                json={"room": self.room, "user_id": self.user_id or None},
+                headers={"X-Agent-Secret": self.config.agent_secret},
+            )
         except httpx.HTTPError:
             pass
 

@@ -52,6 +52,9 @@ function OrderRow({ order }: { order: OrderRecord }) {
               {formatOrderDate(order.placed_at)}
             </span>
             <Badge variant="neutral">{formatProvider(order.provider)}</Badge>
+            {order.status.toUpperCase() === "SIMULATED" && (
+              <Badge variant="neutral">Practice</Badge>
+            )}
           </div>
           <Money
             amount={Number(order.total)}

@@ -22,9 +22,9 @@ class FakeRoom {
     }
   }
 
-  emitStatus(orderingEnabled: boolean, isAgent = true) {
+  emitStatus(orderingMode: "disabled" | "simulated" | "live", isAgent = true) {
     const encoded = new TextEncoder().encode(
-      JSON.stringify({ ordering_enabled: orderingEnabled, agent_state: "listening" }),
+      JSON.stringify({ ordering_mode: orderingMode, agent_state: "listening" }),
     );
     const participant = {
       identity: isAgent ? "speak2eat-agent" : "user-1",
@@ -38,37 +38,45 @@ class FakeRoom {
 }
 
 describe("PracticeBanner", () => {
-  it("shows banner when status is unknown, hides when ordering_enabled=true, and shows when false", () => {
+  it("shows mode-specific banner for unknown/disabled/simulated and hides when live", () => {
     const room = new FakeRoom();
     render(<PracticeBanner room={room as unknown as Room} />);
 
-    // Unknown -> shown
+    // Unknown -> disabled copy
     expect(
-      screen.getByText("Practice mode. Orders are not sent to Swiggy."),
+      screen.getByText("Practice mode: orders can't be placed"),
     ).toBeInTheDocument();
 
     // Non-agent sender is ignored
     act(() => {
-      room.emitStatus(true, false);
+      room.emitStatus("live", false);
     });
     expect(
-      screen.getByText("Practice mode. Orders are not sent to Swiggy."),
+      screen.getByText("Practice mode: orders can't be placed"),
     ).toBeInTheDocument();
 
-    // ordering_enabled=true from agent -> hidden
+    // ordering_mode=simulated from agent -> simulated copy
     act(() => {
-      room.emitStatus(true, true);
+      room.emitStatus("simulated", true);
     });
     expect(
-      screen.queryByText("Practice mode. Orders are not sent to Swiggy."),
+      screen.getByText("Practice mode: orders are simulated, nothing is sent to Swiggy"),
+    ).toBeInTheDocument();
+
+    // ordering_mode=live from agent -> hidden
+    act(() => {
+      room.emitStatus("live", true);
+    });
+    expect(
+      screen.queryByText("Practice mode: orders are simulated, nothing is sent to Swiggy"),
     ).not.toBeInTheDocument();
 
-    // ordering_enabled=false from agent -> shown
+    // ordering_mode=disabled from agent -> disabled copy
     act(() => {
-      room.emitStatus(false, true);
+      room.emitStatus("disabled", true);
     });
     expect(
-      screen.getByText("Practice mode. Orders are not sent to Swiggy."),
+      screen.getByText("Practice mode: orders can't be placed"),
     ).toBeInTheDocument();
   });
 });

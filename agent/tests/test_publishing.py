@@ -58,11 +58,12 @@ class _FakeRoom:
         self._handlers.setdefault(event, []).append(cb)
 
 
-def test_build_cart_payload_from_provider_uses_integer_paise() -> None:
+@pytest.mark.asyncio
+async def test_build_cart_payload_from_provider_uses_integer_paise() -> None:
     provider = MockFoodProvider()
-    provider.add_to_cart("dosa-masala", 2)
-    provider.add_to_cart("coffee-filter", 1)
-    cart = provider.get_cart()
+    await provider.add_to_cart("dosa-masala", 2)
+    await provider.add_to_cart("coffee-filter", 1)
+    cart = await provider.get_cart()
 
     payload = build_cart_payload(cart, version=1, last_heard_summary_hash=None)
 
@@ -91,10 +92,10 @@ async def test_publish_cart_increments_version_and_targets_user_only() -> None:
     publisher = RoomDataPublisher(room, target_identity="user-42")
     provider = MockFoodProvider()
 
-    provider.add_to_cart("paneer-tikka", 1)
-    p1 = await publisher.publish_cart(provider.get_cart(), last_heard_summary_hash=None)
-    provider.add_to_cart("naan-garlic", 2)
-    p2 = await publisher.publish_cart(provider.get_cart(), last_heard_summary_hash=None)
+    await provider.add_to_cart("paneer-tikka", 1)
+    p1 = await publisher.publish_cart(await provider.get_cart(), last_heard_summary_hash=None)
+    await provider.add_to_cart("naan-garlic", 2)
+    p2 = await publisher.publish_cart(await provider.get_cart(), last_heard_summary_hash=None)
 
     assert p1 is not None and p1["version"] == 1
     assert p2 is not None and p2["version"] == 2
@@ -126,6 +127,8 @@ async def test_cart_payload_never_contains_model_written_text_and_tracks_changed
         on_cart_changed=_on_cart_changed,
     )
 
+    await agent.get_menu("rest-sagar")
+    agent.reset_turn()
     await agent.add_to_cart("dosa-masala", 1)
     # Simulate arbitrary/hallucinated model text; it must never enter published cart payloads
     agent.verify_reply("Model hallucinated Pizza Margherita total rupees 999")
@@ -149,7 +152,8 @@ async def test_cart_payload_never_contains_model_written_text_and_tracks_changed
 
 @pytest.mark.asyncio
 async def test_status_published_on_join_and_deduplicated(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ORDERING_ENABLED", "false")
+    monkeypatch.setenv("ORDERING_MODE", "disabled")
+    monkeypatch.setenv("APP_ENV", "dev")
     room = _FakeRoom()
     fake_ctx = SimpleNamespace(
         connect=AsyncMock(),
@@ -174,18 +178,24 @@ async def test_status_published_on_join_and_deduplicated(monkeypatch: pytest.Mon
     assert status_packets[0]["reliable"] is True
     assert status_packets[0]["destination_identities"] == ["user-99"]
     assert status_packets[0]["payload"] == build_status_payload(
-        ordering_enabled=False,
+        ordering_mode="disabled",
         agent_state="initializing",
+        scenario="ok",
     )
 
     # Deduplication check on RoomDataPublisher directly
     publisher = RoomDataPublisher(_FakeRoom(), target_identity="user-99")
-    first = await publisher.publish_status(ordering_enabled=False, agent_state="listening")
-    duplicate = await publisher.publish_status(ordering_enabled=False, agent_state="listening")
-    changed = await publisher.publish_status(ordering_enabled=False, agent_state="thinking")
-    assert first == {"ordering_enabled": False, "agent_state": "listening"}
+    first = await publisher.publish_status(ordering_mode="disabled", agent_state="listening")
+    duplicate = await publisher.publish_status(ordering_mode="disabled", agent_state="listening")
+    changed = await publisher.publish_status(ordering_mode="disabled", agent_state="thinking")
+    assert first == {"ordering_mode": "disabled", "agent_state": "listening"}
     assert duplicate is None
-    assert changed == {"ordering_enabled": False, "agent_state": "thinking"}
+    assert changed == {"ordering_mode": "disabled", "agent_state": "thinking"}
+
+    # Non-dev builds omit scenario from s2e.status
+    monkeypatch.setenv("APP_ENV", "production")
+    prod_payload = build_status_payload(ordering_mode="simulated", agent_state="listening", scenario="ok")
+    assert "scenario" not in prod_payload
 
 
 def _make_packet(topic: str, payload: dict[str, Any], sender: str) -> SimpleNamespace:
@@ -213,6 +223,8 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         on_checkout_requested=_on_checkout,
     )
 
+    await agent.get_menu("rest-sagar")
+    agent.reset_turn()
     await agent.add_to_cart("dosa-masala", 1)
     await agent.request_checkout()
 
@@ -220,7 +232,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
     assert len(checkout_packets) == 1
     chk = checkout_packets[0]["payload"]
     assert chk["session_id"] == "sess-1"
-    assert chk["summary_hash"] == summary_hash(provider.get_cart())
+    assert chk["summary_hash"] == summary_hash(await provider.get_cart())
     assert "Masala Dosa" in chk["summary_text"]
     token = chk["confirm_token"]
 
@@ -230,7 +242,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
-        ordering_enabled=False,
+        ordering_mode="disabled",
     )
     assert res_other is None
     assert checkout_state.active_token is not None and checkout_state.active_token.used is False
@@ -241,7 +253,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
-        ordering_enabled=False,
+        ordering_mode="disabled",
     )
     assert res_ok == "ordering_disabled"
     assert room.local_participant.published[-1]["topic"] == TOPIC_ORDER_RESULT
@@ -253,7 +265,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
-        ordering_enabled=False,
+        ordering_mode="disabled",
     )
     assert res_reuse == "rejected"
 
@@ -266,7 +278,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
-        ordering_enabled=False,
+        ordering_mode="disabled",
     )
     assert res_changed == "rejected"
 
@@ -280,7 +292,7 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
-        ordering_enabled=False,
+        ordering_mode="disabled",
     )
     assert res_expired == "rejected"
 
@@ -292,9 +304,57 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
         provider=provider,
         checkout_state=checkout_state,
         publisher=publisher,
-        ordering_enabled=False,
+        ordering_mode="disabled",
     )
     assert res_cancel == "cancelled"
     assert checkout_state.active_token is None
     assert checkout_state.awaiting_confirm is False
     assert checkout_state.last_heard_summary_hash is None
+
+
+def test_agent_get_ordering_mode_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify agent get_ordering_mode defaults to disabled, accepts simulated, and fails closed."""
+    from publishing import get_ordering_mode
+
+    for key in (
+        "ORDERING_MODE",
+        "ORDERING_ENABLED",
+        "APP_ENV",
+        "SWIGGY_LIVE_ENABLED",
+        "SWIGGY_OAUTH_CLIENT_ID",
+        "SWIGGY_MCP_FOOD_URL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    assert get_ordering_mode() == "disabled"
+
+    monkeypatch.setenv("ORDERING_MODE", "simulated")
+    assert get_ordering_mode() == "simulated"
+
+    # Unrecognised / empty values fail closed to disabled
+    for bad in ("yes", "", "   "):
+        monkeypatch.setenv("ORDERING_MODE", bad)
+        assert get_ordering_mode() == "disabled"
+
+    # Deprecated ORDERING_ENABLED=true or conflict fails closed
+    monkeypatch.setenv("ORDERING_MODE", "simulated")
+    monkeypatch.setenv("ORDERING_ENABLED", "true")
+    assert get_ordering_mode() == "disabled"
+    monkeypatch.setenv("ORDERING_ENABLED", "false")
+    assert get_ordering_mode() == "disabled"
+    monkeypatch.delenv("ORDERING_ENABLED", raising=False)
+
+    # live guard requires production, live flag, client id, and non-local URL
+    monkeypatch.setenv("ORDERING_MODE", "live")
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setenv("SWIGGY_LIVE_ENABLED", "true")
+    monkeypatch.setenv("SWIGGY_OAUTH_CLIENT_ID", "cid")
+    monkeypatch.setenv("SWIGGY_MCP_FOOD_URL", "https://mcp.swiggy.com/food")
+    assert get_ordering_mode() == "disabled"
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SWIGGY_MCP_FOOD_URL", "http://localhost:9000/mcp")
+    assert get_ordering_mode() == "disabled"
+
+    monkeypatch.setenv("SWIGGY_MCP_FOOD_URL", "https://mcp.swiggy.com/food")
+    assert get_ordering_mode() == "live"

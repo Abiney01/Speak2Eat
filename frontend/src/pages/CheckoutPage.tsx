@@ -4,6 +4,7 @@ import { AppShell } from "../components/AppShell";
 import { PracticeBanner } from "../components/PracticeBanner";
 import { Badge, Banner, Button, Money, Panel } from "../components/ui";
 import { paiseToRupees, type CartState } from "../hooks/useCart";
+import { useAgentStatus } from "../hooks/useAgentStatus";
 import type { CheckoutPayload, OrderResultPayload } from "../hooks/useCheckout";
 import { useOperator } from "../hooks/useOperators";
 import { useAddresses } from "../hooks/useProfile";
@@ -205,6 +206,7 @@ export function CheckoutPage({
 }: CheckoutPageProps) {
   const { selectedOperator } = useOperator();
   const { data: addresses } = useAddresses();
+  const { orderingMode } = useAgentStatus();
 
   const defaultAddress =
     addresses?.find((a) => a.is_default) ?? addresses?.[0] ?? null;
@@ -252,17 +254,39 @@ export function CheckoutPage({
             variant={orderResult.status === "placed" ? "info" : "alert"}
             title={
               orderResult.status === "placed"
-                ? "Order confirmed"
+                ? orderingMode === "live"
+                  ? "Order confirmed"
+                  : "Practice order placed"
                 : orderResult.status === "ordering_disabled"
                   ? "Practice mode: nothing was ordered"
-                  : "Confirmation not accepted"
+                  : orderResult.status === "timeout"
+                    ? "Order timed out"
+                    : orderResult.status === "failed"
+                      ? "Order could not be placed"
+                      : "Confirmation not accepted"
             }
           >
-            {orderResult.status === "placed" && orderResult.order_ref
-              ? `Order reference: ${orderResult.order_ref}. Saved to your history.`
-              : orderResult.status === "ordering_disabled"
-                ? "Practice mode: nothing was ordered."
-                : orderResult.message}
+            <div className="flex flex-col gap-2">
+              <span>
+                {orderResult.status === "placed" && orderResult.order_ref
+                  ? `Order reference: ${orderResult.order_ref}. Saved to your history.`
+                  : orderResult.status === "ordering_disabled"
+                    ? "Practice mode: nothing was ordered."
+                    : orderResult.message}
+              </span>
+              {(orderResult.status === "rejected" ||
+                orderResult.status === "timeout" ||
+                orderResult.status === "failed") && (
+                <div>
+                  <Button
+                    variant="secondary"
+                    onClick={onBackToVoice}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              )}
+            </div>
           </Banner>
         )}
 

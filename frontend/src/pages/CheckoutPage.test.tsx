@@ -154,7 +154,36 @@ describe("CheckoutPage", () => {
       </QueryClientProvider>,
     );
     expect(
+      screen.getByText("Practice order placed"),
+    ).toBeInTheDocument();
+    expect(
       screen.getByText("Order reference: SWG-9988. Saved to your history."),
     ).toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider
+        client={
+          new QueryClient({
+            defaultOptions: { queries: { retry: false } },
+          })
+        }
+      >
+        <CheckoutPage
+          cart={CART}
+          checkout={CHECKOUT}
+          orderResult={{
+            status: "timeout",
+            message: "Order placement timed out.",
+            order_ref: null,
+          }}
+          isSending={false}
+          onConfirm={vi.fn().mockResolvedValue(true)}
+          onCancel={vi.fn().mockResolvedValue(true)}
+          onBackToVoice={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("Order timed out")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 });

@@ -98,7 +98,7 @@ speak2eat/
 │   │   └── schema.prisma           # 7 models + Provider enum + pgvector extension
 │   ├── app/
 │   │   ├── main.py                 # FastAPI app + GET /health
-│   │   ├── settings.py             # Pydantic settings (ORDERING_ENABLED defaults to false)
+│   │   ├── settings.py             # Pydantic settings (ORDERING_MODE defaults to disabled)
 │   │   ├── security.py             # client IP extraction, rate limiter, concurrent session cap
 │   │   ├── api/                    # routes: auth.py, livekit.py, me.py, operators.py, orders.py, preferences.py
 │   │   ├── services/               # validation.py, addresses.py, operators.py, orders.py, preferences.py
@@ -180,7 +180,7 @@ All data messages use `reliable=True` and `destination_identities` scoped to the
 | Topic | Direction | Payload | Notes |
 | --- | --- | --- | --- |
 | `s2e.cart` | Agent → User | `{version, provider, items:[{id,name,qty,price}], subtotal, fees, total, summary_hash, changed_since_heard}` | Money values are integer paise; built from provider cart only |
-| `s2e.status` | Agent → User | `{ordering_enabled, agent_state}` | Sent on join and on `agent_state_changed` |
+| `s2e.status` | Agent → User | `{ordering_mode, agent_state, scenario?}` | Sent on join and on `agent_state_changed` (`scenario` in `dev` only) |
 | `s2e.checkout` | Agent → User | `{confirm_token, session_id, expires_at, summary_hash, summary_text}` | Sent after `request_checkout`; `expires_at` is Unix epoch ms |
 | `s2e.confirm` | User → Agent | `{type:"confirm", confirm_token, session_id}` | Validated against sender identity, cart hash, expiry, and single-use |
 | `s2e.cancel` | User → Agent | `{type:"cancel", session_id}` | Clears active `CheckoutState` |
@@ -241,7 +241,7 @@ Both scripts copy `.env.example` to `.env` (if missing), start Docker Compose, e
    cp .env.example .env
    ```
 
-   Fill in `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL`, and `TOKEN_ENCRYPTION_KEY` (generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`). Keep `ORDERING_ENABLED=false` until the confirmation gate is tested end to end.
+   Fill in `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL`, and `TOKEN_ENCRYPTION_KEY` (generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`). Keep `ORDERING_MODE=disabled` (or `simulated` for local testing) until the confirmation gate is tested end to end.
 
 2. **Start infrastructure with Docker Compose**
 
@@ -338,7 +338,8 @@ Testing strategy:
 
 - **Unit tests:** quantity normalization, the confirmation gate (including "cart changed since last summary"), fuzzy menu matcher, yes/no fast path with negation.
 - **Audio test set:** record 30–50 real orders in `tests/audio/` from Indian, British, and American speakers, including dish names. Compute WER with `jiwer` to compare STT options.
-- **No real orders in tests:** run against a local Swiggy MCP simulator and keep `ORDERING_ENABLED=false` by default.
+- **No real orders in tests:** run against a local Swiggy MCP simulator and keep `ORDERING_MODE=disabled` (or `simulated`) by default.
+- **Provider contract suite (`agent/tests/provider_contract.py`):** parametrised async tests covering `search_restaurants`, `get_menu`, `add_to_cart`/`remove_from_cart`/`set_cart_item_quantity` semantics, `null`/negative quantities, `get_cart` integer-paise shape, unknown-ID errors, and `place_order` idempotency. To plug in `SwiggyProvider`, register a factory entry (e.g. `"swiggy": lambda: SwiggyProvider(...)`) in `PROVIDER_FACTORIES` inside `agent/tests/provider_contract.py` pointing at the local simulator or test double.
 
 ---
 
@@ -392,14 +393,14 @@ Orders reported through Swiggy MCP have no sandbox and no cancel tool (**Verify*
 Rules:
 
 - The model never sees the place-order tool. It can only call `request_checkout()`, which returns the cart summary.
-- Ordering is off unless `ORDERING_ENABLED=true`.
+- Ordering is off when `ORDERING_MODE=disabled`, simulated locally when `ORDERING_MODE=simulated`, and requires `APP_ENV=production` + `SWIGGY_LIVE_ENABLED=true` for `ORDERING_MODE=live`.
 - A spoken `"yes"` is not enough. The user must also tap **Confirm** in the app, sent to the backend or agent as a data message.
 - Immediately before placing, re-fetch the cart. If it differs from the last summary the user heard, read out the corrected cart and ask again.
 - Log every placed order reference.
 
 ```python
 async def place_order(state, *, confirm_token, sender_identity, idempotency_key):
-    if not ordering_enabled:
+    if ordering_mode == "disabled":
         return "Ordering is disabled in this environment."
     cart = await swiggy.get_cart()                      # always re-fetch
     if state.invalidate_on_cart_change(cart):

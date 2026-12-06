@@ -393,3 +393,170 @@ async def test_delete_my_data_removes_addresses_connections_and_orders() -> None
     orders, total = await get_order_repository().list_by_user(user.id, limit=10, offset=0)
     assert orders == []
     assert total == 0
+
+
+@pytest.mark.asyncio
+async def test_internal_orders_auth_validation_idempotency_and_user_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify POST /api/internal/orders checks secret, validates totals/mode, and deduplicates per user."""
+    from app.settings import settings
+
+    monkeypatch.setattr(settings, "ordering_mode", "simulated")
+    monkeypatch.setattr(settings, "livekit_api_secret", "test-agent-secret")
+
+    client_a = _register_and_login("internal-a@example.com")
+    client_b = _register_and_login("internal-b@example.com")
+    user_a = await get_user_repository().get_by_email("internal-a@example.com")
+    user_b = await get_user_repository().get_by_email("internal-b@example.com")
+    assert user_a is not None and user_b is not None
+
+    valid_payload = {
+        "user_id": user_a.id,
+        "provider": "SWIGGY",
+        "provider_order_ref": "sim-0001-abc",
+        "idempotency_key": "idem-key-1",
+        "status": "SIMULATED",
+        "total_paise": 49950,
+        "fees_paise": 3000,
+        "placed_at": "2026-12-05T12:00:00Z",
+        "items": [
+            {"name": "Paneer Tikka", "quantity": 1, "price_paise": 26950},
+            {"name": "Masala Dosa", "quantity": 1, "price_paise": 20000},
+        ],
+    }
+
+    # Unauthenticated / wrong secret rejected
+    assert client_a.post("/api/internal/orders", json=valid_payload).status_code == 401
+    assert (
+        client_a.post(
+            "/api/internal/orders",
+            json=valid_payload,
+            headers={"X-Agent-Secret": "wrong-secret"},
+        ).status_code
+        == 401
+    )
+
+    # Missing/empty idempotency_key rejected with 422
+    bad_key_payload = {**valid_payload, "idempotency_key": "   "}
+    assert (
+        client_a.post(
+            "/api/internal/orders",
+            json=bad_key_payload,
+            headers={"X-Agent-Secret": "test-agent-secret"},
+        ).status_code
+        == 422
+    )
+
+    # Total mismatch rejected with 422
+    bad_total_payload = {**valid_payload, "total_paise": 99900}
+    assert (
+        client_a.post(
+            "/api/internal/orders",
+            json=bad_total_payload,
+            headers={"X-Agent-Secret": "test-agent-secret"},
+        ).status_code
+        == 422
+    )
+
+    # PLACED rejected when ORDERING_MODE=simulated
+    placed_in_sim = {**valid_payload, "status": "PLACED"}
+    assert (
+        client_a.post(
+            "/api/internal/orders",
+            json=placed_in_sim,
+            headers={"X-Agent-Secret": "test-agent-secret"},
+        ).status_code
+        == 422
+    )
+
+    # Valid save persists 49950 paise as 499.50 for user_a only
+    res1 = client_a.post(
+        "/api/internal/orders",
+        json=valid_payload,
+        headers={"X-Agent-Secret": "test-agent-secret"},
+    )
+    assert res1.status_code == 201
+    body1 = res1.json()
+    assert body1["status"] == "SIMULATED"
+    assert Decimal(str(body1["total"])) == Decimal("499.50")
+
+    # Duplicate idempotency_key for same user returns existing row, no second row
+    res2 = client_a.post(
+        "/api/internal/orders",
+        json=valid_payload,
+        headers={"X-Agent-Secret": "test-agent-secret"},
+    )
+    assert res2.status_code == 200
+    assert res2.json()["id"] == body1["id"]
+
+    orders_a, total_a = await get_order_repository().list_by_user(user_a.id, limit=10, offset=0)
+    orders_b, total_b = await get_order_repository().list_by_user(user_b.id, limit=10, offset=0)
+    assert total_a == 1
+    assert len(orders_a) == 1
+    assert orders_a[0].total == Decimal("499.50")
+    assert total_b == 0
+
+    # Same idempotency_key for user_b creates user_b's own order (per-user uniqueness)
+    res_b = client_b.post(
+        "/api/internal/orders",
+        json={**valid_payload, "user_id": user_b.id, "provider_order_ref": "sim-0002-xyz"},
+        headers={"X-Agent-Secret": "test-agent-secret"},
+    )
+    assert res_b.status_code == 201
+    assert res_b.json()["id"] != body1["id"]
+    _, total_b_after = await get_order_repository().list_by_user(user_b.id, limit=10, offset=0)
+    assert total_b_after == 1
+
+
+@pytest.mark.asyncio
+async def test_preferences_public_and_internal_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify GET/PUT /api/preferences and /api/internal/preferences/{user_id} persist and isolate."""
+    from app.settings import settings
+
+    monkeypatch.setattr(settings, "livekit_api_secret", "test-agent-secret")
+    client = _register_and_login("prefs-user@example.com")
+    user = await get_user_repository().get_by_email("prefs-user@example.com")
+    assert user is not None
+
+    # Empty initially
+    res0 = client.get("/api/preferences")
+    assert res0.status_code == 200
+    assert res0.json()["cuisines"] == []
+    assert res0.json()["dislikes"] == []
+
+    # Internal route requires X-Agent-Secret
+    assert client.put(f"/api/internal/preferences/{user.id}", json={"diet": "veg"}).status_code == 401
+
+    # Agent updates preferences via internal route
+    put_res = client.put(
+        f"/api/internal/preferences/{user.id}",
+        json={
+            "cuisines": ["south indian"],
+            "spice_level": "medium",
+            "diet": "veg",
+            "budget": 350,
+            "dislikes": ["mushrooms"],
+        },
+        headers={"X-Agent-Secret": "test-agent-secret"},
+    )
+    assert put_res.status_code == 200
+    assert put_res.json()["diet"] == "veg"
+    assert put_res.json()["dislikes"] == ["mushrooms"]
+
+    # User reads back saved preferences
+    get_res = client.get("/api/preferences")
+    assert get_res.status_code == 200
+    assert get_res.json()["cuisines"] == ["south indian"]
+    assert get_res.json()["spice_level"] == "medium"
+    assert get_res.json()["budget"] == 350
+
+    # Agent reads back saved preferences
+    int_get = client.get(
+        f"/api/internal/preferences/{user.id}",
+        headers={"X-Agent-Secret": "test-agent-secret"},
+    )
+    assert int_get.status_code == 200
+    assert int_get.json()["dislikes"] == ["mushrooms"]

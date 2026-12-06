@@ -40,7 +40,10 @@ def verify_spoken_reply(
     if reply_flagged:
         return render_cart_summary(cart) if cart.get("items") else "Let me check that again for you."
 
-    cart_total = float(cart.get("total", 0))
+    if "total_paise" in cart:
+        cart_total = float(cart["total_paise"]) / 100.0
+    else:
+        cart_total = float(cart.get("total", 0))
     cart_items = cart.get("items", [])
     cart_names = [str(item.get("name", "")).strip().lower() for item in cart_items if item.get("name")]
 

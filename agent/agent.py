@@ -5,11 +5,15 @@ import inspect
 import json
 import logging
 import os
+import ssl
 from collections.abc import AsyncIterable, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
+import openai as openai_sdk
 from dotenv import load_dotenv
+from pydantic import ValidationError
 from livekit import rtc
 from livekit.agents import (
     Agent,
@@ -26,7 +30,13 @@ from livekit.agents import (
 )
 from livekit.plugins import openai, silero
 
-from gate import CheckoutState, ConfirmToken, render_cart_summary, summary_hash
+from gate import (
+    CheckoutState,
+    ConfirmToken,
+    place_order as gate_place_order,
+    render_cart_summary,
+    summary_hash,
+)
 from guard import verify_spoken_reply
 from latency import TurnLatencyTracker, configure_logging
 from limits import (
@@ -34,17 +44,22 @@ from limits import (
     SessionLimitsController,
     monitor_session_timeouts,
 )
-from prompts import SYSTEM_PROMPT
+from memory import StructuredMemory, format_memory_for_prompt
+from prompts import SYSTEM_PROMPT, build_prompt
 from publishing import (
     TOPIC_CANCEL,
     TOPIC_CONFIRM,
+    TOPIC_REQUEST_CHECKOUT,
+    TOPIC_SCENARIO,
     RoomDataPublisher,
-    is_ordering_enabled,
+    get_ordering_mode,
+    is_dev_build,
 )
-from tools import FoodProvider, MockFoodProvider, ToolDispatcher
+from tools import FoodProvider, MockFoodProvider, ToolDispatcher, get_provider
 
 logger = logging.getLogger("speak2eat.agent")
 AGENT_NAME = "speak2eat-agent"
+_WORKER_SSL_CONTEXT = ssl.create_default_context()
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 configure_logging()
@@ -85,7 +100,15 @@ class Speak2EatAgent(Agent):
         self._on_cart_changed = on_cart_changed
         self._on_checkout_requested = on_checkout_requested
         self._fetched_cart: dict[str, Any] = (
-            cart if cart is not None else self._provider.get_cart()
+            cart
+            if cart is not None
+            else {
+                "provider": getattr(self._provider, "provider_name", "mock"),
+                "items": [],
+                "subtotal_paise": 0,
+                "fees_paise": 0,
+                "total_paise": 0,
+            }
         )
         self._latest_summary_hash: str = summary_hash(self._fetched_cart)
 
@@ -100,7 +123,7 @@ class Speak2EatAgent(Agent):
 
     async def _sync_cart_from_provider(self, *, mark_heard: bool = False) -> None:
         """Re-read the cart from the provider, compute summary_hash, and notify."""
-        fresh_cart = self._provider.get_cart()
+        fresh_cart = await self._provider.get_cart()
         self.set_fetched_cart(fresh_cart)
         if mark_heard:
             self._checkout_state.last_heard_summary_hash = self._latest_summary_hash
@@ -122,9 +145,19 @@ class Speak2EatAgent(Agent):
         publish_checkout: bool = False,
     ) -> str:
         try:
-            result = self._dispatcher.call(tool_name, raw_args)
+            result = await self._dispatcher.call(tool_name, raw_args)
+        except ValidationError as exc:
+            errors = exc.errors(include_url=False)
+            if errors:
+                first = errors[0]
+                loc = ".".join(str(p) for p in first.get("loc", ()))
+                msg = str(first.get("msg", "invalid input")).removeprefix("Value error, ").strip()
+                detail = f"{loc}: {msg}" if loc else msg
+                return f"Tool error: {detail}"
+            return "Tool error: invalid arguments"
         except (TypeError, ValueError, KeyError) as exc:
-            return f"Tool error: {exc}"
+            first_line = str(exc).splitlines()[0].strip() if str(exc) else type(exc).__name__
+            return f"Tool error: {first_line}"
         if cart_mutated or mark_heard:
             await self._sync_cart_from_provider(mark_heard=mark_heard)
         if publish_checkout and self._on_checkout_requested is not None:
@@ -146,24 +179,24 @@ class Speak2EatAgent(Agent):
 
     @function_tool
     async def get_menu(self, restaurant_id: str) -> str:
-        """Get menu items for a restaurant ID."""
+        """Get menu items for a restaurant. For restaurant_id, use the id from the tool results, never the name."""
         return await self._call_tool("get_menu", {"restaurant_id": restaurant_id})
 
     @function_tool
     async def add_to_cart(self, item_id: str, quantity: int | None = 1) -> str:
-        """Add an item to the cart (defaults quantity to 1)."""
+        """Add an item to the cart (defaults quantity to 1). For item_id, use the id from the tool results, never the name."""
         return await self._call_tool(
             "add_to_cart", {"item_id": item_id, "quantity": quantity}, cart_mutated=True
         )
 
     @function_tool
     async def remove_from_cart(self, item_id: str) -> str:
-        """Remove an item from the cart."""
+        """Remove an item from the cart. For item_id, use the id from the tool results, never the name."""
         return await self._call_tool("remove_from_cart", {"item_id": item_id}, cart_mutated=True)
 
     @function_tool
     async def set_cart_item_quantity(self, item_id: str, quantity: int | None = 1) -> str:
-        """Set the exact quantity of an item in the cart."""
+        """Set the exact quantity of an item in the cart. For item_id, use the id from the tool results, never the name."""
         return await self._call_tool(
             "set_cart_item_quantity", {"item_id": item_id, "quantity": quantity}, cart_mutated=True
         )
@@ -179,6 +212,61 @@ class Speak2EatAgent(Agent):
         return await self._call_tool(
             "request_checkout", {}, mark_heard=True, publish_checkout=True
         )
+
+    @function_tool
+    async def save_preferences(
+        self,
+        cuisines: list[str] | None = None,
+        spice_level: str | None = None,
+        diet: str | None = None,
+        budget: int | None = None,
+        dislikes: list[str] | None = None,
+    ) -> str:
+        """Save the user's food likes, dislikes, cuisines, spice level, diet, or budget."""
+        user_id = self._checkout_state.user_id
+        if not user_id.isdigit():
+            return "Preferences noted for this session."
+        try:
+            validated = StructuredMemory.model_validate(
+                {
+                    "cuisines": [c.lower().strip() for c in cuisines] if cuisines is not None else [],
+                    "spice_level": spice_level.lower().strip() if isinstance(spice_level, str) else None,
+                    "diet": diet.lower().strip() if isinstance(diet, str) else None,
+                    "dislikes": [d.lower().strip() for d in dislikes] if dislikes is not None else [],
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            return f"Could not validate preferences: {exc}"
+
+        payload: dict[str, Any] = {}
+        if cuisines is not None:
+            payload["cuisines"] = validated.cuisines
+        if spice_level is not None:
+            payload["spice_level"] = validated.spice_level
+        if diet is not None:
+            payload["diet"] = validated.diet
+        if budget is not None:
+            payload["budget"] = max(0, int(budget))
+        if dislikes is not None:
+            payload["dislikes"] = validated.dislikes
+        if not payload:
+            return "No preference changes to save."
+
+        limits_cfg = AgentLimitsConfig.from_env()
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.put(
+                    f"{limits_cfg.backend_url}/api/internal/preferences/{int(user_id)}",
+                    json=payload,
+                    headers={"X-Agent-Secret": limits_cfg.agent_secret},
+                )
+                if resp.status_code >= 400:
+                    logger.warning("Failed to save preferences status=%d", resp.status_code)
+                    return "Preferences could not be saved right now."
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Preference save request failed: %s", type(exc).__name__)
+            return "Preferences could not be saved right now."
+        return "Saved your food preferences."
 
     def verify_reply(self, reply_text: str) -> str:
         """Verify reply text against the latest fetched cart."""
@@ -226,11 +314,17 @@ def create_session(limits_config: AgentLimitsConfig | None = None) -> AgentSessi
         else None
     )
 
+    tts_base_url = os.getenv("KOKORO_BASE_URL", "http://localhost:8880/v1")
     kokoro_tts = openai.TTS(
         model="kokoro",
         voice=os.getenv("KOKORO_VOICE", "af_alloy"),
         api_key="not-needed",
-        base_url=os.getenv("KOKORO_BASE_URL", "http://localhost:8880/v1"),
+        base_url=tts_base_url,
+        client=openai_sdk.AsyncClient(
+            api_key="not-needed",
+            base_url=tts_base_url,
+            http_client=httpx.AsyncClient(verify=_WORKER_SSL_CONTEXT),
+        ),
         response_format="wav",
     )
 
@@ -284,15 +378,61 @@ def should_accept_data_message(
     return bool(expected_user_id and sender_identity and sender_identity == expected_user_id)
 
 
+async def _persist_placed_order(
+    *,
+    user_id: str,
+    ordering_mode: str,
+    idempotency_key: str,
+    gate_result: Any,
+) -> None:
+    """Persist a placed/simulated order to POST /api/internal/orders (never logs secrets)."""
+    if not user_id.isdigit():
+        return
+    cart = gate_result.placed_cart or {}
+    items = [
+        {
+            "name": str(item.get("name", "")),
+            "quantity": int(item.get("quantity", item.get("qty", 1))),
+            "price_paise": int(item.get("price_paise", 0)),
+        }
+        for item in cart.get("items", [])
+    ]
+    if not items or not gate_result.order_ref or gate_result.total_paise is None:
+        return
+    limits_cfg = AgentLimitsConfig.from_env()
+    payload = {
+        "user_id": int(user_id),
+        "provider": "SWIGGY",
+        "provider_order_ref": gate_result.order_ref,
+        "idempotency_key": idempotency_key,
+        "status": "SIMULATED" if ordering_mode == "simulated" else "PLACED",
+        "total_paise": int(gate_result.total_paise),
+        "fees_paise": int(cart.get("fees_paise", 0)),
+        "placed_at": gate_result.placed_at,
+        "items": items,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.post(
+                f"{limits_cfg.backend_url}/api/internal/orders",
+                json=payload,
+                headers={"X-Agent-Secret": limits_cfg.agent_secret},
+            )
+            if resp.status_code >= 400:
+                logger.warning("Failed to persist order status=%d", resp.status_code)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Order persistence request failed: %s", type(exc).__name__)
+
+
 async def handle_user_data_packet(
     packet: object,
     *,
     provider: FoodProvider,
     checkout_state: CheckoutState,
     publisher: RoomDataPublisher,
-    ordering_enabled: bool,
+    ordering_mode: str = "disabled",
 ) -> str | None:
-    """Validate sender and process s2e.confirm / s2e.cancel data packets."""
+    """Validate sender and process s2e.confirm / s2e.cancel / dev s2e.scenario data packets."""
     participant = getattr(packet, "participant", None)
     sender_identity = getattr(participant, "identity", None)
     if not should_accept_data_message(sender_identity, checkout_state.user_id):
@@ -303,7 +443,7 @@ async def handle_user_data_packet(
         return None
 
     topic = getattr(packet, "topic", "")
-    if topic not in (TOPIC_CONFIRM, TOPIC_CANCEL):
+    if topic not in (TOPIC_CONFIRM, TOPIC_CANCEL, TOPIC_SCENARIO, TOPIC_REQUEST_CHECKOUT):
         return None
 
     raw_data = getattr(packet, "data", b"")
@@ -315,30 +455,100 @@ async def handle_user_data_packet(
     if not isinstance(payload, dict):
         return None
 
+    if topic == TOPIC_SCENARIO:
+        if not is_dev_build():
+            return None
+        scenario = payload.get("scenario")
+        if isinstance(scenario, str) and hasattr(provider, "set_scenario"):
+            try:
+                updated_scenario = provider.set_scenario(scenario)  # type: ignore[attr-defined]
+            except ValueError:
+                return None
+            await publisher.publish_status(
+                ordering_mode=ordering_mode,
+                agent_state="listening",
+                scenario=updated_scenario,
+                force=True,
+            )
+            return f"scenario:{updated_scenario}"
+        return None
+
     if topic == TOPIC_CONFIRM:
-        fresh_cart = provider.get_cart()
-        accepted = checkout_state.handle_confirm_data_message(
-            payload,
-            sender_identity=sender_identity,
-            cart=fresh_cart,
-        )
-        if not accepted:
+        if payload.get("type") != "confirm":
+            return None
+        token = payload.get("confirm_token")
+        msg_session_id = payload.get("session_id")
+        if not isinstance(token, str) or not token or (
+            msg_session_id is not None and not isinstance(msg_session_id, str)
+        ):
             await publisher.publish_order_result(
                 status="rejected",
                 message="Invalid, expired, or unauthorized confirmation.",
             )
             return "rejected"
-        if not ordering_enabled:
-            await publisher.publish_order_result(
-                status="ordering_disabled",
-                message="Ordering is disabled in this environment.",
-            )
-            return "ordering_disabled"
-        await publisher.publish_order_result(
-            status="ordering_disabled",
-            message="Ordering is disabled in this environment.",
+        raw_idem = payload.get("idempotency_key")
+        idem_key = (
+            raw_idem
+            if isinstance(raw_idem, str) and raw_idem.strip()
+            else f"{checkout_state.session_id}:{token}"
         )
-        return "ordering_disabled"
+        gate_result = await gate_place_order(
+            checkout_state,
+            confirm_token=token,
+            sender_identity=sender_identity,
+            idempotency_key=idem_key,
+            provider=provider,
+            ordering_mode=ordering_mode,
+            session_id=msg_session_id,
+        )
+        if gate_result.status == "cart_changed" and gate_result.updated_cart is not None:
+            await publisher.publish_cart(
+                gate_result.updated_cart,
+                last_heard_summary_hash=checkout_state.last_heard_summary_hash,
+            )
+            if gate_result.new_confirm_token is not None:
+                await publisher.publish_checkout(
+                    gate_result.new_confirm_token,
+                    summary_text=render_cart_summary(gate_result.updated_cart),
+                )
+            await publisher.publish_order_result(
+                status="cart_changed",
+                message=gate_result.message,
+            )
+            return "cart_changed"
+
+        if gate_result.status == "placed":
+            await _persist_placed_order(
+                user_id=checkout_state.user_id,
+                ordering_mode=ordering_mode,
+                idempotency_key=idem_key,
+                gate_result=gate_result,
+            )
+
+        await publisher.publish_order_result(
+            status=gate_result.status,
+            message=gate_result.message,
+            order_ref=gate_result.order_ref,
+        )
+        return gate_result.status
+
+    if topic == TOPIC_REQUEST_CHECKOUT:
+        if payload.get("type") != "request_checkout":
+            return None
+        cart = await provider.get_cart()
+        if not cart.get("items"):
+            return None
+        checkout_state.issue_confirm_token(cart)
+        await publisher.publish_cart(
+            cart,
+            last_heard_summary_hash=checkout_state.last_heard_summary_hash,
+        )
+        if checkout_state.active_token is not None:
+            await publisher.publish_checkout(
+                checkout_state.active_token,
+                summary_text=render_cart_summary(cart),
+            )
+        return "checkout_requested"
 
     # TOPIC_CANCEL
     if payload.get("type") != "cancel":
@@ -357,15 +567,50 @@ async def handle_user_data_packet(
     return "cancelled"
 
 
+async def _load_user_preferences_context(
+    user_id: str,
+    limits_config: AgentLimitsConfig,
+) -> str | None:
+    """Fetch saved user preferences from the backend and format safely for the prompt."""
+    if not user_id.isdigit():
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(
+                f"{limits_config.backend_url}/api/internal/preferences/{int(user_id)}",
+                headers={"X-Agent-Secret": limits_config.agent_secret},
+            )
+            if resp.status_code != 200:
+                return None
+            data = resp.json()
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        mem = StructuredMemory.model_validate(
+            {
+                "cuisines": data.get("cuisines") or [],
+                "spice_level": data.get("spice_level"),
+                "diet": data.get("diet"),
+                "dislikes": data.get("dislikes") or [],
+            }
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    formatted = format_memory_for_prompt(mem)
+    return formatted or None
+
+
 async def entrypoint(ctx: JobContext) -> None:
     """Join a LiveKit room, speak a short greeting via Kokoro, and enforce session limits."""
     await ctx.connect()
     expected_user_id, session_id, room_name = _parse_dispatch_metadata(ctx.job.metadata)
     room_name = room_name or getattr(ctx.room, "name", "") or ""
     checkout_state = CheckoutState(user_id=expected_user_id, session_id=session_id)
-    provider = MockFoodProvider()
+    ordering_mode = get_ordering_mode()
+    provider = get_provider("SWIGGY", ordering_mode, None)
     publisher = RoomDataPublisher(ctx.room, expected_user_id)
-    ordering_enabled = is_ordering_enabled()
 
     async def _publish_cart(cart: dict[str, Any], _cart_hash: str) -> None:
         await publisher.publish_cart(
@@ -376,19 +621,23 @@ async def entrypoint(ctx: JobContext) -> None:
     async def _publish_checkout(token_obj: ConfirmToken, summary_text: str) -> None:
         await publisher.publish_checkout(token_obj, summary_text=summary_text)
 
+    limits_config = AgentLimitsConfig.from_env()
+    pref_context = await _load_user_preferences_context(expected_user_id, limits_config)
+    instructions = build_prompt(pref_context, ordering_mode=ordering_mode)
+
     agent = Speak2EatAgent(
-        instructions=SYSTEM_PROMPT,
+        instructions=instructions,
         provider=provider,
         checkout_state=checkout_state,
         on_cart_changed=_publish_cart,
         on_checkout_requested=_publish_checkout,
     )
     await publisher.publish_status(
-        ordering_enabled=ordering_enabled,
+        ordering_mode=ordering_mode,
         agent_state="initializing",
+        scenario=getattr(provider, "scenario", None),
         force=True,
     )
-    limits_config = AgentLimitsConfig.from_env()
     limits = SessionLimitsController(
         limits_config,
         user_id=expected_user_id,
@@ -403,7 +652,7 @@ async def entrypoint(ctx: JobContext) -> None:
                 provider=provider,
                 checkout_state=checkout_state,
                 publisher=publisher,
-                ordering_enabled=ordering_enabled,
+                ordering_mode=ordering_mode,
             )
         )
 
@@ -448,8 +697,9 @@ async def entrypoint(ctx: JobContext) -> None:
         if isinstance(new_state, str) and new_state and not limits.ended:
             asyncio.create_task(
                 publisher.publish_status(
-                    ordering_enabled=ordering_enabled,
+                    ordering_mode=ordering_mode,
                     agent_state=new_state,
+                    scenario=getattr(provider, "scenario", None),
                 )
             )
 
@@ -482,6 +732,7 @@ async def entrypoint(ctx: JobContext) -> None:
         if not limits.ended:
             limits.ended = True
             await limits.release_slot()
+        await limits.aclose()
 
 
 if __name__ == "__main__":
