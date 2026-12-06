@@ -1,6 +1,7 @@
 """Tests for canonical env parsing, settings guards, and static guardrails."""
 
 import importlib.util
+import json
 import logging
 import re
 from pathlib import Path
@@ -269,3 +270,90 @@ def test_env_template_drift_and_gitignore() -> None:
         assert res.returncode == 1, f"{tracked} should not be gitignored"
     ignored = subprocess.run(["git", "check-ignore", ".env"], cwd=str(REPO_ROOT), check=False)
     assert ignored.returncode == 0, ".env must be gitignored"
+
+
+def test_check_env_templates_and_rules(tmp_path: Path) -> None:
+    """Verify check_env.py passes dev template, fails prod template, and never prints values."""
+    import importlib.util as ilu
+
+    spec = ilu.spec_from_file_location("check_env_mod", REPO_ROOT / "scripts" / "check_env.py")
+    assert spec is not None and spec.loader is not None
+    check_env = ilu.module_from_spec(spec)
+    spec.loader.exec_module(check_env)
+
+    assert check_env.main(["--profile", "development", "--file", str(REPO_ROOT / ".env.development.example")]) == 0
+    assert check_env.main(["--profile", "production", "--file", str(REPO_ROOT / ".env.production.example")]) == 1
+
+    # Flag ORDERING_ENABLED leftover, bad bool (y), and secret-looking VITE_ variable
+    bad_dev = tmp_path / ".env.bad"
+    bad_dev.write_text(
+        "APP_ENV=development\n"
+        "ORDERING_ENABLED=false\n"
+        "SWIGGY_LIVE_ENABLED=y\n"
+        "VITE_OPENAI_API_KEY=sk-secret-value-never-print\n",
+        encoding="utf-8",
+    )
+    results = {r: ok for r, ok, _ in check_env.check_env_dict(check_env.parse_env_file(bad_dev), profile="development")}
+    assert results["no_ordering_enabled_leftover"] is False
+    assert results["boolean_flag_syntax"] is False
+    assert results["no_vite_secrets"] is False
+
+
+def test_check_env_and_validate_production_parity(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify check_env.py and validate_production_startup agree over a matrix of env files."""
+    import importlib.util as ilu
+
+    from cryptography.fernet import Fernet
+    from pydantic import ValidationError
+
+    spec = ilu.spec_from_file_location("check_env_mod", REPO_ROOT / "scripts" / "check_env.py")
+    assert spec is not None and spec.loader is not None
+    check_env = ilu.module_from_spec(spec)
+    spec.loader.exec_module(check_env)
+
+    valid_fernet = Fernet.generate_key().decode("utf-8")
+    valid_session = "s" * 40
+    base_prod = {
+        "APP_ENV": "production",
+        "ORDERING_MODE": "disabled",
+        "SWIGGY_LIVE_ENABLED": "false",
+        "MOCK_SCENARIO": "",
+        "LOG_TOOL_RESULTS": "false",
+        "SESSION_SECRETS": json.dumps([valid_session]),
+        "TOKEN_ENCRYPTION_KEYS": json.dumps([valid_fernet]),
+        "LIVEKIT_API_KEY": "prodkey",
+        "LIVEKIT_API_SECRET": "prodsecret",
+        "DATABASE_URL": "postgresql://prod:prodpass@db.example.com:5432/voicefood",
+    }
+
+    cases: list[tuple[dict[str, str], bool]] = [
+        (dict(base_prod), True),
+        ({**base_prod, "APP_ENV": ""}, False),
+        ({**base_prod, "ORDERING_MODE": "simulated"}, False),
+        ({**base_prod, "ORDERING_MODE": "live", "SWIGGY_LIVE_ENABLED": "false"}, False),
+        ({**base_prod, "MOCK_SCENARIO": "timeout"}, False),
+        ({**base_prod, "LOG_TOOL_RESULTS": "true"}, False),
+        ({**base_prod, "LIVEKIT_API_SECRET": "secret"}, False),
+        ({**base_prod, "DATABASE_URL": "postgresql://app:app@localhost:5432/voicefood"}, False),
+        ({**base_prod, "SESSION_SECRETS": json.dumps(["short"])}, False),
+    ]
+
+    for idx, (env_map, expected_ok) in enumerate(cases):
+        env_file = tmp_path / f".env.case{idx}"
+        env_file.write_text("\n".join(f"{k}={v}" for k, v in env_map.items()), encoding="utf-8")
+
+        rc = check_env.main(["--profile", "production", "--file", str(env_file)])
+        captured = capsys.readouterr()
+        assert valid_session not in captured.out
+        assert valid_fernet not in captured.out
+        assert (rc == 0) is expected_ok
+
+        # Backend startup validation parity (note: empty APP_ENV defaults to dev in Settings,
+        # whereas check-env --profile production explicitly requires APP_ENV=production).
+        if env_map.get("APP_ENV") == "production":
+            try:
+                Settings(_env_file=env_file).validate_production_startup()
+                backend_ok = True
+            except (ValidationError, RuntimeError, ValueError):
+                backend_ok = False
+            assert backend_ok is expected_ok

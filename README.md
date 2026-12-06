@@ -87,9 +87,14 @@ PostgreSQL + pgvector (Prisma)     Redis (sessions, short caches)
 speak2eat/
 ├── README.md
 ├── docker-compose.yml              # Postgres+pgvector, Redis, Kokoro, LiveKit
-├── .env.example                    # Environment template (copy to .env; never commit .env)
+├── .env.example                    # Full environment template (reference)
+├── .env.development.example        # Development profile template (copied by init scripts)
+├── .env.production.example         # Production profile template (replace change-me values)
 ├── .gitignore
 ├── scripts/
+│   ├── check_env.py                # Profile env validator (no values printed)
+│   ├── check-env.sh                # Bash wrapper for check_env.py
+│   ├── check-env.ps1               # PowerShell wrapper for check_env.py
 │   ├── init.sh                     # Bash one-command setup (macOS/Linux/Git Bash)
 │   └── init.ps1                    # PowerShell one-command setup (Windows)
 ├── backend/
@@ -229,19 +234,29 @@ CREATE INDEX IF NOT EXISTS ix_dish_embeddings_embedding_hnsw
   powershell -ExecutionPolicy Bypass -File .\scripts\init.ps1
   ```
 
-Both scripts copy `.env.example` to `.env` (if missing), start Docker Compose, enable `pgvector`, sync `backend` and `agent` dependencies, push the Prisma schema + HNSW index, and install `frontend` packages.
+Both scripts copy `.env.development.example` to `.env` (if missing), start Docker Compose, enable `pgvector`, sync `backend` and `agent` dependencies, push the Prisma schema + HNSW index, and install `frontend` packages.
 
 ### Manual setup
 
 1. **Configure environment variables**
 
-   Copy `.env.example` to `.env` (never commit `.env`):
+   Copy `.env.development.example` (for local development) or `.env.production.example` (for production) to `.env` (never commit `.env`):
 
    ```bash
-   cp .env.example .env
+   cp .env.development.example .env
    ```
 
-   Fill in `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL`, and `TOKEN_ENCRYPTION_KEY` (generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`). Keep `ORDERING_MODE=disabled` (or `simulated` for local testing) until the confirmation gate is tested end to end.
+   Validate your `.env` against the active profile (prints rule pass/fail only, never values):
+
+   ```bash
+   ./scripts/check-env.sh --profile development
+   # or for production:
+   ./scripts/check-env.sh --profile production
+   ```
+
+   On Windows PowerShell: `.\scripts\check-env.ps1 --profile development`.
+
+   Fill in `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL`, and `TOKEN_ENCRYPTION_KEYS` (generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`). Keep `ORDERING_MODE=disabled` (or `simulated` for local testing, which shows `"Practice mode: orders are simulated, nothing is sent to Swiggy."` in the UI) until the confirmation gate is tested end to end.
 
 2. **Start infrastructure with Docker Compose**
 
