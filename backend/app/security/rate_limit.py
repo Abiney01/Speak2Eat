@@ -17,7 +17,7 @@ _REDIS_FALLBACK_WARNED = False
 
 
 def _is_dev_env() -> bool:
-    return settings.app_env.strip().lower() == "dev"
+    return settings.is_dev
 
 
 def _warn_redis_fallback(component: str, exc: Exception) -> None:
@@ -122,7 +122,7 @@ class RedisSlidingWindowRateLimiter:
 
 
 class FallbackRateLimiter:
-    """Uses Redis in production and falls back to in-memory only when APP_ENV=dev."""
+    """Uses Redis in production and falls back to in-memory only when APP_ENV=development."""
 
     def __init__(self, redis_client: Any | None = None) -> None:
         self._memory = InMemorySlidingWindowRateLimiter()

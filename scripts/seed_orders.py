@@ -20,8 +20,6 @@ from app.settings import settings  # noqa: E402
 os.environ.setdefault("DATABASE_URL", settings.database_url)
 from prisma import Prisma  # noqa: E402
 
-_ALLOWED_DEV_ENVS = {"dev", "development"}
-
 _SAMPLE_ORDERS: list[tuple[str, str, list[tuple[str, int, Decimal]]]] = [
     ("SWIGGY", "sim-seed-001", [("Masala Dosa", 2, Decimal("140.00")), ("Filter Coffee", 1, Decimal("60.00"))]),
     ("ZOMATO", "sim-seed-002", [("Paneer Tikka", 1, Decimal("260.00")), ("Garlic Naan", 2, Decimal("75.00"))]),
@@ -34,11 +32,9 @@ _SAMPLE_ORDERS: list[tuple[str, str, list[tuple[str, int, Decimal]]]] = [
 
 async def seed_orders(*, email: str | None, user_id: int | None) -> int:
     """Create 6 SIMULATED sample orders for the target user."""
-    app_env = settings.app_env.strip().lower()
-    if app_env not in _ALLOWED_DEV_ENVS:
+    if not settings.is_dev:
         raise RuntimeError(
-            f"Refusing to run seed_orders.py when APP_ENV={settings.app_env!r} "
-            "(must be 'dev' or 'development')."
+            "Refusing to run seed_orders.py when APP_ENV is not 'development'."
         )
 
     db = Prisma()

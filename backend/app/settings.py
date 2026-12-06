@@ -1,37 +1,31 @@
 """Application settings loaded from environment variables."""
 
-import warnings
-from typing import Literal
-from urllib.parse import urlparse
-
 from cryptography.fernet import Fernet
-from pydantic import field_validator, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.env import (
+    AppEnv,
+    OrderingMode,
+    is_truthy_flag,
+    is_valid_app_env,
+    live_guard_failures,
+    parse_app_env,
+    parse_ordering_mode,
+)
 
 MIN_SESSION_SECRET_LENGTH = 32
 DEFAULT_DEV_POSTGRES_PASSWORDS = {"app", "postgres", ""}
 DEFAULT_DEV_LIVEKIT_KEYS = {"devkey", ""}
 DEFAULT_DEV_LIVEKIT_SECRETS = {"secret", ""}
-DISALLOWED_LIVE_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
-def _normalized_app_env(app_env: str) -> str:
-    """Return normalized lowercase APP_ENV string."""
-    return app_env.strip().lower()
-
-
-def _is_disallowed_live_url(url: str) -> bool:
-    """Return True if URL is empty, points to localhost/loopback, or mentions simulator."""
-    cleaned = url.strip().lower()
-    if not cleaned:
-        return True
-    if "simulator" in cleaned:
-        return True
-    parsed = urlparse(cleaned)
-    host = (parsed.hostname or "").lower()
-    if host in DISALLOWED_LIVE_HOSTS:
-        return True
-    return any(h in cleaned for h in ("localhost", "127.0.0.1"))
+def _parse_secret_list(items: list[str], raw_csv: str) -> list[str]:
+    """Return stripped non-empty secrets from a list or comma-separated string."""
+    parsed = [item.strip() for item in items if item.strip()]
+    if not parsed and raw_csv.strip():
+        parsed = [part.strip() for part in raw_csv.split(",") if part.strip()]
+    return parsed
 
 
 class Settings(BaseSettings):
@@ -41,23 +35,13 @@ class Settings(BaseSettings):
         env_file="../.env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
-
-    # OpenAI
-    openai_api_key: str = ""
-    openai_chat_model: str = ""
-    openai_stt_model: str = "gpt-transcribe"
-    openai_embedding_model: str = "text-embedding-3-small"
-    embedding_dimensions: int = 512
 
     # LiveKit
     livekit_url: str = "ws://localhost:7880"
     livekit_api_key: str = "devkey"
     livekit_api_secret: str = "secret"
-
-    # Kokoro
-    kokoro_base_url: str = "http://localhost:8880/v1"
-    kokoro_voice: str = "af_alloy"
 
     # Data
     database_url: str = "postgresql://app:app@localhost:5432/voicefood"
@@ -67,12 +51,21 @@ class Settings(BaseSettings):
     swiggy_mcp_food_url: str = ""
     swiggy_oauth_client_id: str = ""
     swiggy_oauth_redirect_uri: str = "http://localhost:8000/auth/swiggy/callback"
+    swiggy_live_enabled: str = "false"
 
     # Safety & Auth
-    app_env: str = "dev"
-    ordering_mode: Literal["disabled", "simulated", "live"] = "disabled"
-    ordering_enabled: bool | None = None
-    swiggy_live_enabled: bool = False
+    app_env_raw: str = Field(
+        default="development",
+        validation_alias=AliasChoices("APP_ENV", "app_env_raw", "app_env"),
+    )
+    ordering_mode_raw: str = Field(
+        default="disabled",
+        validation_alias=AliasChoices("ORDERING_MODE", "ordering_mode_raw", "ordering_mode"),
+    )
+    # Startup validation only — backend behavior must never read these flags.
+    mock_scenario: str = ""
+    log_tool_results: str = "false"
+
     token_encryption_key: str = ""
     token_encryption_keys: list[str] = []
     session_secret: str = ""
@@ -89,16 +82,9 @@ class Settings(BaseSettings):
     login_email_rate_window_seconds: int = 300
     register_ip_rate_limit: int = 10
     register_ip_rate_window_seconds: int = 3600
-    # Raised from 15 to 60 to avoid blocking shared mobile CGNAT/NAT IP addresses.
-    session_creation_hourly_limit_per_ip: int = 60
     max_concurrent_sessions: int = 20
     max_concurrent_sessions_per_user: int = 2
     max_session_duration_seconds: int = 900
-    session_idle_timeout_seconds: int = 120
-    max_turns_per_minute: int = 12
-    max_history_turns: int = 12
-    llm_max_output_tokens: int = 300
-    max_session_tokens: int = 16000
     max_user_daily_tokens: int = 100000
     livekit_token_ttl_seconds: int = 300
     livekit_token_rate_limit: int = 10
@@ -109,6 +95,56 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
+
+    _parsed_app_env: AppEnv = PrivateAttr(default="development")
+    _parsed_ordering_mode: OrderingMode = PrivateAttr(default="disabled")
+
+    def _reparse(self) -> None:
+        self._parsed_app_env = parse_app_env(self.app_env_raw)
+        self._parsed_ordering_mode = parse_ordering_mode(
+            self.ordering_mode_raw,
+            app_env=self._parsed_app_env,
+            swiggy_live_enabled=self.is_swiggy_live_enabled,
+            swiggy_oauth_client_id=self.swiggy_oauth_client_id,
+            swiggy_mcp_food_url=self.swiggy_mcp_food_url,
+        )
+
+    @property
+    def app_env(self) -> AppEnv:
+        """Return the parsed environment ('development' or 'production')."""
+        return self._parsed_app_env
+
+    @app_env.setter
+    def app_env(self, value: str) -> None:
+        # Test-only setter: writes the raw field and re-runs the canonical parse path.
+        self.app_env_raw = value
+        self._reparse()
+
+    @property
+    def is_dev(self) -> bool:
+        """Return True when running in the development profile."""
+        return self._parsed_app_env == "development"
+
+    @property
+    def ordering_mode(self) -> OrderingMode:
+        """Return the parsed, guarded ordering mode."""
+        return self._parsed_ordering_mode
+
+    @ordering_mode.setter
+    def ordering_mode(self, value: str) -> None:
+        # Test-only setter: writes the raw field and re-runs the canonical parse path.
+        self.ordering_mode_raw = value
+        self._reparse()
+
+    @property
+    def is_swiggy_live_enabled(self) -> bool:
+        """Return True when SWIGGY_LIVE_ENABLED is truthy."""
+        return is_truthy_flag(self.swiggy_live_enabled)
+
+    @property
+    def is_log_tool_results(self) -> bool:
+        """Return True when LOG_TOOL_RESULTS is truthy."""
+        return is_truthy_flag(self.log_tool_results)
 
     @field_validator("cors_origins")
     @classmethod
@@ -121,82 +157,28 @@ class Settings(BaseSettings):
 
     def get_session_secrets(self) -> list[str]:
         """Return ordered session secrets (first signs, all verify during rollover)."""
-        secrets_list = [s.strip() for s in self.session_secrets if s.strip()]
-        if not secrets_list and self.session_secret.strip():
-            secrets_list = [
-                part.strip()
-                for part in self.session_secret.split(",")
-                if part.strip()
-            ]
-        return secrets_list
+        return _parse_secret_list(self.session_secrets, self.session_secret)
 
     def get_token_encryption_keys(self) -> list[str]:
         """Return ordered Fernet keys (first encrypts, all decrypt)."""
-        keys = [k.strip() for k in self.token_encryption_keys if k.strip()]
-        if not keys and self.token_encryption_key.strip():
-            keys = [
-                part.strip()
-                for part in self.token_encryption_key.split(",")
-                if part.strip()
-            ]
-        return keys
-
-    @field_validator("ordering_mode", mode="before")
-    @classmethod
-    def _normalize_ordering_mode(cls, value: object) -> str:
-        """Normalize ORDERING_MODE to lowercase and validate allowed values."""
-        if not isinstance(value, str):
-            raise TypeError("ORDERING_MODE must be one of: disabled, simulated, live.")
-        normalized = value.strip().lower()
-        if normalized not in {"disabled", "simulated", "live"}:
-            raise ValueError("ORDERING_MODE must be one of: disabled, simulated, live.")
-        return normalized
+        return _parse_secret_list(self.token_encryption_keys, self.token_encryption_key)
 
     @model_validator(mode="after")
-    def _validate_ordering_mode(self) -> "Settings":
-        """Handle deprecated ORDERING_ENABLED alias and guard ORDERING_MODE=live."""
-        if self.ordering_enabled is True:
-            raise ValueError(
-                "ORDERING_ENABLED is deprecated and cannot be set to true. "
-                "Use ORDERING_MODE=simulated or ORDERING_MODE=live instead."
-            )
-        if self.ordering_enabled is False:
-            if "ordering_mode" in self.model_fields_set and self.ordering_mode != "disabled":
-                raise ValueError(
-                    f"Conflicting settings: ORDERING_ENABLED=false conflicts with "
-                    f"ORDERING_MODE='{self.ordering_mode}'. Remove ORDERING_ENABLED."
-                )
-            warnings.warn(
-                "ORDERING_ENABLED is deprecated; use ORDERING_MODE=disabled instead.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-
-        if self.ordering_mode == "live":
-            if _normalized_app_env(self.app_env) != "production":
-                raise ValueError(
-                    "ORDERING_MODE='live' requires APP_ENV='production'."
-                )
-            if not self.swiggy_live_enabled:
-                raise ValueError(
-                    "ORDERING_MODE='live' requires SWIGGY_LIVE_ENABLED=true."
-                )
-            if not self.swiggy_oauth_client_id.strip() or not self.swiggy_mcp_food_url.strip():
-                raise ValueError(
-                    "ORDERING_MODE='live' requires non-empty SWIGGY_OAUTH_CLIENT_ID and SWIGGY_MCP_FOOD_URL."
-                )
-            if _is_disallowed_live_url(self.swiggy_mcp_food_url):
-                raise ValueError(
-                    "ORDERING_MODE='live' cannot use a localhost, 127.0.0.1, or simulator SWIGGY_MCP_FOOD_URL."
-                )
-
+    def _parse_and_validate(self) -> "Settings":
+        """Parse environment/mode once and enforce non-dev secret requirements."""
+        self._reparse()
+        self._validate_non_dev_secrets()
         return self
 
-    @model_validator(mode="after")
     def _validate_non_dev_secrets(self) -> "Settings":
         """Fail closed in non-dev when secrets, Fernet keys, or default credentials are unsafe."""
-        if _normalized_app_env(self.app_env) == "dev":
+        if self.is_dev:
             return self
+
+        if not is_valid_app_env(self.app_env_raw):
+            raise ValueError(
+                "Unrecognized APP_ENV; failed closed to 'production' and requires valid production secrets."
+            )
 
         session_secrets = self.get_session_secrets()
         if not session_secrets or any(
@@ -204,13 +186,13 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 f"SESSION_SECRET(S) must be set and at least {MIN_SESSION_SECRET_LENGTH} "
-                "characters when APP_ENV is not 'dev'."
+                "characters when APP_ENV is not 'development'."
             )
 
         fernet_keys = self.get_token_encryption_keys()
         if not fernet_keys:
             raise ValueError(
-                "TOKEN_ENCRYPTION_KEYS must be set when APP_ENV is not 'dev'."
+                "TOKEN_ENCRYPTION_KEYS must be set when APP_ENV is not 'development'."
             )
         for key in fernet_keys:
             try:
@@ -223,15 +205,51 @@ class Settings(BaseSettings):
             or self.livekit_api_secret.strip() in DEFAULT_DEV_LIVEKIT_SECRETS
         ):
             raise ValueError(
-                "Default LiveKit devkey/secret is forbidden when APP_ENV is not 'dev'."
+                "Default LiveKit devkey/secret is forbidden when APP_ENV is not 'development'."
             )
 
         if "://app:app@" in self.database_url:
             raise ValueError(
-                "Default database credentials are forbidden when APP_ENV is not 'dev'."
+                "Default database credentials are forbidden when APP_ENV is not 'development'."
             )
 
         return self
+
+    def validate_production_startup(self) -> None:
+        """Refuse to boot in production if dev-only flags, bad modes, or unsafe secrets exist."""
+        if self.is_dev:
+            return
+
+        if not is_valid_app_env(self.app_env_raw):
+            raise RuntimeError("Unrecognized APP_ENV; refusing to boot in production.")
+
+        raw_mode = self.ordering_mode_raw.strip().lower()
+        if raw_mode not in {"", "disabled"}:
+            if raw_mode == "simulated":
+                raise RuntimeError("ORDERING_MODE='simulated' is refused in production.")
+            if raw_mode == "live":
+                failures = live_guard_failures(
+                    app_env=self.app_env,
+                    swiggy_live_enabled=self.is_swiggy_live_enabled,
+                    swiggy_oauth_client_id=self.swiggy_oauth_client_id,
+                    swiggy_mcp_food_url=self.swiggy_mcp_food_url,
+                )
+                if failures:
+                    raise RuntimeError(
+                        f"ORDERING_MODE='live' guard failed for: {', '.join(failures)}."
+                    )
+            else:
+                raise RuntimeError("Unrecognized ORDERING_MODE is refused in production.")
+
+        if self.mock_scenario.strip():
+            raise RuntimeError("MOCK_SCENARIO is refused in production.")
+        if self.is_log_tool_results:
+            raise RuntimeError("LOG_TOOL_RESULTS is refused in production.")
+
+        try:
+            self._validate_non_dev_secrets()
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
 
 
 settings = Settings()

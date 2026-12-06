@@ -24,11 +24,8 @@ configure_logging()
 
 def validate_startup_settings() -> None:
     """Validate critical security settings at startup."""
-    if settings.app_env.strip().lower() != "dev":
-        try:
-            settings._validate_non_dev_secrets()
-        except ValueError as exc:
-            raise RuntimeError(str(exc)) from exc
+    if not settings.is_dev:
+        settings.validate_production_startup()
     else:
         _get_signing_secret()
 

@@ -15,16 +15,18 @@ from app.db.account_repositories import (
     set_provider_connection_repository,
 )
 from app.db.repositories import InMemoryUserRepository, set_user_repository
+from app.env import reset_env_warnings
 from app.security import daily_budget_store, rate_limiter, session_store
 from app.settings import Settings, settings
 
 _DOTENV_ISOLATED_VARS = (
     "ORDERING_MODE",
-    "ORDERING_ENABLED",
     "APP_ENV",
     "SWIGGY_LIVE_ENABLED",
     "SWIGGY_MCP_FOOD_URL",
     "SWIGGY_OAUTH_CLIENT_ID",
+    "MOCK_SCENARIO",
+    "LOG_TOOL_RESULTS",
     "SESSION_SECRET",
     "SESSION_SECRETS",
     "TOKEN_ENCRYPTION_KEY",
@@ -37,14 +39,22 @@ def _isolate_settings_from_dotenv(monkeypatch: pytest.MonkeyPatch) -> Iterator[N
     """Ensure tests never depend on the developer's local .env file."""
     for var in _DOTENV_ISOLATED_VARS:
         monkeypatch.delenv(var, raising=False)
+    reset_env_warnings()
     original = dict(settings.__dict__)
+    original_private = dict(settings.__pydantic_private__ or {})
     fresh = Settings(_env_file=None)
     settings.__dict__.update(fresh.__dict__)
+    if settings.__pydantic_private__ is not None and fresh.__pydantic_private__ is not None:
+        settings.__pydantic_private__.update(fresh.__pydantic_private__)
     try:
         yield
     finally:
+        reset_env_warnings()
         settings.__dict__.clear()
         settings.__dict__.update(original)
+        if settings.__pydantic_private__ is not None:
+            settings.__pydantic_private__.clear()
+            settings.__pydantic_private__.update(original_private)
 
 
 @pytest.fixture(autouse=True)

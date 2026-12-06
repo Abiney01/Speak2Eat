@@ -178,7 +178,7 @@ class RedisConcurrentSessionStore:
 
 
 class FallbackConcurrentSessionStore:
-    """Uses Redis in production and falls back to in-memory only when APP_ENV=dev."""
+    """Uses Redis in production and falls back to in-memory only when APP_ENV=development."""
 
     def __init__(self, redis_client: Any | None = None) -> None:
         self._memory = InMemoryConcurrentSessionStore()
