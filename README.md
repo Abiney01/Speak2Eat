@@ -87,8 +87,7 @@ PostgreSQL + pgvector (Prisma)     Redis (sessions, short caches)
 speak2eat/
 ├── README.md
 ├── docker-compose.yml              # Postgres+pgvector, Redis, Kokoro, LiveKit
-├── .env.example                    # Full environment template (reference)
-├── .env.development.example        # Development profile template (copied by init scripts)
+├── .env.example                    # Development environment template (copied by init scripts)
 ├── .env.production.example         # Production profile template (replace change-me values)
 ├── .gitignore
 ├── scripts/
@@ -236,16 +235,16 @@ CREATE INDEX IF NOT EXISTS ix_dish_embeddings_embedding_hnsw
   powershell -ExecutionPolicy Bypass -File .\scripts\init.ps1
   ```
 
-Both scripts copy `.env.development.example` to `.env` (if missing), start Docker Compose, enable `pgvector`, sync `backend` and `agent` dependencies, push the Prisma schema + HNSW index, and install `frontend` packages.
+Both scripts copy `.env.example` to `.env` (if missing), start Docker Compose, enable `pgvector`, sync `backend` and `agent` dependencies, push the Prisma schema + HNSW index, and install `frontend` packages.
 
 ### Manual setup
 
 1. **Configure environment variables**
 
-   Copy `.env.development.example` (for local development) or `.env.production.example` (for production) to `.env` (never commit `.env`):
+   Copy `.env.example` (for local development) or `.env.production.example` (for production) to `.env` (never commit `.env`):
 
    ```bash
-   cp .env.development.example .env
+   cp .env.example .env
    ```
 
    Validate your `.env` against the active profile (prints rule pass/fail only, never values):

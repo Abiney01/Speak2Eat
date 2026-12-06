@@ -22,6 +22,17 @@ MAX_RETRY_AFTER_SECONDS = 2.0
 _DEFAULT_RETRY_DELAY_SECONDS = 0.25
 
 
+def parse_numeric_user_id(user_id: str) -> int | None:
+    """Parse a positive integer user ID from either '123' or 'user-123'."""
+    if not isinstance(user_id, str):
+        return None
+    raw = user_id.removeprefix("user-")
+    if not (raw.isascii() and raw.isdigit()):
+        return None
+    numeric_id = int(raw)
+    return numeric_id if numeric_id > 0 else None
+
+
 def _parse_retry_after(raw: str | None) -> float:
     """Parse numeric or HTTP-date Retry-After header, capped at MAX_RETRY_AFTER_SECONDS."""
     if not raw or not raw.strip():
@@ -169,7 +180,8 @@ async def _persist_placed_order(
     """Persist a simulated order to POST /api/internal/orders (never logs secrets or PII)."""
     if ordering_mode != "simulated":
         return False
-    if not (user_id.isascii() and user_id.isdigit()):
+    numeric_user_id = parse_numeric_user_id(user_id)
+    if numeric_user_id is None:
         return False
 
     limits_cfg = AgentLimitsConfig.from_env()
@@ -182,7 +194,7 @@ async def _persist_placed_order(
         return False
 
     payload = build_order_persist_payload(
-        user_id=int(user_id),
+        user_id=numeric_user_id,
         idempotency_key=idempotency_key,
         gate_result=gate_result,
     )
@@ -239,12 +251,13 @@ async def _load_user_preferences_context(
     limits_config: AgentLimitsConfig,
 ) -> str | None:
     """Fetch saved user preferences from the backend and format safely for the prompt."""
-    if not (user_id.isascii() and user_id.isdigit()):
+    numeric_user_id = parse_numeric_user_id(user_id)
+    if numeric_user_id is None:
         return None
     try:
         client = get_shared_http_client()
         resp = await client.get(
-            f"{limits_config.backend_url}/api/internal/preferences/{int(user_id)}",
+            f"{limits_config.backend_url}/api/internal/preferences/{numeric_user_id}",
             headers={"X-Agent-Secret": limits_config.agent_secret.get_secret_value()},
         )
         if resp.status_code != 200:

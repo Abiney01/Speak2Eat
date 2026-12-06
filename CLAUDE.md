@@ -10,7 +10,7 @@
 - Internal auth: dedicated `AGENT_INTERNAL_SECRET` (separate from `LIVEKIT_API_SECRET`), verified via `verify_agent_secret` FastAPI dependency in `backend/app/api/internal_auth.py`.
 
 ## Decisions & Carry-Forward Notes
-- **Deprecated columns**: drop `orders.total` and `order_items.price` **not before 2027-01-06**, after I verify data. Nothing outside `schema.prisma` and `scripts/backfill_orders.py` may read or write them.
+- **Deprecated columns**: drop `orders.total` and `order_items.price` **not before 2027-01-06**, after I verify data. Nothing outside `schema.prisma` may read or write them.
 - **Delete-my-data (`Order` → `User`)**: `Order` to `User` stays `RESTRICT` (`ON DELETE RESTRICT`). **Current: deletes orders** (`order_repo.delete_by_user` before user delete); final policy (delete vs. anonymize orders) is **policy pending (decided in Prompt 6)**.
 - **Open risks for Prompt 6**: `AGENT_INTERNAL_SECRET` is a single value, so secret rotation requires a coordinated restart of both backend and agent.
 
