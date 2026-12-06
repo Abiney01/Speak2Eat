@@ -10,7 +10,7 @@ import {
 
 export const CURRENT_USER_QUERY_KEY = ["auth", "me"] as const;
 
-export interface AuthCredentials {
+interface AuthCredentials {
   email: string;
   password: string;
 }

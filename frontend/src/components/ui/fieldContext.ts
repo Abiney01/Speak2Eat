@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 
-export interface FieldContextValue {
+interface FieldContextValue {
   inputId: string;
   describedBy: string | undefined;
   hasError: boolean;

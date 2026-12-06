@@ -1,7 +1,7 @@
 import type { OperatorProvider, OperatorStatus } from "../api";
 import { Badge, Button, Panel } from "./ui";
 
-export interface OperatorCardProps {
+interface OperatorCardProps {
   operator: OperatorStatus;
   isSelected?: boolean;
   isDisconnecting?: boolean;

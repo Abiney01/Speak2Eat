@@ -83,8 +83,6 @@ class Settings(BaseSettings):
     argon2_memory_cost: int = 65536
     argon2_parallelism: int = 1
     trusted_proxy: bool = False
-    auth_ip_rate_limit: int = 20
-    auth_ip_rate_window_seconds: int = 60
     login_ip_rate_limit: int = 20
     login_ip_rate_window_seconds: int = 300
     login_email_rate_limit: int = 5

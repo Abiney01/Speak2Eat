@@ -13,7 +13,7 @@ export interface AuthUser {
   email: string;
 }
 
-export interface LiveKitTokenResponse {
+interface LiveKitTokenResponse {
   token: string;
   url: string;
   room: string;
@@ -61,7 +61,7 @@ export interface AddressCreatePayload {
   is_default?: boolean;
 }
 
-export interface AddressUpdatePayload {
+interface AddressUpdatePayload {
   label?: string;
   line1?: string;
   line2?: string | null;
@@ -358,7 +358,7 @@ export async function updateAddress(
   return (await response.json()) as DeliveryAddress;
 }
 
-export interface OrderItemRecord {
+interface OrderItemRecord {
   id: number;
   name: string;
   quantity: number;

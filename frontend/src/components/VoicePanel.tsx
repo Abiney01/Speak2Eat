@@ -22,7 +22,7 @@ function writeTranscriptPref(value: boolean): void {
   }
 }
 
-export interface VoicePanelProps {
+interface VoicePanelProps {
   footer?: ReactNode;
 }
 

@@ -185,7 +185,7 @@ function ConfirmBar({
   );
 }
 
-export interface CheckoutPageProps {
+interface CheckoutPageProps {
   cart: CartState | null;
   checkout: CheckoutPayload | null;
   orderResult: OrderResultPayload | null;

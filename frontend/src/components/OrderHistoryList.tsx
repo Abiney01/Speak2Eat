@@ -87,7 +87,7 @@ function OrderRow({ order }: { order: OrderRecord }) {
   );
 }
 
-export interface OrderHistoryListProps {
+interface OrderHistoryListProps {
   className?: string;
 }
 

@@ -19,7 +19,7 @@ Read this whole file before designing. Then follow the workflow in section 12.
 | Who uses it? | Indian users speaking Indian-accented English, likely on a phone, often hands busy, often hungry and impatient. |
 | Primary job of the UI | Show the live voice state, the live transcript, the cart, and the Confirm / Cancel gate. |
 | Highest-stakes moment | Confirmation. A wrong order is a real order to a real restaurant, and there is no cancel path. The Confirm button is a safety control, not a marketing button. |
-| Trust risks | Voice leaves the device (hosted STT). The model must never be the source of totals. Orders may be disabled (`ORDERING_ENABLED=false`). Swiggy sessions expire (401). |
+| Trust risks | Voice leaves the device (hosted STT). The model must never be the source of totals. Orders may be disabled (`ORDERING_MODE=disabled`). Swiggy sessions expire (401). |
 | Secondary screens | Taste profile, order history, Swiggy account connect, settings and privacy. |
 | Constraints | Voice-first but never voice-only: anything that must be checked (items, total, payment) is shown on screen too. |
 
@@ -230,7 +230,7 @@ Sequence the UI must support:
 
 Move keyboard focus into the sheet when it opens and return it to the mic button when it closes. Trap focus while open.
 
-**Practice-mode banner (`ORDERING_ENABLED=false`)**: a slim bar at the top of the session in `--alert-soft`: "Practice mode. Orders are not sent to Swiggy." Backend must expose the flag. Remove nothing else when it shows; the full flow stays usable.
+**Practice-mode banner (`ORDERING_MODE=disabled`)**: a slim bar at the top of the session in `--alert-soft`: "Practice mode. Orders are not sent to Swiggy." Backend must expose the flag. Remove nothing else when it shows; the full flow stays usable.
 
 **Transcript**
 - Plain text on the page background. User lines right-aligned or marked "You", agent lines left-aligned or marked "Speak2Eat". Pick one convention and keep it.

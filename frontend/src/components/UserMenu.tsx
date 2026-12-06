@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Banner, Button, Field, Sheet, TextInput } from "./ui";
 
-export interface UserMenuProps {
+interface UserMenuProps {
   displayName: string;
   email: string;
   onSwitchOperator: () => void;
