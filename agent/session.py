@@ -21,6 +21,7 @@ from livekit.agents import (
 from livekit.plugins import openai, silero
 from pydantic import ValidationError
 
+from backend_client import parse_numeric_user_id
 from gate import (
     CheckoutState,
     ConfirmToken,
@@ -195,8 +196,8 @@ class Speak2EatAgent(Agent):
         dislikes: list[str] | None = None,
     ) -> str:
         """Save the user's food likes, dislikes, cuisines, spice level, diet, or budget."""
-        user_id = self._checkout_state.user_id
-        if not user_id.isdigit():
+        numeric_user_id = parse_numeric_user_id(self._checkout_state.user_id)
+        if numeric_user_id is None:
             return "Preferences noted for this session."
         try:
             validated = StructuredMemory.model_validate(
@@ -228,7 +229,7 @@ class Speak2EatAgent(Agent):
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.put(
-                    f"{limits_cfg.backend_url}/api/internal/preferences/{int(user_id)}",
+                    f"{limits_cfg.backend_url}/api/internal/preferences/{numeric_user_id}",
                     json=payload,
                     headers={"X-Agent-Secret": limits_cfg.agent_secret.get_secret_value()},
                 )

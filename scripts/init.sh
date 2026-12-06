@@ -27,13 +27,13 @@ run_ensure_secrets() {
 
 echo "==> 1. Checking .env (development profile)..."
 if [ ! -f .env ]; then
-  cp .env.development.example .env
+  cp .env.example .env
   run_ensure_secrets "true"
   if [ "$ENSURE_SECRETS" = true ]; then
     echo "    Created .env and populated generated secrets."
     exit 0
   fi
-  echo "    Created .env from .env.development.example (fill in OPENAI_API_KEY, OPENAI_CHAT_MODEL, TOKEN_ENCRYPTION_KEY)."
+  echo "    Created .env from .env.example (fill in OPENAI_API_KEY, OPENAI_CHAT_MODEL, TOKEN_ENCRYPTION_KEY)."
 else
   if [ "$ENSURE_SECRETS" = true ]; then
     run_ensure_secrets "false"

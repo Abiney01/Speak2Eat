@@ -241,9 +241,8 @@ def test_env_template_drift_and_gitignore() -> None:
         return keys
 
     example_keys = _parse_keys(REPO_ROOT / ".env.example")
-    dev_keys = _parse_keys(REPO_ROOT / ".env.development.example")
     prod_keys = _parse_keys(REPO_ROOT / ".env.production.example")
-    assert example_keys == dev_keys == prod_keys
+    assert example_keys == prod_keys
 
     # Every variable read by agent/settings.py must be in the templates
     agent_settings_src = (REPO_ROOT / "agent" / "settings.py").read_text(encoding="utf-8")
@@ -268,8 +267,8 @@ def test_env_template_drift_and_gitignore() -> None:
     all_used_vars = agent_env_vars | expected_backend_vars | compose_vars
     assert example_keys <= all_used_vars, f"Dead vars in templates: {example_keys - all_used_vars}"
 
-    # Verify .env is ignored and all three example files are NOT ignored
-    for tracked in (".env.example", ".env.development.example", ".env.production.example"):
+    # Verify .env is ignored and both example files are NOT ignored
+    for tracked in (".env.example", ".env.production.example"):
         res = subprocess.run(["git", "check-ignore", tracked], cwd=str(REPO_ROOT), check=False)
         assert res.returncode == 1, f"{tracked} should not be gitignored"
     ignored = subprocess.run(["git", "check-ignore", ".env"], cwd=str(REPO_ROOT), check=False)
@@ -286,11 +285,11 @@ def test_check_env_templates_and_rules(tmp_path: Path) -> None:
     spec.loader.exec_module(check_env)
 
     # Unchanged dev template fails only dev_agent_internal_secret ("run init --ensure-secrets")
-    assert check_env.main(["--profile", "development", "--file", str(REPO_ROOT / ".env.development.example")]) == 1
+    assert check_env.main(["--profile", "development", "--file", str(REPO_ROOT / ".env.example")]) == 1
     dev_tpl_results = {
         r: (ok, msg)
         for r, ok, msg in check_env.check_env_dict(
-            check_env.parse_env_file(REPO_ROOT / ".env.development.example"),
+            check_env.parse_env_file(REPO_ROOT / ".env.example"),
             profile="development",
         )
     }

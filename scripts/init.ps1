@@ -25,13 +25,13 @@ function Invoke-EnsureSecrets {
 
 Write-Host "==> 1. Checking .env (development profile)..."
 if (-not (Test-Path ".env")) {
-    Copy-Item ".env.development.example" ".env"
+    Copy-Item ".env.example" ".env"
     Invoke-EnsureSecrets -SkipBackup
     if ($EnsureSecrets) {
         Write-Host "    Created .env and populated generated secrets."
         exit 0
     }
-    Write-Host "    Created .env from .env.development.example (fill in OPENAI_API_KEY, OPENAI_CHAT_MODEL, TOKEN_ENCRYPTION_KEY)."
+    Write-Host "    Created .env from .env.example (fill in OPENAI_API_KEY, OPENAI_CHAT_MODEL, TOKEN_ENCRYPTION_KEY)."
 } else {
     if ($EnsureSecrets) {
         Invoke-EnsureSecrets
