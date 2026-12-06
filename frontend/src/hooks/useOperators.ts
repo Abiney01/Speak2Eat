@@ -8,7 +8,7 @@ import {
   type OperatorStatus,
 } from "../api";
 
-export const OPERATORS_QUERY_KEY = ["operators"] as const;
+const OPERATORS_QUERY_KEY = ["operators"] as const;
 const PREFERRED_OPERATOR_KEY = "s2e.preferredOperator";
 
 function readPreferredOperator(): OperatorProvider | null {
@@ -31,7 +31,7 @@ function writePreferredOperator(provider: OperatorProvider): void {
   }
 }
 
-export interface ConnectOperatorVars {
+interface ConnectOperatorVars {
   provider: OperatorProvider;
   credential: string;
 }

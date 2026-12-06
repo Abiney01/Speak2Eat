@@ -10,7 +10,7 @@ import {
   useOperator,
 } from "../hooks/useOperators";
 
-export interface OperatorPageProps {
+interface OperatorPageProps {
   onContinue: () => void;
   onBack?: () => void;
 }

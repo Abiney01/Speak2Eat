@@ -4,7 +4,7 @@ import { CartPanel } from "./CartPanel";
 import { OrderHistoryList } from "./OrderHistoryList";
 import { Money, Sheet } from "./ui";
 
-export interface MobileCartBarProps {
+interface MobileCartBarProps {
   cart: CartState | null;
   onCheckout?: () => void;
 }

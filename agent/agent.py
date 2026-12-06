@@ -45,7 +45,7 @@ from limits import (
     monitor_session_timeouts,
 )
 from memory import StructuredMemory, format_memory_for_prompt
-from prompts import SYSTEM_PROMPT, build_prompt
+from prompts import build_prompt
 from publishing import (
     TOPIC_CANCEL,
     TOPIC_CONFIRM,

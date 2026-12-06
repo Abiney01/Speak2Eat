@@ -1,7 +1,5 @@
 """Security tests for the confirmation gate and participant identity checks."""
 
-from unittest.mock import AsyncMock, MagicMock
-
 import pytest
 
 from agent import should_accept_data_message

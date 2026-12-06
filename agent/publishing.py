@@ -194,11 +194,6 @@ class RoomDataPublisher:
         self._cart_version = 0
         self._last_status: tuple[str, str, str | None] | None = None
 
-    @property
-    def cart_version(self) -> int:
-        """Return the latest published cart version."""
-        return self._cart_version
-
     async def publish_cart(
         self,
         cart: dict[str, Any],
