@@ -536,6 +536,7 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 | Browser cannot connect to LiveKit in Docker | UDP port mapping or ICE IP. Check `--node-ip 127.0.0.1` and ports `7881` and `7882/udp`, or use LiveKit Cloud |
 | Agent says a total that does not match the cart | Reply check is missing. Replace with the deterministic summary |
 | Orders not saved in dev | Run `./scripts/init.sh --ensure-secrets` (or `.\scripts\init.ps1 -EnsureSecrets`), then restart backend and agent |
+| `placed_at is too far in the future` (422) | Sync system clocks between the agent and backend hosts (max 5-minute future skew) |
 
 ---
 

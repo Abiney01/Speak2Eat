@@ -6,9 +6,25 @@ retained temporarily for data verification and must never be read or written.
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import Enum
 from typing import Protocol
 
+from prisma.errors import ForeignKeyViolationError, UniqueViolationError
+
 from app.db.session import db, ensure_db_connected
+
+
+class DuplicateIdempotencyKeyError(Exception):
+    """Raised when (user_id, idempotency_key) already exists in orders."""
+
+
+class InvalidOrderUserError(Exception):
+    """Raised when user_id violates the orders.user_id foreign key."""
+
+
+def _enum_str(value: object) -> str:
+    """Normalize Prisma enum or string to its string value."""
+    return str(value.value) if isinstance(value, Enum) else str(value)
 
 
 @dataclass
@@ -51,6 +67,20 @@ class OrderRepository(Protocol):
         offset: int,
     ) -> tuple[list[OrderRecord], int]:
         """Return (paginated orders newest-first with items, total count)."""
+        ...
+
+    async def list_by_user_cursor(
+        self,
+        user_id: int,
+        *,
+        limit: int,
+        cursor: tuple[datetime, int] | None = None,
+    ) -> tuple[list[OrderRecord], bool]:
+        """Return (orders newest-first up to limit, has_more) using (placed_at, id) keyset."""
+        ...
+
+    async def get_by_id_for_user(self, user_id: int, order_id: int) -> OrderRecord | None:
+        """Return an order if owned by user_id, else None."""
         ...
 
     async def get_by_idempotency_key(
@@ -99,10 +129,10 @@ def _to_order_record(row: object) -> OrderRecord:
     return OrderRecord(
         id=row.id,  # type: ignore[attr-defined]
         user_id=row.userId,  # type: ignore[attr-defined]
-        provider=str(row.provider),  # type: ignore[attr-defined]
+        provider=_enum_str(row.provider),  # type: ignore[attr-defined]
         provider_order_ref=row.providerOrderRef,  # type: ignore[attr-defined]
         idempotency_key=row.idempotencyKey,  # type: ignore[attr-defined]
-        status=str(row.status),  # type: ignore[attr-defined]
+        status=_enum_str(row.status),  # type: ignore[attr-defined]
         total_paise=int(row.totalPaise),  # type: ignore[attr-defined]
         restaurant_id=row.restaurantId,  # type: ignore[attr-defined]
         restaurant_name=row.restaurantName,  # type: ignore[attr-defined]
@@ -125,12 +155,44 @@ class PrismaOrderRepository:
         total = await db.order.count(where={"userId": user_id})
         rows = await db.order.find_many(
             where={"userId": user_id},
-            include={"items": True},
+            include={"items": {"order_by": {"id": "asc"}}},
             order=[{"placedAt": "desc"}, {"id": "desc"}],
             take=limit,
             skip=offset,
         )
         return [_to_order_record(r) for r in rows], total
+
+    async def list_by_user_cursor(
+        self,
+        user_id: int,
+        *,
+        limit: int,
+        cursor: tuple[datetime, int] | None = None,
+    ) -> tuple[list[OrderRecord], bool]:
+        await ensure_db_connected()
+        where: dict[str, object] = {"userId": user_id}
+        if cursor is not None:
+            c_placed_at, c_id = cursor
+            where["OR"] = [
+                {"placedAt": {"lt": c_placed_at}},
+                {"placedAt": c_placed_at, "id": {"lt": c_id}},
+            ]
+        rows = await db.order.find_many(
+            where=where,
+            include={"items": {"order_by": {"id": "asc"}}},
+            order=[{"placedAt": "desc"}, {"id": "desc"}],
+            take=limit + 1,
+        )
+        has_more = len(rows) > limit
+        return [_to_order_record(r) for r in rows[:limit]], has_more
+
+    async def get_by_id_for_user(self, user_id: int, order_id: int) -> OrderRecord | None:
+        await ensure_db_connected()
+        row = await db.order.find_first(
+            where={"id": order_id, "userId": user_id},
+            include={"items": {"order_by": {"id": "asc"}}},
+        )
+        return _to_order_record(row) if row is not None else None
 
     async def get_by_idempotency_key(
         self,
@@ -140,7 +202,7 @@ class PrismaOrderRepository:
         await ensure_db_connected()
         row = await db.order.find_first(
             where={"userId": user_id, "idempotencyKey": idempotency_key},
-            include={"items": True},
+            include={"items": {"order_by": {"id": "asc"}}},
         )
         return _to_order_record(row) if row is not None else None
 
@@ -159,31 +221,37 @@ class PrismaOrderRepository:
         placed_at: datetime | None = None,
     ) -> OrderRecord:
         await ensure_db_connected()
-        row = await db.order.create(
-            data={
-                "userId": user_id,
-                "provider": provider,
-                "providerOrderRef": provider_order_ref,
-                "idempotencyKey": idempotency_key,
-                "status": status,
-                "totalPaise": total_paise,
-                "restaurantId": restaurant_id,
-                "restaurantName": restaurant_name,
-                **({"placedAt": placed_at} if placed_at is not None else {}),
-                "items": {
-                    "create": [
-                        {
-                            "itemId": item_id,
-                            "name": name,
-                            "quantity": qty,
-                            "pricePaise": price_paise,
-                        }
-                        for item_id, name, qty, price_paise in items
-                    ]
-                },
-            },
-            include={"items": True},
-        )
+        try:
+            async with db.tx() as tx:
+                row = await tx.order.create(
+                    data={
+                        "userId": user_id,
+                        "provider": provider,
+                        "providerOrderRef": provider_order_ref,
+                        "idempotencyKey": idempotency_key,
+                        "status": status,
+                        "totalPaise": total_paise,
+                        "restaurantId": restaurant_id,
+                        "restaurantName": restaurant_name,
+                        **({"placedAt": placed_at} if placed_at is not None else {}),
+                        "items": {
+                            "create": [
+                                {
+                                    "itemId": item_id,
+                                    "name": name,
+                                    "quantity": qty,
+                                    "pricePaise": price_paise,
+                                }
+                                for item_id, name, qty, price_paise in items
+                            ]
+                        },
+                    },
+                    include={"items": {"order_by": {"id": "asc"}}},
+                )
+        except UniqueViolationError as exc:
+            raise DuplicateIdempotencyKeyError from exc
+        except ForeignKeyViolationError as exc:
+            raise InvalidOrderUserError from exc
         return _to_order_record(row)
 
     async def delete_by_user(self, user_id: int) -> None:
@@ -215,6 +283,31 @@ class InMemoryOrderRepository:
         total = len(user_orders)
         return user_orders[offset : offset + limit], total
 
+    async def list_by_user_cursor(
+        self,
+        user_id: int,
+        *,
+        limit: int,
+        cursor: tuple[datetime, int] | None = None,
+    ) -> tuple[list[OrderRecord], bool]:
+        user_orders = [o for o in self._orders.values() if o.user_id == user_id]
+        if cursor is not None:
+            c_placed_at, c_id = cursor
+            user_orders = [
+                o
+                for o in user_orders
+                if (o.placed_at.astimezone(UTC), o.id) < (c_placed_at.astimezone(UTC), c_id)
+            ]
+        user_orders.sort(key=lambda o: (o.placed_at.astimezone(UTC), o.id), reverse=True)
+        has_more = len(user_orders) > limit
+        return user_orders[:limit], has_more
+
+    async def get_by_id_for_user(self, user_id: int, order_id: int) -> OrderRecord | None:
+        order = self._orders.get(order_id)
+        if order is None or order.user_id != user_id:
+            return None
+        return order
+
     async def get_by_idempotency_key(
         self,
         user_id: int,
@@ -239,6 +332,8 @@ class InMemoryOrderRepository:
         items: list[tuple[str, str, int, int]],
         placed_at: datetime | None = None,
     ) -> OrderRecord:
+        if await self.get_by_idempotency_key(user_id, idempotency_key) is not None:
+            raise DuplicateIdempotencyKeyError
         oid = self._next_order_id
         self._next_order_id += 1
         item_records: list[OrderItemRecord] = []

@@ -338,20 +338,24 @@ async def test_orders_isolation_newest_first_and_pagination() -> None:
         placed_at=now,
     )
 
-    page1 = client_a.get("/api/orders?limit=2&offset=0")
+    page1 = client_a.get("/api/orders?limit=2")
     assert page1.status_code == 200
     body1 = page1.json()
-    assert body1["total"] == 3
-    assert [o["provider_order_ref"] for o in body1["items"]] == ["SWG-3", "ZOM-2"]
+    assert body1["has_more"] is True
+    assert body1["next_cursor"] is not None
+    assert [o["restaurant_name"] for o in body1["items"]] == ["Filter Cafe", "Tandoor House"]
     assert body1["items"][0]["items"][0]["name"] == "Filter Coffee"
 
-    page2 = client_a.get("/api/orders?limit=2&offset=2")
+    page2 = client_a.get(f"/api/orders?limit=2&cursor={body1['next_cursor']}")
     assert page2.status_code == 200
-    assert [o["provider_order_ref"] for o in page2.json()["items"]] == ["SWG-1"]
+    body2 = page2.json()
+    assert body2["has_more"] is False
+    assert body2["next_cursor"] is None
+    assert [o["restaurant_name"] for o in body2["items"]] == ["Dosa Corner"]
 
     b_orders = client_b.get("/api/orders").json()
-    assert b_orders["total"] == 1
-    assert b_orders["items"][0]["provider_order_ref"] == "SWG-B1"
+    assert len(b_orders["items"]) == 1
+    assert b_orders["items"][0]["restaurant_name"] == "Biryani Palace"
 
 
 @pytest.mark.asyncio
@@ -435,10 +439,12 @@ async def test_internal_orders_auth_validation_idempotency_and_user_isolation(
         "status": "SIMULATED",
         "total_paise": 49950,
         "fees_paise": 3000,
+        "restaurant_id": "rest-1",
+        "restaurant_name": "Spice Kitchen",
         "placed_at": "2026-12-05T12:00:00Z",
         "items": [
-            {"name": "Paneer Tikka", "quantity": 1, "price_paise": 26950},
-            {"name": "Masala Dosa", "quantity": 1, "price_paise": 20000},
+            {"item_id": "i1", "name": "Paneer Tikka", "quantity": 1, "price_paise": 26950},
+            {"item_id": "i2", "name": "Masala Dosa", "quantity": 1, "price_paise": 20000},
         ],
     }
 
