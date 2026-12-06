@@ -106,11 +106,17 @@ export function parseOrderListResponse(raw: unknown): OrderListResponse {
     throw new Error("Invalid order history items.");
   }
   const items: OrderRecord[] = [];
+  let droppedCount = 0;
   for (const row of r.items) {
     const parsed = parseOrderRecord(row);
     if (parsed) {
       items.push(parsed);
+    } else {
+      droppedCount += 1;
     }
+  }
+  if (droppedCount > 0) {
+    console.warn(`Dropped ${droppedCount} invalid order row(s).`);
   }
   const nextCursor = typeof r.next_cursor === "string" && r.next_cursor.length > 0
     ? r.next_cursor

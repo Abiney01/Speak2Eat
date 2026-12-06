@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseOrderListResponse } from "./orders";
 
 describe("parseOrderListResponse", () => {
-  it("parses valid response, drops malformed rows, and preserves unknown statuses", () => {
+  it("parses valid response, drops malformed rows and bad-item orders, and logs count only", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const parsed = parseOrderListResponse({
       items: [
         {
@@ -26,6 +27,19 @@ describe("parseOrderListResponse", () => {
           restaurant_name: "Chai Point",
           placed_at: "2026-12-06T11:00:00Z",
           items: [],
+        },
+        // Valid header + bad item (quantity 0) -> drops whole order
+        {
+          id: 5,
+          provider: "SWIGGY",
+          status: "PLACED",
+          total_paise: 10000,
+          restaurant_id: "r5",
+          restaurant_name: "SecretBadItemRest",
+          placed_at: "2026-12-06T09:00:00Z",
+          items: [
+            { id: 50, item_id: "i5", name: "SecretBadDish", quantity: 0, price_paise: 10000 },
+          ],
         },
         // Missing fields -> dropped without crashing
         { id: 3, provider: "SWIGGY" },
@@ -52,6 +66,9 @@ describe("parseOrderListResponse", () => {
     expect(parsed.items[1].status).toBe("MYSTERY_STATUS");
     expect(parsed.next_cursor).toBe("cur-1");
     expect(parsed.has_more).toBe(true);
+    expect(warnSpy).toHaveBeenCalledWith("Dropped 4 invalid order row(s).");
+    expect(warnSpy.mock.calls[0][0]).not.toContain("SecretBad");
+    warnSpy.mockRestore();
   });
 
   it("throws on non-object or missing items array", () => {
