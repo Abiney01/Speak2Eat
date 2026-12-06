@@ -4,10 +4,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "==> 1. Checking .env..."
+echo "==> 1. Checking .env (development profile)..."
 if [ ! -f .env ]; then
-  cp .env.example .env
-  echo "    Created .env from .env.example (fill in OPENAI_API_KEY, OPENAI_CHAT_MODEL, TOKEN_ENCRYPTION_KEY)."
+  cp .env.development.example .env
+  echo "    Created .env from .env.development.example (fill in OPENAI_API_KEY, OPENAI_CHAT_MODEL, TOKEN_ENCRYPTION_KEY)."
 else
   echo "    .env already exists, skipping."
 fi

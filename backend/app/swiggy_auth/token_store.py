@@ -18,8 +18,8 @@ def get_multi_fernet(keys: list[str] | None = None) -> MultiFernet:
     global _EPHEMERAL_WARNED
     key_list = keys if keys is not None else settings.get_token_encryption_keys()
     if not key_list:
-        if settings.app_env.strip().lower() != "dev":
-            raise RuntimeError("TOKEN_ENCRYPTION_KEYS must be set when APP_ENV is not 'dev'.")
+        if not settings.is_dev:
+            raise RuntimeError("TOKEN_ENCRYPTION_KEYS must be set when APP_ENV is not 'development'.")
         if not _EPHEMERAL_WARNED:
             logger.warning(
                 "TOKEN_ENCRYPTION_KEYS is unset in dev; using an ephemeral per-process key."

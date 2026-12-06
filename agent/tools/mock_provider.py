@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, TypedDict
+
+from settings import get_agent_settings
 
 MAX_QUANTITY_PER_ITEM = 10
 MAX_ITEMS_PER_CART = 15
@@ -170,6 +171,7 @@ _DISHES_BY_ID: dict[str, _Dish] = {dish.id: dish for dish in _DISHES}
 class MockFoodProvider:
     """In-memory mock food provider with a fixed menu of 2 restaurants and 12 Indian dishes."""
 
+    label: str = "mock"
     provider_name: str = "mock"
 
     def __init__(
@@ -184,7 +186,7 @@ class MockFoodProvider:
         self._order_seq: int = 0
         self._price_overrides: dict[str, int] = {}
         self._price_bump_applied: bool = False
-        raw_scenario = scenario if scenario is not None else os.getenv("MOCK_SCENARIO", "ok")
+        raw_scenario = scenario if scenario is not None else (get_agent_settings().mock_scenario or "ok")
         self.set_scenario(raw_scenario)
 
     @property

@@ -4,18 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
-from typing import Any, Literal
-from urllib.parse import urlparse
+from typing import Any
 
+from env import OrderingMode
 from gate import ConfirmToken, summary_hash
+from settings import get_agent_settings
 
 logger = logging.getLogger("speak2eat.publishing")
-
-OrderingMode = Literal["disabled", "simulated", "live"]
-_VALID_ORDERING_MODES = {"disabled", "simulated", "live"}
-_DISALLOWED_LIVE_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 TOPIC_CART = "s2e.cart"
 TOPIC_STATUS = "s2e.status"
@@ -27,57 +23,14 @@ TOPIC_SCENARIO = "s2e.scenario"
 TOPIC_REQUEST_CHECKOUT = "s2e.request_checkout"
 
 
-def _is_disallowed_live_url(url: str) -> bool:
-    """Return True if URL is empty, points to localhost/loopback, or mentions simulator."""
-    cleaned = url.strip().lower()
-    if not cleaned or "simulator" in cleaned:
-        return True
-    parsed = urlparse(cleaned)
-    host = (parsed.hostname or "").lower()
-    if host in _DISALLOWED_LIVE_HOSTS:
-        return True
-    return any(h in cleaned for h in ("localhost", "127.0.0.1"))
-
-
 def get_ordering_mode() -> OrderingMode:
-    """Parse ORDERING_MODE from env with live guard; fail closed to 'disabled'."""
-    raw_enabled = os.getenv("ORDERING_ENABLED")
-    raw_mode = os.getenv("ORDERING_MODE")
-
-    if raw_enabled is not None:
-        enabled_norm = raw_enabled.strip().lower()
-        if enabled_norm == "true":
-            logger.error("ORDERING_ENABLED=true is deprecated; failing closed to 'disabled'. Use ORDERING_MODE.")
-            return "disabled"
-        if enabled_norm == "false":
-            if raw_mode is not None and raw_mode.strip().lower() not in {"", "disabled"}:
-                logger.error(
-                    "Conflicting ORDERING_ENABLED=false and ORDERING_MODE=%s; failing closed to 'disabled'.",
-                    raw_mode,
-                )
-                return "disabled"
-            logger.warning("ORDERING_ENABLED is deprecated; use ORDERING_MODE=disabled instead.")
-
-    mode = (raw_mode or "disabled").strip().lower()
-    if mode not in _VALID_ORDERING_MODES:
-        logger.warning("Unrecognised ORDERING_MODE=%r; failing closed to 'disabled'.", raw_mode)
-        return "disabled"
-
-    if mode == "live":
-        app_env = os.getenv("APP_ENV", "dev").strip().lower()
-        swiggy_live = os.getenv("SWIGGY_LIVE_ENABLED", "false").strip().lower() == "true"
-        client_id = os.getenv("SWIGGY_OAUTH_CLIENT_ID", "").strip()
-        food_url = os.getenv("SWIGGY_MCP_FOOD_URL", "").strip()
-        if app_env != "production" or not swiggy_live or not client_id or _is_disallowed_live_url(food_url):
-            logger.error("ORDERING_MODE=live guard failed; failing closed to 'disabled'.")
-            return "disabled"
-
-    return mode  # type: ignore[return-value]
+    """Return the parsed ordering mode from agent settings."""
+    return get_agent_settings().ordering_mode
 
 
 def is_dev_build() -> bool:
-    """Return True when APP_ENV is 'dev'."""
-    return os.getenv("APP_ENV", "dev").strip().lower() == "dev"
+    """Return True when running in the development profile."""
+    return get_agent_settings().is_dev
 
 
 def _to_paise(rupees: Any) -> int:

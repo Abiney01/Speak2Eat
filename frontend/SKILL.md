@@ -230,7 +230,7 @@ Sequence the UI must support:
 
 Move keyboard focus into the sheet when it opens and return it to the mic button when it closes. Trap focus while open.
 
-**Practice-mode banner (`ORDERING_MODE=disabled`)**: a slim bar at the top of the session in `--alert-soft`: "Practice mode. Orders are not sent to Swiggy." Backend must expose the flag. Remove nothing else when it shows; the full flow stays usable.
+**Practice-mode banner (`ORDERING_MODE=simulated`)**: a slim bar at the top of the session in neutral tokens (`bg-surface`, `text-ink`, `border-line`): "Practice mode: orders are simulated, nothing is sent to Swiggy." Derived from `s2e.status` `ordering_mode === "simulated"` only. Remove nothing else when it shows; the full flow stays usable.
 
 **Transcript**
 - Plain text on the page background. User lines right-aligned or marked "You", agent lines left-aligned or marked "Speak2Eat". Pick one convention and keep it.
@@ -265,7 +265,7 @@ Voice of the product: plain, warm, short. Sentence case. Active verbs. Name thin
 | Slow tool call | "Checking the menu" (label), agent speaks a short holding line |
 | Rate limited (429) | "Swiggy is busy. Trying again in a few seconds." Only when it is a per-minute limit |
 | Cart changed | "Your cart changed since I last read it out. Listen again, then confirm." |
-| Ordering disabled | "Practice mode. Orders are not sent to Swiggy." |
+| Ordering simulated | "Practice mode: orders are simulated, nothing is sent to Swiggy." |
 | Order failed | "The order did not go through. Nothing was charged. Check your cart and try again." Only say "Nothing was charged" if that is verified for the failure type. |
 | Empty history | "No orders yet. Your first one will show up here." |
 | Connection lost | "Connection lost. Reconnecting." then "Back online." |

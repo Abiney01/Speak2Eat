@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import ssl
 import time
 from collections import deque
@@ -13,6 +12,8 @@ from dataclasses import dataclass
 from typing import TypeVar
 
 import httpx
+
+from settings import get_agent_settings
 
 logger = logging.getLogger("speak2eat.limits")
 _DEFAULT_SSL_CONTEXT = ssl.create_default_context()
@@ -36,19 +37,9 @@ CLOSING_LINE_DAILY_BUDGET = (
 )
 
 
-def _env_int(name: str, default: int) -> int:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return max(1, int(raw))
-    except ValueError:
-        return default
-
-
 @dataclass(frozen=True)
 class AgentLimitsConfig:
-    """Limits and budgets loaded from environment settings."""
+    """Limits and budgets loaded from cached AgentSettings."""
 
     max_session_duration_seconds: int = 900
     session_idle_timeout_seconds: int = 120
@@ -62,17 +53,18 @@ class AgentLimitsConfig:
 
     @classmethod
     def from_env(cls) -> AgentLimitsConfig:
-        """Load limit settings from environment variables."""
+        """Load limit settings from cached AgentSettings."""
+        cfg = get_agent_settings()
         return cls(
-            max_session_duration_seconds=_env_int("MAX_SESSION_DURATION_SECONDS", 900),
-            session_idle_timeout_seconds=_env_int("SESSION_IDLE_TIMEOUT_SECONDS", 120),
-            max_turns_per_minute=_env_int("MAX_TURNS_PER_MINUTE", 12),
-            max_history_turns=_env_int("MAX_HISTORY_TURNS", 12),
-            llm_max_output_tokens=_env_int("LLM_MAX_OUTPUT_TOKENS", 300),
-            max_session_tokens=_env_int("MAX_SESSION_TOKENS", 16000),
-            max_user_daily_tokens=_env_int("MAX_USER_DAILY_TOKENS", 100000),
-            backend_url=os.getenv("BACKEND_INTERNAL_URL", "http://localhost:8000").rstrip("/"),
-            agent_secret=os.getenv("LIVEKIT_API_SECRET", "secret"),
+            max_session_duration_seconds=cfg.max_session_duration_seconds,
+            session_idle_timeout_seconds=cfg.session_idle_timeout_seconds,
+            max_turns_per_minute=cfg.max_turns_per_minute,
+            max_history_turns=cfg.max_history_turns,
+            llm_max_output_tokens=cfg.llm_max_output_tokens,
+            max_session_tokens=cfg.max_session_tokens,
+            max_user_daily_tokens=cfg.max_user_daily_tokens,
+            backend_url=cfg.backend_internal_url,
+            agent_secret=cfg.livekit_api_secret.get_secret_value(),
         )
 
 

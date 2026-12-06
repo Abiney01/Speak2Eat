@@ -14,7 +14,7 @@ from publishing import (
     RoomDataPublisher,
     is_dev_build,
 )
-from tools import FoodProvider
+from tools import FoodProvider, OrderingDisabledError
 
 logger = logging.getLogger("speak2eat.agent")
 
@@ -158,7 +158,10 @@ async def handle_user_data_packet(
     if topic == TOPIC_REQUEST_CHECKOUT:
         if payload.get("type") != "request_checkout":
             return None
-        cart = await provider.get_cart()
+        try:
+            cart = await provider.get_cart()
+        except OrderingDisabledError:
+            return None
         if not cart.get("items"):
             return None
         checkout_state.issue_confirm_token(cart)

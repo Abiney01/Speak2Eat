@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import os
 import random
 import re
 import time
@@ -14,6 +13,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from livekit.agents import metrics
+
+from settings import get_agent_settings
 
 if TYPE_CHECKING:
     from livekit.agents import AgentSession
@@ -111,7 +112,7 @@ FILLER_POOLS: dict[str, dict[str, tuple[str, ...]]] = {
 
 
 def _env_threshold_ms() -> int:
-    raw = os.getenv("HOLDING_LINE_THRESHOLD_MS", "").strip()
+    raw = get_agent_settings().holding_line_threshold_ms
     if not raw:
         return DEFAULT_HOLDING_LINE_THRESHOLD_MS
     try:
@@ -122,7 +123,7 @@ def _env_threshold_ms() -> int:
 
 
 def _env_filler_style() -> str:
-    raw = os.getenv("FILLER_STYLE", DEFAULT_FILLER_STYLE).strip().lower()
+    raw = get_agent_settings().filler_style
     return raw if raw in FILLER_POOLS else DEFAULT_FILLER_STYLE
 
 

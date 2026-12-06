@@ -2,7 +2,6 @@
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 
 from app.main import app
 from app.settings import Settings, settings
@@ -27,28 +26,24 @@ def test_ordering_mode_simulated_accepted_in_dev() -> None:
     assert s.ordering_mode == "simulated"
 
 
-def test_ordering_mode_invalid_value_rejected() -> None:
-    """Verify invalid ORDERING_MODE values (e.g. 'yes', empty) are rejected."""
+def test_ordering_mode_invalid_value_fails_closed(caplog: pytest.LogCaptureFixture) -> None:
+    """Verify invalid ORDERING_MODE values fail closed to disabled with one warning."""
+    caplog.set_level("WARNING")
     for bad_value in ("yes", "", "   "):
-        with pytest.raises(ValidationError, match="ORDERING_MODE must be one of"):
-            Settings(_env_file=None, ordering_mode=bad_value)  # type: ignore[arg-type]
+        s = Settings(_env_file=None, ordering_mode=bad_value)
+        assert s.ordering_mode == "disabled"
+    warnings = [r for r in caplog.records if "Unrecognized ORDERING_MODE" in r.message]
+    assert len(warnings) == 1
 
 
-def test_ordering_enabled_deprecated_alias() -> None:
-    """Verify ORDERING_ENABLED=false warns/maps to disabled, conflicts raise, and true raises."""
-    with pytest.warns(DeprecationWarning, match="ORDERING_ENABLED is deprecated"):
-        s = Settings(_env_file=None, ordering_enabled=False)
+def test_ordering_enabled_ignored() -> None:
+    """Verify ORDERING_ENABLED is no longer a fallback or alias."""
+    s = Settings(_env_file=None, ordering_enabled="true")  # type: ignore[call-arg]
     assert s.ordering_mode == "disabled"
-
-    with pytest.raises(ValidationError, match="Conflicting settings"):
-        Settings(_env_file=None, ordering_enabled=False, ordering_mode="simulated")
-
-    with pytest.raises(ValidationError, match="ORDERING_ENABLED is deprecated"):
-        Settings(_env_file=None, ordering_enabled=True)
 
 
 def test_ordering_mode_live_requires_production_and_swiggy_guard() -> None:
-    """Verify ORDERING_MODE=live fails unless APP_ENV=production, live flag, and non-local URL are set."""
+    """Verify ORDERING_MODE=live fails closed unless all production guards pass."""
     prod_base = {
         "_env_file": None,
         "app_env": "production",
@@ -59,57 +54,61 @@ def test_ordering_mode_live_requires_production_and_swiggy_guard() -> None:
         "database_url": "postgresql://prod:prodpass@localhost:5432/voicefood",
     }
 
-    with pytest.raises(ValidationError, match="APP_ENV='production'"):
-        Settings(
-            _env_file=None,
-            ordering_mode="live",
-            app_env="dev",
-            swiggy_live_enabled=True,
-            swiggy_oauth_client_id="client-123",
-            swiggy_mcp_food_url="https://mcp.swiggy.com/food",
-        )
+    s_dev = Settings(
+        _env_file=None,
+        ordering_mode="live",
+        app_env="dev",
+        swiggy_live_enabled="true",
+        swiggy_oauth_client_id="client-123",
+        swiggy_mcp_food_url="https://mcp.swiggy.com/food",
+    )
+    assert s_dev.ordering_mode == "disabled"
 
-    with pytest.raises(ValidationError, match="SWIGGY_LIVE_ENABLED=true"):
-        Settings(
+    s_no_flag = Settings(
+        ordering_mode="live",
+        swiggy_live_enabled="false",
+        swiggy_oauth_client_id="client-123",
+        swiggy_mcp_food_url="https://mcp.swiggy.com/food",
+        **prod_base,
+    )
+    assert s_no_flag.ordering_mode == "disabled"
+    with pytest.raises(RuntimeError, match="SWIGGY_LIVE_ENABLED"):
+        s_no_flag.validate_production_startup()
+
+    for bad_url in (
+        "http://localhost:9000/mcp",
+        "http://127.0.0.1:9000/mcp",
+        "https://swiggy-simulator.example.com/mcp",
+    ):
+        s_bad_url = Settings(
             ordering_mode="live",
-            swiggy_live_enabled=False,
+            swiggy_live_enabled="true",
             swiggy_oauth_client_id="client-123",
-            swiggy_mcp_food_url="https://mcp.swiggy.com/food",
+            swiggy_mcp_food_url=bad_url,
             **prod_base,
         )
+        assert s_bad_url.ordering_mode == "disabled"
+        with pytest.raises(RuntimeError, match="SWIGGY_MCP_FOOD_URL"):
+            s_bad_url.validate_production_startup()
 
-    with pytest.raises(ValidationError, match="localhost"):
-        Settings(
-            ordering_mode="live",
-            swiggy_live_enabled=True,
-            swiggy_oauth_client_id="client-123",
-            swiggy_mcp_food_url="http://localhost:9000/mcp",
-            **prod_base,
-        )
+    s_no_cid = Settings(
+        ordering_mode="live",
+        swiggy_live_enabled="true",
+        swiggy_oauth_client_id="",
+        swiggy_mcp_food_url="https://mcp.swiggy.com/food",
+        **prod_base,
+    )
+    assert s_no_cid.ordering_mode == "disabled"
+    with pytest.raises(RuntimeError, match="SWIGGY_OAUTH_CLIENT_ID"):
+        s_no_cid.validate_production_startup()
 
-    with pytest.raises(ValidationError, match="localhost"):
-        Settings(
-            ordering_mode="live",
-            swiggy_live_enabled=True,
-            swiggy_oauth_client_id="client-123",
-            swiggy_mcp_food_url="http://127.0.0.1:9000/mcp",
-            **prod_base,
-        )
-
-    with pytest.raises(ValidationError, match="simulator"):
-        Settings(
-            ordering_mode="live",
-            swiggy_live_enabled=True,
-            swiggy_oauth_client_id="client-123",
-            swiggy_mcp_food_url="https://swiggy-simulator.example.com/mcp",
-            **prod_base,
-        )
-
-    with pytest.raises(ValidationError, match="SWIGGY_OAUTH_CLIENT_ID"):
-        Settings(
-            ordering_mode="live",
-            swiggy_live_enabled=True,
-            swiggy_oauth_client_id="",
-            swiggy_mcp_food_url="https://mcp.swiggy.com/food",
-            **prod_base,
-        )
+    s_ok = Settings(
+        ordering_mode="live",
+        swiggy_live_enabled="true",
+        swiggy_oauth_client_id="client-123",
+        swiggy_mcp_food_url="https://mcp.swiggy.com/food",
+        **prod_base,
+    )
+    assert s_ok.ordering_mode == "live"
+    with pytest.raises(RuntimeError, match="live provider not available in this build"):
+        s_ok.validate_production_startup()

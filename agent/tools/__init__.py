@@ -16,7 +16,12 @@ from tools.mock_provider import (
     PriceChangedError,
     ProviderError,
 )
-from tools.provider import FoodProvider, get_provider
+from tools.provider import (
+    DisabledFoodProvider,
+    FoodProvider,
+    OrderingDisabledError,
+    get_provider,
+)
 from tools.schemas import (
     ALLOWED_MODEL_TOOLS,
     MAX_ITEMS_PER_CART,
@@ -32,11 +37,13 @@ __all__ = [
     "VALID_MOCK_SCENARIOS",
     "Cart",
     "CartItem",
+    "DisabledFoodProvider",
     "FoodProvider",
     "ItemUnavailableError",
     "MockFoodProvider",
     "MockScenario",
     "OrderResult",
+    "OrderingDisabledError",
     "PlaceOrderRejectedError",
     "PlaceOrderTimeoutError",
     "PriceChangedError",

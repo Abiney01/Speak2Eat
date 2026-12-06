@@ -87,9 +87,14 @@ PostgreSQL + pgvector (Prisma)     Redis (sessions, short caches)
 speak2eat/
 ├── README.md
 ├── docker-compose.yml              # Postgres+pgvector, Redis, Kokoro, LiveKit
-├── .env.example                    # Environment template (copy to .env; never commit .env)
+├── .env.example                    # Full environment template (reference)
+├── .env.development.example        # Development profile template (copied by init scripts)
+├── .env.production.example         # Production profile template (replace change-me values)
 ├── .gitignore
 ├── scripts/
+│   ├── check_env.py                # Profile env validator (no values printed)
+│   ├── check-env.sh                # Bash wrapper for check_env.py
+│   ├── check-env.ps1               # PowerShell wrapper for check_env.py
 │   ├── init.sh                     # Bash one-command setup (macOS/Linux/Git Bash)
 │   └── init.ps1                    # PowerShell one-command setup (Windows)
 ├── backend/
@@ -229,19 +234,29 @@ CREATE INDEX IF NOT EXISTS ix_dish_embeddings_embedding_hnsw
   powershell -ExecutionPolicy Bypass -File .\scripts\init.ps1
   ```
 
-Both scripts copy `.env.example` to `.env` (if missing), start Docker Compose, enable `pgvector`, sync `backend` and `agent` dependencies, push the Prisma schema + HNSW index, and install `frontend` packages.
+Both scripts copy `.env.development.example` to `.env` (if missing), start Docker Compose, enable `pgvector`, sync `backend` and `agent` dependencies, push the Prisma schema + HNSW index, and install `frontend` packages.
 
 ### Manual setup
 
 1. **Configure environment variables**
 
-   Copy `.env.example` to `.env` (never commit `.env`):
+   Copy `.env.development.example` (for local development) or `.env.production.example` (for production) to `.env` (never commit `.env`):
 
    ```bash
-   cp .env.example .env
+   cp .env.development.example .env
    ```
 
-   Fill in `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL`, and `TOKEN_ENCRYPTION_KEY` (generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`). Keep `ORDERING_MODE=disabled` (or `simulated` for local testing) until the confirmation gate is tested end to end.
+   Validate your `.env` against the active profile (prints rule pass/fail only, never values):
+
+   ```bash
+   ./scripts/check-env.sh --profile development
+   # or for production:
+   ./scripts/check-env.sh --profile production
+   ```
+
+   On Windows PowerShell: `.\scripts\check-env.ps1 --profile development`.
+
+   Fill in `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL`, and `TOKEN_ENCRYPTION_KEYS` (generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`). Keep `ORDERING_MODE=disabled` (or `simulated` for local testing, which shows `"Practice mode: orders are simulated, nothing is sent to Swiggy."` in the UI) until the confirmation gate is tested end to end.
 
 2. **Start infrastructure with Docker Compose**
 
@@ -425,8 +440,8 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
   - API responses include `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`.
   - Frontend keeps the LiveKit token in memory only (no `localStorage`, `sessionStorage`, or `dangerouslySetInnerHTML`), renders transcript/menu text as plain text, and sets a strict CSP (`script-src 'self'`, no inline scripts, `connect-src` limited to API and LiveKit URLs) in `vite.config.ts` and `index.html`.
 - **Abuse limits & budgets (`backend/app/security.py`, `agent/limits.py`):**
-  - Sliding-window rate limiters (per-IP & per-email login brute-force protection, registration, and LiveKit token requests returning `429` + `Retry-After`), concurrent session store (global `20`, per-user `2`), and per-user daily token budgets are backed by Redis. In `APP_ENV=dev`, Redis errors fall back to in-memory; in non-dev, login, registration, and session creation **fail closed** (`503`).
-  - `SESSION_CREATION_HOURLY_LIMIT_PER_IP` defaults to `60` (raised from `15` to avoid blocking shared mobile CGNAT/NAT addresses).
+  - Sliding-window rate limiters (per-IP & per-email login brute-force protection, registration, and LiveKit token requests returning `429` + `Retry-After`), concurrent session store (global `20`, per-user `2`), and per-user daily token budgets are backed by Redis. In `APP_ENV=development`, Redis errors fall back to in-memory; in `production`, login, registration, and session creation **fail closed** (`503`).
+  - LiveKit token creation (`/api/livekit/token`) enforces `20/min` per IP (`LIVEKIT_IP_RATE_LIMIT`), `10/min` per user (`LIVEKIT_TOKEN_RATE_LIMIT`), a per-user concurrent session cap (`2`, `MAX_CONCURRENT_SESSIONS_PER_USER`), and the per-user daily token budget (`100000`, `MAX_USER_DAILY_TOKENS`).
   - Concurrent slots are released on disconnect (`/api/livekit/release`, `/api/livekit/internal/release`) and expire by TTL (`livekit_token_ttl_seconds + max_session_duration_seconds`).
   - The voice agent enforces max session duration (`900s`), idle timeout (`120s`), turns-per-minute (`12`), per-turn history (`12` turns) and `max_completion_tokens` (`300`), per-session token budget (`16000`), and per-user daily token budget (`100000`), speaking a pre-written closing line and disconnecting cleanly on limit hit without retrying daily-limit `429`s.
 - **Key rotation (`backend/app/swiggy_auth/token_store.py`):** `TOKEN_ENCRYPTION_KEYS` configures `MultiFernet` (first key encrypts, all keys decrypt), with `reencrypt_stored_provider_tokens` to rotate stored `provider_connections` rows. Non-dev startup fails closed if `SESSION_SECRETS`, `TOKEN_ENCRYPTION_KEYS`, or default Postgres/LiveKit credentials are missing or unsafe.
@@ -434,6 +449,7 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
 - **Delete my data (`DELETE /api/auth/me`):** Password-verified endpoint that deletes the user's rows across `users`, `addresses`, `preferences`, `orders`, `order_items`, `provider_connections`, and `dish_embeddings`, clears their Redis keys, and clears the session cookie.
 - **Docker hardening (`docker-compose.yml`, `.env.example`):** All published ports bind to `127.0.0.1`, images are pinned by digest (no `:latest`), Postgres and LiveKit credentials are read from `.env`, and Redis is password-protected (`--requirepass`). Replace all `.env.example` dev credentials before any real deployment.
 - **Confirmation gate & data-message binding (`agent/gate.py`, `agent/agent.py`):** Confirm tokens are single-use, expire after a short TTL, and are bound to `(user_id, session_id, cart_summary_hash)`. Any cart change invalidates the token. The agent ignores `data_received` packets whose `participant.identity` does not match the dispatched `user_id`. `place_order` requires an `idempotency_key`.
+- **Deployment checklist:** Always set `APP_ENV=production` explicitly in production compose/deploy files (an unset `APP_ENV` defaults to `development`) and run `scripts/check-env --profile production` before starting services.
 - **Still open:**
   - Email verification, password reset, MFA, OAuth login, and account lockout notifications.
   - Data export endpoint.
@@ -447,6 +463,7 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
 - **Structured memory (`agent/memory.py`):** `StructuredMemory` and `parse_post_order_memory` enforce typed fields (`cuisines`, `spice_level`, `diet`, `budget_band`, `dislikes`, `usual_pairings`) with allowlists/bounded patterns, count/length limits, and `extra="forbid"`. No raw free-text summary enters the prompt.
 - **Tool argument validation (`agent/tools/__init__.py`):** `ALLOWED_MODEL_TOOLS` explicitly excludes `place_order`; `ToolDispatcher` enforces `extra="forbid"` schemas, normalizes `null` quantity to `1`, rejects negatives/non-integers, caps quantity per item (`10`), distinct items per cart (`15`), and tool calls per turn (`5`), wraps all tool outputs, and limits `request_checkout` to returning the deterministic summary.
 - **Reply check (`agent/guard.py`):** `verify_spoken_reply` replaces any spoken reply that states a mismatched total, claims an item not in the fetched cart, or echoes flagged untrusted text verbatim with `render_cart_summary(cart)`.
+- **Deployment checklist:** Always set `APP_ENV=production` explicitly in production compose/deploy files (an unset `APP_ENV` defaults to `development`) and run `scripts/check-env --profile production` before starting services.
 - **Still open:**
   - **Real MCP tool-description pinning** (hash/allowlist verification against live Swiggy MCP servers once wired).
   - **Storage & persistence design** for taste profiles, combo derivation, and order history.

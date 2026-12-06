@@ -22,10 +22,8 @@ class FakeRoom {
     }
   }
 
-  emitStatus(orderingMode: "disabled" | "simulated" | "live", isAgent = true) {
-    const encoded = new TextEncoder().encode(
-      JSON.stringify({ ordering_mode: orderingMode, agent_state: "listening" }),
-    );
+  emitRawStatus(payloadObj: Record<string, unknown>, isAgent = true) {
+    const encoded = new TextEncoder().encode(JSON.stringify(payloadObj));
     const participant = {
       identity: isAgent ? "speak2eat-agent" : "user-1",
       isAgent,
@@ -37,46 +35,43 @@ class FakeRoom {
   }
 }
 
+const BANNER_TEXT = "Practice mode: orders are simulated, nothing is sent to Swiggy.";
+
 describe("PracticeBanner", () => {
-  it("shows mode-specific banner for unknown/disabled/simulated and hides when live", () => {
+  it("shows neutral sentence-case banner only when ordering_mode is simulated", () => {
     const room = new FakeRoom();
     render(<PracticeBanner room={room as unknown as Room} />);
 
-    // Unknown -> disabled copy
-    expect(
-      screen.getByText("Practice mode: orders can't be placed"),
-    ).toBeInTheDocument();
+    // Missing / initial status -> hidden
+    expect(screen.queryByText(BANNER_TEXT)).not.toBeInTheDocument();
 
     // Non-agent sender is ignored
     act(() => {
-      room.emitStatus("live", false);
+      room.emitRawStatus({ ordering_mode: "simulated", agent_state: "listening" }, false);
     });
-    expect(
-      screen.getByText("Practice mode: orders can't be placed"),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(BANNER_TEXT)).not.toBeInTheDocument();
 
-    // ordering_mode=simulated from agent -> simulated copy
+    // ordering_mode=simulated from agent -> shown with neutral tokens (role=status)
     act(() => {
-      room.emitStatus("simulated", true);
+      room.emitRawStatus({ ordering_mode: "simulated", agent_state: "listening" }, true);
     });
-    expect(
-      screen.getByText("Practice mode: orders are simulated, nothing is sent to Swiggy"),
-    ).toBeInTheDocument();
+    const banner = screen.getByRole("status");
+    expect(banner).toHaveTextContent(BANNER_TEXT);
+    expect(banner.className).toContain("bg-surface");
+    expect(banner.className).not.toContain("bg-alert");
+    expect(banner.className).not.toContain("bg-live");
 
-    // ordering_mode=live from agent -> hidden
-    act(() => {
-      room.emitStatus("live", true);
-    });
-    expect(
-      screen.queryByText("Practice mode: orders are simulated, nothing is sent to Swiggy"),
-    ).not.toBeInTheDocument();
-
-    // ordering_mode=disabled from agent -> disabled copy
-    act(() => {
-      room.emitStatus("disabled", true);
-    });
-    expect(
-      screen.getByText("Practice mode: orders can't be placed"),
-    ).toBeInTheDocument();
+    // ordering_mode=disabled, live, missing, or garbage -> hidden
+    for (const badPayload of [
+      { ordering_mode: "disabled", agent_state: "listening" },
+      { ordering_mode: "live", agent_state: "listening" },
+      { agent_state: "listening" },
+      { ordering_mode: "garbage", agent_state: "listening" },
+    ]) {
+      act(() => {
+        room.emitRawStatus(badPayload, true);
+      });
+      expect(screen.queryByText(BANNER_TEXT)).not.toBeInTheDocument();
+    }
   });
 });

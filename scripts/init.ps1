@@ -3,10 +3,10 @@ $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $PSScriptRoot
 Set-Location $RootDir
 
-Write-Host "==> 1. Checking .env..."
+Write-Host "==> 1. Checking .env (development profile)..."
 if (-not (Test-Path ".env")) {
-    Copy-Item ".env.example" ".env"
-    Write-Host "    Created .env from .env.example (fill in OPENAI_API_KEY, OPENAI_CHAT_MODEL, TOKEN_ENCRYPTION_KEY)."
+    Copy-Item ".env.development.example" ".env"
+    Write-Host "    Created .env from .env.development.example (fill in OPENAI_API_KEY, OPENAI_CHAT_MODEL, TOKEN_ENCRYPTION_KEY)."
 } else {
     Write-Host "    .env already exists, skipping."
 }

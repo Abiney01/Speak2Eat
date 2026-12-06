@@ -193,9 +193,14 @@ async def test_status_published_on_join_and_deduplicated(monkeypatch: pytest.Mon
     assert changed == {"ordering_mode": "disabled", "agent_state": "thinking"}
 
     # Non-dev builds omit scenario from s2e.status
+    from settings import get_agent_settings
+
     monkeypatch.setenv("APP_ENV", "production")
+    get_agent_settings.cache_clear()
     prod_payload = build_status_payload(ordering_mode="simulated", agent_state="listening", scenario="ok")
     assert "scenario" not in prod_payload
+    assert "practice_mode" not in prod_payload
+    get_agent_settings.cache_clear()
 
 
 def _make_packet(topic: str, payload: dict[str, Any], sender: str) -> SimpleNamespace:
@@ -315,10 +320,10 @@ async def test_checkout_confirm_and_cancel_gate_controls() -> None:
 def test_agent_get_ordering_mode_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify agent get_ordering_mode defaults to disabled, accepts simulated, and fails closed."""
     from publishing import get_ordering_mode
+    from settings import get_agent_settings
 
     for key in (
         "ORDERING_MODE",
-        "ORDERING_ENABLED",
         "APP_ENV",
         "SWIGGY_LIVE_ENABLED",
         "SWIGGY_OAUTH_CLIENT_ID",
@@ -326,23 +331,18 @@ def test_agent_get_ordering_mode_fail_closed(monkeypatch: pytest.MonkeyPatch) ->
     ):
         monkeypatch.delenv(key, raising=False)
 
+    get_agent_settings.cache_clear()
     assert get_ordering_mode() == "disabled"
 
     monkeypatch.setenv("ORDERING_MODE", "simulated")
+    get_agent_settings.cache_clear()
     assert get_ordering_mode() == "simulated"
 
     # Unrecognised / empty values fail closed to disabled
     for bad in ("yes", "", "   "):
         monkeypatch.setenv("ORDERING_MODE", bad)
+        get_agent_settings.cache_clear()
         assert get_ordering_mode() == "disabled"
-
-    # Deprecated ORDERING_ENABLED=true or conflict fails closed
-    monkeypatch.setenv("ORDERING_MODE", "simulated")
-    monkeypatch.setenv("ORDERING_ENABLED", "true")
-    assert get_ordering_mode() == "disabled"
-    monkeypatch.setenv("ORDERING_ENABLED", "false")
-    assert get_ordering_mode() == "disabled"
-    monkeypatch.delenv("ORDERING_ENABLED", raising=False)
 
     # live guard requires production, live flag, client id, and non-local URL
     monkeypatch.setenv("ORDERING_MODE", "live")
@@ -350,11 +350,15 @@ def test_agent_get_ordering_mode_fail_closed(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("SWIGGY_LIVE_ENABLED", "true")
     monkeypatch.setenv("SWIGGY_OAUTH_CLIENT_ID", "cid")
     monkeypatch.setenv("SWIGGY_MCP_FOOD_URL", "https://mcp.swiggy.com/food")
+    get_agent_settings.cache_clear()
     assert get_ordering_mode() == "disabled"
 
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("SWIGGY_MCP_FOOD_URL", "http://localhost:9000/mcp")
+    get_agent_settings.cache_clear()
     assert get_ordering_mode() == "disabled"
 
     monkeypatch.setenv("SWIGGY_MCP_FOOD_URL", "https://mcp.swiggy.com/food")
+    get_agent_settings.cache_clear()
     assert get_ordering_mode() == "live"
+    get_agent_settings.cache_clear()
