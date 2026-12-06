@@ -5,6 +5,7 @@ from pydantic import AliasChoices, Field, PrivateAttr, field_validator, model_va
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.env import (
+    LIVE_PROVIDER_AVAILABLE,
     AppEnv,
     OrderingMode,
     is_truthy_flag,
@@ -237,6 +238,10 @@ class Settings(BaseSettings):
                 if failures:
                     raise RuntimeError(
                         f"ORDERING_MODE='live' guard failed for: {', '.join(failures)}."
+                    )
+                if not LIVE_PROVIDER_AVAILABLE:
+                    raise RuntimeError(
+                        "ORDERING_MODE='live' cannot boot: live provider not available in this build."
                     )
             else:
                 raise RuntimeError("Unrecognized ORDERING_MODE is refused in production.")

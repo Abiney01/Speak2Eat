@@ -110,4 +110,5 @@ def test_ordering_mode_live_requires_production_and_swiggy_guard() -> None:
         **prod_base,
     )
     assert s_ok.ordering_mode == "live"
-    s_ok.validate_production_startup()
+    with pytest.raises(RuntimeError, match="live provider not available in this build"):
+        s_ok.validate_production_startup()

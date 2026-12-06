@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +27,9 @@ from limits import (
     monitor_session_timeouts,
 )
 from prompts import build_prompt
-from publishing import RoomDataPublisher, get_ordering_mode
+from publishing import RoomDataPublisher
 from session import Speak2EatAgent, create_session
+from settings import get_agent_settings, validate_agent_startup_settings
 from tools import get_provider
 
 logger = logging.getLogger("speak2eat.agent")
@@ -45,12 +47,20 @@ __all__ = [
 
 async def entrypoint(ctx: JobContext) -> None:
     """Join a LiveKit room, speak a short greeting via Kokoro, and enforce session limits."""
+    cfg = get_agent_settings()
+    validate_agent_startup_settings(cfg)
+    ordering_mode = cfg.ordering_mode
+    provider = get_provider("SWIGGY", ordering_mode, None, is_dev=cfg.is_dev)
+    logger.info(
+        "Speak2Eat agent starting: env=%s ordering_mode=%s provider=%s",
+        cfg.app_env,
+        ordering_mode,
+        provider.label,
+    )
     await ctx.connect()
     expected_user_id, session_id, room_name = _parse_dispatch_metadata(ctx.job.metadata)
     room_name = room_name or getattr(ctx.room, "name", "") or ""
     checkout_state = CheckoutState(user_id=expected_user_id, session_id=session_id)
-    ordering_mode = get_ordering_mode()
-    provider = get_provider("SWIGGY", ordering_mode, None)
     publisher = RoomDataPublisher(ctx.room, expected_user_id)
 
     async def _publish_cart(cart: dict[str, Any], _cart_hash: str) -> None:
@@ -177,4 +187,17 @@ async def entrypoint(ctx: JobContext) -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) <= 1 or sys.argv[1] not in {"download-files", "-h", "--help"}:
+        try:
+            startup_cfg = get_agent_settings()
+            validate_agent_startup_settings(startup_cfg)
+            logger.info(
+                "Speak2Eat agent starting: env=%s ordering_mode=%s provider=%s",
+                startup_cfg.app_env,
+                startup_cfg.ordering_mode,
+                get_provider("SWIGGY", startup_cfg.ordering_mode, None, is_dev=startup_cfg.is_dev).label,
+            )
+        except RuntimeError as exc:
+            print(f"Agent startup validation failed: {exc}", file=sys.stderr)
+            raise SystemExit(1) from None
     cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, agent_name=AGENT_NAME))

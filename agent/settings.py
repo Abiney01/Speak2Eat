@@ -6,7 +6,10 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 
+from pydantic import SecretStr
+
 from env import (
+    LIVE_PROVIDER_AVAILABLE,
     AppEnv,
     OrderingMode,
     is_truthy_flag,
@@ -45,7 +48,7 @@ class AgentSettings:
     log_tool_results: bool
 
     # OpenAI & Embeddings
-    openai_api_key: str
+    openai_api_key: SecretStr
     openai_chat_model: str
     openai_stt_model: str
     openai_embedding_model: str
@@ -64,7 +67,7 @@ class AgentSettings:
     max_session_tokens: int
     max_user_daily_tokens: int
     backend_internal_url: str
-    livekit_api_secret: str
+    livekit_api_secret: SecretStr
 
     # Latency / filler
     holding_line_threshold_ms: str
@@ -97,13 +100,13 @@ class AgentSettings:
             swiggy_mcp_food_url=swiggy_mcp_food_url,
             mock_scenario=os.getenv("MOCK_SCENARIO", ""),
             log_tool_results=is_truthy_flag(os.getenv("LOG_TOOL_RESULTS", "false")),
-            openai_api_key=os.getenv("OPENAI_API_KEY", "").strip(),
+            openai_api_key=SecretStr(os.getenv("OPENAI_API_KEY", "").strip()),
             openai_chat_model=os.getenv("OPENAI_CHAT_MODEL", "").strip(),
             openai_stt_model=os.getenv("OPENAI_STT_MODEL", "gpt-transcribe").strip(),
             openai_embedding_model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small").strip(),
             embedding_dimensions=_env_int("EMBEDDING_DIMENSIONS", 512),
-            kokoro_base_url=os.getenv("KOKORO_BASE_URL", "http://localhost:8880/v1"),
-            kokoro_voice=os.getenv("KOKORO_VOICE", "af_alloy"),
+            kokoro_base_url=os.getenv("KOKORO_BASE_URL", "http://localhost:8880/v1").strip(),
+            kokoro_voice=os.getenv("KOKORO_VOICE", "af_alloy").strip(),
             max_session_duration_seconds=_env_int("MAX_SESSION_DURATION_SECONDS", 900),
             session_idle_timeout_seconds=_env_int("SESSION_IDLE_TIMEOUT_SECONDS", 120),
             max_turns_per_minute=_env_int("MAX_TURNS_PER_MINUTE", 12),
@@ -111,8 +114,8 @@ class AgentSettings:
             llm_max_output_tokens=_env_int("LLM_MAX_OUTPUT_TOKENS", 300),
             max_session_tokens=_env_int("MAX_SESSION_TOKENS", 16000),
             max_user_daily_tokens=_env_int("MAX_USER_DAILY_TOKENS", 100000),
-            backend_internal_url=os.getenv("BACKEND_INTERNAL_URL", "http://localhost:8000").rstrip("/"),
-            livekit_api_secret=os.getenv("LIVEKIT_API_SECRET", "secret"),
+            backend_internal_url=os.getenv("BACKEND_INTERNAL_URL", "http://localhost:8000").strip().rstrip("/"),
+            livekit_api_secret=SecretStr(os.getenv("LIVEKIT_API_SECRET", "secret")),
             holding_line_threshold_ms=os.getenv("HOLDING_LINE_THRESHOLD_MS", "").strip(),
             filler_style=os.getenv("FILLER_STYLE", "plain").strip().lower(),
         )
@@ -148,6 +151,10 @@ def validate_agent_startup_settings(cfg: AgentSettings | None = None) -> None:
                 raise RuntimeError(
                     f"ORDERING_MODE='live' guard failed for: {', '.join(failures)}."
                 )
+            if not LIVE_PROVIDER_AVAILABLE:
+                raise RuntimeError(
+                    "ORDERING_MODE='live' cannot boot: live provider not available in this build."
+                )
         else:
             raise RuntimeError("Unrecognized ORDERING_MODE is refused in production.")
 
@@ -155,7 +162,7 @@ def validate_agent_startup_settings(cfg: AgentSettings | None = None) -> None:
         raise RuntimeError("MOCK_SCENARIO is refused in production.")
     if current.log_tool_results:
         raise RuntimeError("LOG_TOOL_RESULTS is refused in production.")
-    if current.livekit_api_secret.strip() in DEFAULT_DEV_LIVEKIT_SECRETS:
+    if current.livekit_api_secret.get_secret_value().strip() in DEFAULT_DEV_LIVEKIT_SECRETS:
         raise RuntimeError(
             "Default LiveKit devkey/secret is forbidden when APP_ENV is not 'development'."
         )

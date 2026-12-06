@@ -2,7 +2,6 @@
 
 import inspect
 import logging
-import os
 import ssl
 from collections.abc import AsyncIterable, Awaitable, Callable
 from typing import Any
@@ -31,6 +30,7 @@ from gate import (
 from guard import verify_spoken_reply
 from limits import AgentLimitsConfig
 from memory import StructuredMemory
+from settings import get_agent_settings
 from tools import FoodProvider, MockFoodProvider, ToolDispatcher
 
 logger = logging.getLogger("speak2eat.agent")
@@ -263,9 +263,10 @@ class Speak2EatAgent(Agent):
 def create_session(limits_config: AgentLimitsConfig | None = None) -> AgentSession:
     """Create and configure the LiveKit AgentSession."""
     cfg = limits_config or AgentLimitsConfig.from_env()
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    chat_model = os.getenv("OPENAI_CHAT_MODEL", "").strip()
-    stt_model = os.getenv("OPENAI_STT_MODEL", "gpt-transcribe").strip()
+    agent_cfg = get_agent_settings()
+    api_key = agent_cfg.openai_api_key.get_secret_value()
+    chat_model = agent_cfg.openai_chat_model
+    stt_model = agent_cfg.openai_stt_model
 
     stt = (
         openai.STT(
@@ -286,10 +287,10 @@ def create_session(limits_config: AgentLimitsConfig | None = None) -> AgentSessi
         else None
     )
 
-    tts_base_url = os.getenv("KOKORO_BASE_URL", "http://localhost:8880/v1")
+    tts_base_url = agent_cfg.kokoro_base_url
     kokoro_tts = openai.TTS(
         model="kokoro",
-        voice=os.getenv("KOKORO_VOICE", "af_alloy"),
+        voice=agent_cfg.kokoro_voice,
         api_key="not-needed",
         base_url=tts_base_url,
         client=openai_sdk.AsyncClient(

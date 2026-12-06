@@ -157,10 +157,10 @@ async def test_tool_dispatcher_works_with_mock_food_provider() -> None:
 
 
 def test_get_provider_factory() -> None:
-    assert isinstance(get_provider("SWIGGY", "simulated", None), MockFoodProvider)
-    assert isinstance(get_provider("ZOMATO", "disabled", None), MockFoodProvider)
+    assert isinstance(get_provider("SWIGGY", "simulated", None, is_dev=True), MockFoodProvider)
+    assert isinstance(get_provider("ZOMATO", "disabled", None, is_dev=True), MockFoodProvider)
     with pytest.raises(NotImplementedError):
-        get_provider("SWIGGY", "live", None)
+        get_provider("SWIGGY", "live", None, is_dev=False)
 
 
 @pytest.mark.asyncio
@@ -295,7 +295,10 @@ async def test_log_tool_results_gated_and_safe(monkeypatch: pytest.MonkeyPatch, 
     assert not any("TOOL_RESULT" in rec.message for rec in caplog.records)
 
     caplog.clear()
+    from settings import get_agent_settings
+
     monkeypatch.setenv("LOG_TOOL_RESULTS", "true")
+    get_agent_settings.cache_clear()
     with caplog.at_level(logging.INFO, logger="speak2eat.tools"):
         await dispatcher.call("get_menu", {"restaurant_id": "rest-punjab"})
         await dispatcher.call("add_to_cart", {"item_id": "butter-chicken", "quantity": 1})

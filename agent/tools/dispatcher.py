@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
 from gate import CheckoutState, render_cart_summary
-from tools.provider import FoodProvider
+from settings import get_agent_settings
+from tools.provider import FoodProvider, OrderingDisabledError
 from tools.schemas import (
     _TOOL_SCHEMAS,
     ALLOWED_MODEL_TOOLS,
@@ -30,7 +30,7 @@ _ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,40}$")
 
 
 def _should_log_tool_results() -> bool:
-    return os.getenv("LOG_TOOL_RESULTS", "false").strip().lower() in {"1", "true", "yes"}
+    return get_agent_settings().log_tool_results
 
 
 def sanitize_tool_description(description: str) -> str:
@@ -221,6 +221,13 @@ class ToolDispatcher:
         schema = _TOOL_SCHEMAS[tool_name]
         args = schema.model_validate(raw_args or {})
         self._calls_this_turn += 1
+
+        try:
+            return await self._dispatch_validated(tool_name, args)
+        except OrderingDisabledError:
+            return "Ordering isn't available right now."
+
+    async def _dispatch_validated(self, tool_name: str, args: Any) -> str:
 
         if tool_name == "search_restaurants":
             assert isinstance(args, SearchRestaurantsArgs)

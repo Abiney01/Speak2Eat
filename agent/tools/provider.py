@@ -4,11 +4,18 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+from env import OrderingMode
 from tools.mock_provider import Cart, MockFoodProvider, OrderResult
+
+
+class OrderingDisabledError(RuntimeError):
+    """Raised when a search, menu, cart, or order operation is attempted while disabled."""
 
 
 class FoodProvider(Protocol):
     """Async protocol for restaurant, menu, cart, and order operations."""
+
+    label: str
 
     async def search_restaurants(self, query: str, cuisine: str | None) -> list[dict[str, Any]]: ...
     async def get_menu(self, restaurant_id: str) -> list[dict[str, Any]]: ...
@@ -19,18 +26,62 @@ class FoodProvider(Protocol):
     async def place_order(self, cart: Cart, idempotency_key: str) -> OrderResult: ...
 
 
+class DisabledFoodProvider:
+    """Fail-closed provider for production when ORDERING_MODE=disabled.
+
+    Production disabled has no catalogue so mock restaurants are never shown to real users.
+    """
+
+    label: str = "disabled"
+    provider_name: str = "disabled"
+
+    async def search_restaurants(self, query: str, cuisine: str | None) -> list[dict[str, Any]]:
+        raise OrderingDisabledError("Ordering isn't available right now.")
+
+    async def get_menu(self, restaurant_id: str) -> list[dict[str, Any]]:
+        raise OrderingDisabledError("Ordering isn't available right now.")
+
+    async def add_to_cart(self, item_id: str, quantity: int) -> Cart:
+        raise OrderingDisabledError("Ordering isn't available right now.")
+
+    async def remove_from_cart(self, item_id: str) -> Cart:
+        raise OrderingDisabledError("Ordering isn't available right now.")
+
+    async def set_cart_item_quantity(self, item_id: str, quantity: int) -> Cart:
+        raise OrderingDisabledError("Ordering isn't available right now.")
+
+    async def get_cart(self) -> Cart:
+        return Cart(
+            provider=self.provider_name,
+            items=[],
+            subtotal_paise=0,
+            fees_paise=0,
+            total_paise=0,
+        )
+
+    async def place_order(self, cart: Cart, idempotency_key: str) -> OrderResult:
+        raise OrderingDisabledError("Ordering isn't available right now.")
+
+
 def get_provider(
     provider_enum: str,
-    mode: str,
+    mode: OrderingMode,
     user_connection: Any = None,
+    *,
+    is_dev: bool,
 ) -> FoodProvider:
-    """Return a FoodProvider for the given provider, ordering mode, and user connection."""
-    normalized_mode = mode.strip().lower()
-    if normalized_mode == "simulated":
-        return MockFoodProvider()
-    if normalized_mode == "disabled":
-        return MockFoodProvider()
-    if normalized_mode == "live":
-        # SwiggyProvider adapter is the only place that maps Swiggy tool names.
+    """Return a FoodProvider for the given provider, ordering mode, and environment."""
+    if mode not in {"disabled", "simulated", "live"}:
+        raise ValueError(f"Unsupported ordering mode: {mode!r}")
+
+    if not is_dev:
+        if mode == "disabled":
+            return DisabledFoodProvider()
+        if mode == "simulated":
+            raise ValueError("MockFoodProvider is forbidden in production.")
         raise NotImplementedError("Live SwiggyProvider is not implemented yet.")
-    raise ValueError(f"Unsupported ordering mode: {mode!r}")
+
+    if mode == "live":
+        raise ValueError("Live SwiggyProvider is forbidden in development.")
+    # Dev disabled keeps MockFoodProvider so the voice flow can reach Confirm.
+    return MockFoodProvider()

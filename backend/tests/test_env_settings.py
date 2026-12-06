@@ -189,3 +189,83 @@ def test_no_raw_env_comparisons_or_test_setter_assignments() -> None:
             text = py_file.read_text(encoding="utf-8")
             for pattern in forbidden_patterns:
                 assert not pattern.search(text), f"Forbidden pattern {pattern.pattern} in {py_file}"
+
+
+@pytest.mark.asyncio
+async def test_backend_startup_banner_contains_no_secrets(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify backend lifespan startup banner logs env, ordering_mode, provider with no secrets."""
+    from app.main import app, lifespan
+    from app.settings import settings
+
+    caplog.set_level("INFO")
+    monkeypatch.setattr(settings, "app_env", "development")
+    monkeypatch.setattr(settings, "ordering_mode", "simulated")
+    monkeypatch.setattr(settings, "livekit_api_secret", "backend-banner-secret")
+
+    async with lifespan(app):
+        pass
+
+    banners = [r.message for r in caplog.records if "Speak2Eat backend starting:" in r.message]
+    assert len(banners) == 1
+    assert "env=development ordering_mode=simulated provider=mock" in banners[0]
+    assert "backend-banner-secret" not in banners[0]
+
+
+def test_production_template_fails_validation() -> None:
+    """Verify .env.production.example copied unchanged fails production startup validation."""
+    from pydantic import ValidationError
+
+    prod_tpl = REPO_ROOT / ".env.production.example"
+    with pytest.raises((ValidationError, RuntimeError, ValueError)):
+        Settings(_env_file=prod_tpl).validate_production_startup()
+
+
+def test_env_template_drift_and_gitignore() -> None:
+    """Verify all settings vars appear in all templates, no dead template vars, and gitignore."""
+    import subprocess
+
+    def _parse_keys(path: Path) -> set[str]:
+        keys: set[str] = set()
+        for line in path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+            keys.add(stripped.split("=", 1)[0].strip())
+        return keys
+
+    example_keys = _parse_keys(REPO_ROOT / ".env.example")
+    dev_keys = _parse_keys(REPO_ROOT / ".env.development.example")
+    prod_keys = _parse_keys(REPO_ROOT / ".env.production.example")
+    assert example_keys == dev_keys == prod_keys
+
+    # Every variable read by agent/settings.py must be in the templates
+    agent_settings_src = (REPO_ROOT / "agent" / "settings.py").read_text(encoding="utf-8")
+    agent_env_vars = set(re.findall(r"""(?:os\.getenv|_env_int)\(\s*["']([A-Z0-9_]+)["']""", agent_settings_src))
+    assert agent_env_vars <= example_keys, f"Missing agent vars in templates: {agent_env_vars - example_keys}"
+
+    # Every variable in backend/app/settings.py (excluding singular legacy aliases) must be in templates
+    legacy_aliases = {"SESSION_SECRET", "TOKEN_ENCRYPTION_KEY"}
+    backend_vars = {
+        name.upper()
+        for name, field in Settings.model_fields.items()
+        if name not in {"app_env_raw", "ordering_mode_raw"}
+    } | {"APP_ENV", "ORDERING_MODE"}
+    expected_backend_vars = backend_vars - legacy_aliases
+    assert expected_backend_vars <= example_keys, (
+        f"Missing backend vars in templates: {expected_backend_vars - example_keys}"
+    )
+
+    # Every template variable must be read by backend, agent, or docker-compose.yml
+    compose_text = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    compose_vars = set(re.findall(r"\$\{([A-Z0-9_]+)", compose_text))
+    all_used_vars = agent_env_vars | expected_backend_vars | compose_vars
+    assert example_keys <= all_used_vars, f"Dead vars in templates: {example_keys - all_used_vars}"
+
+    # Verify .env is ignored and all three example files are NOT ignored
+    for tracked in (".env.example", ".env.development.example", ".env.production.example"):
+        res = subprocess.run(["git", "check-ignore", tracked], cwd=str(REPO_ROOT), check=False)
+        assert res.returncode == 1, f"{tracked} should not be gitignored"
+    ignored = subprocess.run(["git", "check-ignore", ".env"], cwd=str(REPO_ROOT), check=False)
+    assert ignored.returncode == 0, ".env must be gitignored"

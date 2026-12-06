@@ -1,5 +1,6 @@
 """FastAPI application entrypoint."""
 
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -16,10 +17,12 @@ from app.api.orders import router as orders_router
 from app.api.preferences import internal_router as internal_preferences_router
 from app.api.preferences import router as preferences_router
 from app.db.session import disconnect_db
+from app.env import provider_label_for
 from app.logging_config import configure_logging
 from app.settings import settings
 
 configure_logging()
+logger = logging.getLogger("speak2eat.main")
 
 
 def validate_startup_settings() -> None:
@@ -34,6 +37,12 @@ def validate_startup_settings() -> None:
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Run startup security checks and clean up DB connections on shutdown."""
     validate_startup_settings()
+    logger.info(
+        "Speak2Eat backend starting: env=%s ordering_mode=%s provider=%s",
+        settings.app_env,
+        settings.ordering_mode,
+        provider_label_for(settings.app_env, settings.ordering_mode),
+    )
     try:
         yield
     finally:

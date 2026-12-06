@@ -199,6 +199,7 @@ async def test_status_published_on_join_and_deduplicated(monkeypatch: pytest.Mon
     get_agent_settings.cache_clear()
     prod_payload = build_status_payload(ordering_mode="simulated", agent_state="listening", scenario="ok")
     assert "scenario" not in prod_payload
+    assert "practice_mode" not in prod_payload
     get_agent_settings.cache_clear()
 
 

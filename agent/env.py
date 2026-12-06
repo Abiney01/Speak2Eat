@@ -19,6 +19,7 @@ _ORDERING_MODE_MAP: dict[str, OrderingMode] = {
 }
 _DISALLOWED_HOST_SUFFIXES = (".local", ".localhost", ".internal", ".localdomain")
 _WARNED_KEYS: set[str] = set()
+LIVE_PROVIDER_AVAILABLE = False
 
 
 def reset_env_warnings() -> None:
@@ -145,3 +146,10 @@ def parse_ordering_mode(
         )
         return "disabled"
     return mode
+
+
+def provider_label_for(app_env: AppEnv, ordering_mode: OrderingMode) -> str:
+    """Return the canonical provider label for (app_env, ordering_mode) without secrets."""
+    if app_env == "production":
+        return "swiggy" if ordering_mode == "live" else "disabled"
+    return "mock"
