@@ -3,7 +3,7 @@ import { Skeleton } from "./ui";
 import { useCurrentUser } from "../hooks/useAuth";
 import { LoginPage } from "../pages/LoginPage";
 
-export interface RequireAuthProps {
+interface RequireAuthProps {
   children: ReactNode;
 }
 

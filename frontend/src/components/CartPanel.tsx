@@ -65,7 +65,7 @@ function CartChangedAlert() {
   );
 }
 
-export interface CartPanelProps {
+interface CartPanelProps {
   cart: CartState | null;
   onCheckout?: () => void;
   className?: string;

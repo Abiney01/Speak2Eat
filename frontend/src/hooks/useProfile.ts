@@ -11,8 +11,8 @@ import {
   type UserProfile,
 } from "../api";
 
-export const PROFILE_QUERY_KEY = ["me", "profile"] as const;
-export const ADDRESSES_QUERY_KEY = ["me", "addresses"] as const;
+const PROFILE_QUERY_KEY = ["me", "profile"] as const;
+const ADDRESSES_QUERY_KEY = ["me", "addresses"] as const;
 
 export function useProfile() {
   return useQuery<UserProfile>({

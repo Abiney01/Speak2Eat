@@ -17,6 +17,11 @@ from latency import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _clear_filler_style_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FILLER_STYLE", raising=False)
+
+
 class _FakeSession:
     """Minimal fake AgentSession supporting .on(), .emit(), and async .say()."""
 

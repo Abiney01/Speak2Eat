@@ -16,6 +16,35 @@ from app.db.account_repositories import (
 )
 from app.db.repositories import InMemoryUserRepository, set_user_repository
 from app.security import daily_budget_store, rate_limiter, session_store
+from app.settings import Settings, settings
+
+_DOTENV_ISOLATED_VARS = (
+    "ORDERING_MODE",
+    "ORDERING_ENABLED",
+    "APP_ENV",
+    "SWIGGY_LIVE_ENABLED",
+    "SWIGGY_MCP_FOOD_URL",
+    "SWIGGY_OAUTH_CLIENT_ID",
+    "SESSION_SECRET",
+    "SESSION_SECRETS",
+    "TOKEN_ENCRYPTION_KEY",
+    "TOKEN_ENCRYPTION_KEYS",
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_settings_from_dotenv(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Ensure tests never depend on the developer's local .env file."""
+    for var in _DOTENV_ISOLATED_VARS:
+        monkeypatch.delenv(var, raising=False)
+    original = dict(settings.__dict__)
+    fresh = Settings(_env_file=None)
+    settings.__dict__.update(fresh.__dict__)
+    try:
+        yield
+    finally:
+        settings.__dict__.clear()
+        settings.__dict__.update(original)
 
 
 @pytest.fixture(autouse=True)

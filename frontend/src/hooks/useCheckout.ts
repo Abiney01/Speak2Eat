@@ -9,7 +9,7 @@ export const TOPIC_CHECKOUT = "s2e.checkout";
 export const TOPIC_CONFIRM = "s2e.confirm";
 export const TOPIC_CANCEL = "s2e.cancel";
 export const TOPIC_ORDER_RESULT = "s2e.order_result";
-export const TOPIC_REQUEST_CHECKOUT = "s2e.request_checkout";
+const TOPIC_REQUEST_CHECKOUT = "s2e.request_checkout";
 
 export interface CheckoutPayload {
   confirm_token: string;
@@ -70,7 +70,7 @@ function resolveAgentIdentity(room: Room | null, fallbackIdentity: string | null
 
 const encoder = new TextEncoder();
 
-export interface UseCheckoutResult {
+interface UseCheckoutResult {
   checkout: CheckoutPayload | null;
   orderResult: OrderResultPayload | null;
   isSending: boolean;

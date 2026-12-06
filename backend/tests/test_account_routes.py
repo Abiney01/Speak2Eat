@@ -491,7 +491,7 @@ async def test_internal_orders_auth_validation_idempotency_and_user_isolation(
     assert res2.json()["id"] == body1["id"]
 
     orders_a, total_a = await get_order_repository().list_by_user(user_a.id, limit=10, offset=0)
-    orders_b, total_b = await get_order_repository().list_by_user(user_b.id, limit=10, offset=0)
+    _orders_b, total_b = await get_order_repository().list_by_user(user_b.id, limit=10, offset=0)
     assert total_a == 1
     assert len(orders_a) == 1
     assert orders_a[0].total == Decimal("499.50")

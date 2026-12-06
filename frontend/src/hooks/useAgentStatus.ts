@@ -5,9 +5,9 @@ import { VoiceSessionContext } from "./useVoiceSession";
 
 export const TOPIC_STATUS = "s2e.status";
 
-export type OrderingMode = "disabled" | "simulated" | "live";
+type OrderingMode = "disabled" | "simulated" | "live";
 
-export interface AgentStatusState {
+interface AgentStatusState {
   orderingMode: OrderingMode | null;
   agentState: string | null;
   scenario: string | null;

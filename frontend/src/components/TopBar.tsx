@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export interface TopBarProps {
+interface TopBarProps {
   center?: ReactNode;
   right?: ReactNode;
   onLogoClick?: () => void;

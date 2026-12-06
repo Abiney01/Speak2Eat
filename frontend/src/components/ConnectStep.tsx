@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { OperatorProvider, OperatorStatus } from "../api";
 import { Banner, Button, Field, Sheet, TextInput } from "./ui";
 
-export interface ConnectStepProps {
+interface ConnectStepProps {
   operator: OperatorStatus | null;
   open: boolean;
   isLoading: boolean;

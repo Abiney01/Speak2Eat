@@ -2,7 +2,7 @@ import type { Room } from "livekit-client";
 import { useAgentStatus } from "../hooks/useAgentStatus";
 import { Banner } from "./ui";
 
-export interface PracticeBannerProps {
+interface PracticeBannerProps {
   room?: Room | null;
 }
 

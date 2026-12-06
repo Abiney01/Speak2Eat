@@ -1,5 +1,6 @@
 """Comprehensive S3 security, auth, Redis, key rotation, redaction, and repo checks."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -376,6 +377,77 @@ async def test_delete_my_data_removes_target_user_only() -> None:
     assert client2.get("/api/auth/me").status_code == 200
 
 
+_ALLOWED_LOCAL_STORAGE_KEYS: dict[str, str] = {
+    "hooks/useOperators.ts": "s2e.preferredOperator",
+    "components/VoicePanel.tsx": "s2e.transcript",
+    "components/VoicePanel.test.tsx": "s2e.transcript",
+    "pages/OperatorPage.test.tsx": "s2e.preferredOperator",
+}
+_FORBIDDEN_STORAGE_KEY_WORDS = (
+    "token",
+    "secret",
+    "password",
+    "credential",
+    "session",
+    "jwt",
+    "confirm",
+)
+_LOCAL_STORAGE_CALL_RE = re.compile(
+    r"localStorage\.(?:getItem|setItem|removeItem)\(\s*([^,)]+)"
+)
+_LOCAL_STORAGE_CLEAR_RE = re.compile(r"localStorage\.clear\s*\(")
+_QUOTED_LITERAL_RE = re.compile(r"""^(?:"([^"\\]+)"|'([^'\\]+)')$""")
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _assert_frontend_storage_and_xss_safe(
+    files: dict[str, str],
+    allowed_local_storage: dict[str, str] = _ALLOWED_LOCAL_STORAGE_KEYS,
+) -> None:
+    for rel, key in allowed_local_storage.items():
+        lowered = key.lower()
+        assert key.startswith("s2e."), f"Allowed key {key!r} for {rel} must start with 's2e.'"
+        for word in _FORBIDDEN_STORAGE_KEY_WORDS:
+            assert word not in lowered, f"Forbidden word {word!r} in allowed key {key!r}"
+
+    for rel, content in files.items():
+        assert "sessionStorage" not in content
+        assert "indexedDB" not in content
+        assert "dangerouslySetInnerHTML" not in content
+        if "localStorage" not in content:
+            continue
+
+        allowed_key = allowed_local_storage.get(rel)
+        assert allowed_key is not None, f"Unexpected localStorage usage in {rel}"
+
+        has_clear = bool(_LOCAL_STORAGE_CLEAR_RE.search(content))
+        if has_clear:
+            assert rel.endswith((".test.ts", ".test.tsx")), (
+                f"localStorage.clear() is only allowed in test files, found in {rel}"
+            )
+
+        calls = list(_LOCAL_STORAGE_CALL_RE.finditer(content))
+        assert calls or has_clear, f"Direct or bracket localStorage access forbidden in {rel}"
+
+        for match in calls:
+            arg = match.group(1).strip()
+            lit_match = _QUOTED_LITERAL_RE.match(arg)
+            if lit_match:
+                literal = lit_match.group(1) if lit_match.group(1) is not None else lit_match.group(2)
+                assert literal == allowed_key, (
+                    f"Disallowed localStorage key {literal!r} in {rel} (expected {allowed_key!r})"
+                )
+            elif _IDENTIFIER_RE.match(arg):
+                const_pattern = re.compile(
+                    rf"""\bconst\s+{re.escape(arg)}(?:\s*:\s*[^=]+)?\s*=\s*(?:"{re.escape(allowed_key)}"|'{re.escape(allowed_key)}')"""
+                )
+                assert const_pattern.search(content), (
+                    f"Identifier {arg!r} in {rel} must be a const assigned to {allowed_key!r}"
+                )
+            else:
+                raise AssertionError(f"Disallowed dynamic localStorage key {arg!r} in {rel}")
+
+
 def test_docker_compose_hardened_and_frontend_xss_free() -> None:
     """Verify docker-compose has no 0.0.0.0 bindings or :latest tags and frontend avoids XSS sinks."""
     compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
@@ -385,8 +457,21 @@ def test_docker_compose_hardened_and_frontend_xss_free() -> None:
     assert "@sha256:" in compose
 
     frontend_src = REPO_ROOT / "frontend" / "src"
-    for ts_file in list(frontend_src.rglob("*.ts")) + list(frontend_src.rglob("*.tsx")):
-        content = ts_file.read_text(encoding="utf-8")
-        assert "localStorage" not in content
-        assert "sessionStorage" not in content
-        assert "dangerouslySetInnerHTML" not in content
+    files = {
+        ts_file.relative_to(frontend_src).as_posix(): ts_file.read_text(encoding="utf-8")
+        for ts_file in list(frontend_src.rglob("*.ts")) + list(frontend_src.rglob("*.tsx"))
+    }
+    _assert_frontend_storage_and_xss_safe(files)
+
+
+def test_frontend_storage_guard_rejects_secret_and_dynamic_keys() -> None:
+    """Negative tests proving the frontend storage guard rejects secret and dynamic keys."""
+    with pytest.raises(AssertionError):
+        _assert_frontend_storage_and_xss_safe(
+            {"hooks/useOperators.ts": 'window.localStorage.setItem("token", x);'}
+        )
+
+    with pytest.raises(AssertionError):
+        _assert_frontend_storage_and_xss_safe(
+            {"hooks/useOperators.ts": 'window.localStorage.setItem(key + "x", y);'}
+        )
