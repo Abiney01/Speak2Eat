@@ -1,7 +1,6 @@
 """Tests for profile, address, mock operator, and order history routes."""
 
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -294,36 +293,48 @@ async def test_orders_isolation_newest_first_and_pagination() -> None:
         user_a.id,
         provider="SWIGGY",
         provider_order_ref="SWG-1",
-        status="DELIVERED",
-        total=Decimal("240.00"),
-        items=[("Masala Dosa", 2, Decimal("120.00"))],
+        idempotency_key="idem-swg-1",
+        status="PLACED",
+        total_paise=24000,
+        restaurant_id="rest-1",
+        restaurant_name="Dosa Corner",
+        items=[("item-1", "Masala Dosa", 2, 12000)],
         placed_at=now - timedelta(hours=3),
     )
     await order_repo.create_order(
         user_a.id,
         provider="ZOMATO",
         provider_order_ref="ZOM-2",
-        status="DELIVERED",
-        total=Decimal("350.00"),
-        items=[("Paneer Tikka", 1, Decimal("350.00"))],
+        idempotency_key="idem-zom-2",
+        status="PLACED",
+        total_paise=35000,
+        restaurant_id="rest-2",
+        restaurant_name="Tandoor House",
+        items=[("item-2", "Paneer Tikka", 1, 35000)],
         placed_at=now - timedelta(hours=1),
     )
     await order_repo.create_order(
         user_a.id,
         provider="SWIGGY",
         provider_order_ref="SWG-3",
+        idempotency_key="idem-swg-3",
         status="PLACED",
-        total=Decimal("180.00"),
-        items=[("Filter Coffee", 2, Decimal("90.00"))],
+        total_paise=18000,
+        restaurant_id="rest-3",
+        restaurant_name="Filter Cafe",
+        items=[("item-3", "Filter Coffee", 2, 9000)],
         placed_at=now,
     )
     await order_repo.create_order(
         user_b.id,
         provider="SWIGGY",
         provider_order_ref="SWG-B1",
-        status="DELIVERED",
-        total=Decimal("500.00"),
-        items=[("Biryani", 1, Decimal("500.00"))],
+        idempotency_key="idem-swg-b1",
+        status="PLACED",
+        total_paise=50000,
+        restaurant_id="rest-4",
+        restaurant_name="Biryani Palace",
+        items=[("item-4", "Biryani", 1, 50000)],
         placed_at=now,
     )
 
@@ -373,9 +384,12 @@ async def test_delete_my_data_removes_addresses_connections_and_orders() -> None
         user.id,
         provider="ZOMATO",
         provider_order_ref="ZOM-DEL-1",
-        status="DELIVERED",
-        total=Decimal("199.00"),
-        items=[("Idli", 2, Decimal("99.50"))],
+        idempotency_key="idem-zom-del-1",
+        status="PLACED",
+        total_paise=19900,
+        restaurant_id="rest-del",
+        restaurant_name="Idli Express",
+        items=[("item-del", "Idli", 2, 9950)],
     )
 
     del_res = client.request(
@@ -479,7 +493,7 @@ async def test_internal_orders_auth_validation_idempotency_and_user_isolation(
     assert res1.status_code == 201
     body1 = res1.json()
     assert body1["status"] == "SIMULATED"
-    assert Decimal(str(body1["total"])) == Decimal("499.50")
+    assert body1["total_paise"] == 49950
 
     # Duplicate idempotency_key for same user returns existing row, no second row
     res2 = client_a.post(
@@ -494,7 +508,7 @@ async def test_internal_orders_auth_validation_idempotency_and_user_isolation(
     _orders_b, total_b = await get_order_repository().list_by_user(user_b.id, limit=10, offset=0)
     assert total_a == 1
     assert len(orders_a) == 1
-    assert orders_a[0].total == Decimal("499.50")
+    assert orders_a[0].total_paise == 49950
     assert total_b == 0
 
     # Same idempotency_key for user_b creates user_b's own order (per-user uniqueness)

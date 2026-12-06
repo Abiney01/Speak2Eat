@@ -44,6 +44,22 @@ try {
 docker compose exec -T db psql -U app -d voicefood -c "CREATE INDEX IF NOT EXISTS ix_dish_embeddings_embedding_hnsw ON dish_embeddings USING hnsw (embedding vector_cosine_ops);"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+$checkSql = @"
+DO `$`$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_order_items_quantity_positive' AND conrelid = 'order_items'::regclass) THEN
+    ALTER TABLE order_items ADD CONSTRAINT chk_order_items_quantity_positive CHECK (quantity > 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_order_items_price_paise_nonneg' AND conrelid = 'order_items'::regclass) THEN
+    ALTER TABLE order_items ADD CONSTRAINT chk_order_items_price_paise_nonneg CHECK (price_paise >= 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_orders_total_paise_nonneg' AND conrelid = 'orders'::regclass) THEN
+    ALTER TABLE orders ADD CONSTRAINT chk_orders_total_paise_nonneg CHECK (total_paise >= 0);
+  END IF;
+END `$`$;
+"@
+docker compose exec -T db psql -U app -d voicefood -c $checkSql
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Write-Host "==> 5. Installing voice agent dependencies..."
 Push-Location "agent"
 try {

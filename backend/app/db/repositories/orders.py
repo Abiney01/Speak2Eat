@@ -1,8 +1,11 @@
-"""Order history repository."""
+"""Order history repository.
+
+Note: `orders.total` and `order_items.price` are deprecated nullable columns
+retained temporarily for data verification and must never be read or written.
+"""
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Protocol
 
 from app.db.session import db, ensure_db_connected
@@ -14,9 +17,10 @@ class OrderItemRecord:
 
     id: int
     order_id: int
+    item_id: str
     name: str
     quantity: int
-    price: Decimal
+    price_paise: int
 
 
 @dataclass
@@ -27,11 +31,13 @@ class OrderRecord:
     user_id: int
     provider: str
     provider_order_ref: str | None
+    idempotency_key: str
     status: str
-    total: Decimal
+    total_paise: int
+    restaurant_id: str
+    restaurant_name: str
     placed_at: datetime
     items: list[OrderItemRecord] = field(default_factory=list)
-    idempotency_key: str | None = None
 
 
 class OrderRepository(Protocol):
@@ -61,13 +67,15 @@ class OrderRepository(Protocol):
         *,
         provider: str,
         provider_order_ref: str | None,
-        idempotency_key: str | None = None,
+        idempotency_key: str,
         status: str,
-        total: Decimal,
-        items: list[tuple[str, int, Decimal]],
+        total_paise: int,
+        restaurant_id: str,
+        restaurant_name: str,
+        items: list[tuple[str, str, int, int]],
         placed_at: datetime | None = None,
     ) -> OrderRecord:
-        """Create an order with items (used by order placement and tests)."""
+        """Create an order with items (item_id, name, quantity, price_paise)."""
         ...
 
     async def delete_by_user(self, user_id: int) -> None:
@@ -81,9 +89,10 @@ def _to_order_record(row: object) -> OrderRecord:
         OrderItemRecord(
             id=item.id,
             order_id=item.orderId,
+            item_id=item.itemId,
             name=item.name,
             quantity=item.quantity,
-            price=Decimal(str(item.price)),
+            price_paise=int(item.pricePaise),
         )
         for item in raw_items
     ]
@@ -92,9 +101,11 @@ def _to_order_record(row: object) -> OrderRecord:
         user_id=row.userId,  # type: ignore[attr-defined]
         provider=str(row.provider),  # type: ignore[attr-defined]
         provider_order_ref=row.providerOrderRef,  # type: ignore[attr-defined]
-        idempotency_key=getattr(row, "idempotencyKey", None),
+        idempotency_key=row.idempotencyKey,  # type: ignore[attr-defined]
         status=str(row.status),  # type: ignore[attr-defined]
-        total=Decimal(str(row.total)),  # type: ignore[attr-defined]
+        total_paise=int(row.totalPaise),  # type: ignore[attr-defined]
+        restaurant_id=row.restaurantId,  # type: ignore[attr-defined]
+        restaurant_name=row.restaurantName,  # type: ignore[attr-defined]
         placed_at=row.placedAt,  # type: ignore[attr-defined]
         items=items,
     )
@@ -139,10 +150,12 @@ class PrismaOrderRepository:
         *,
         provider: str,
         provider_order_ref: str | None,
-        idempotency_key: str | None = None,
+        idempotency_key: str,
         status: str,
-        total: Decimal,
-        items: list[tuple[str, int, Decimal]],
+        total_paise: int,
+        restaurant_id: str,
+        restaurant_name: str,
+        items: list[tuple[str, str, int, int]],
         placed_at: datetime | None = None,
     ) -> OrderRecord:
         await ensure_db_connected()
@@ -151,14 +164,21 @@ class PrismaOrderRepository:
                 "userId": user_id,
                 "provider": provider,
                 "providerOrderRef": provider_order_ref,
-                **({"idempotencyKey": idempotency_key} if idempotency_key is not None else {}),
+                "idempotencyKey": idempotency_key,
                 "status": status,
-                "total": total,
+                "totalPaise": total_paise,
+                "restaurantId": restaurant_id,
+                "restaurantName": restaurant_name,
                 **({"placedAt": placed_at} if placed_at is not None else {}),
                 "items": {
                     "create": [
-                        {"name": name, "quantity": qty, "price": price}
-                        for name, qty, price in items
+                        {
+                            "itemId": item_id,
+                            "name": name,
+                            "quantity": qty,
+                            "pricePaise": price_paise,
+                        }
+                        for item_id, name, qty, price_paise in items
                     ]
                 },
             },
@@ -211,25 +231,28 @@ class InMemoryOrderRepository:
         *,
         provider: str,
         provider_order_ref: str | None,
-        idempotency_key: str | None = None,
+        idempotency_key: str,
         status: str,
-        total: Decimal,
-        items: list[tuple[str, int, Decimal]],
+        total_paise: int,
+        restaurant_id: str,
+        restaurant_name: str,
+        items: list[tuple[str, str, int, int]],
         placed_at: datetime | None = None,
     ) -> OrderRecord:
         oid = self._next_order_id
         self._next_order_id += 1
         item_records: list[OrderItemRecord] = []
-        for name, qty, price in items:
+        for item_id, name, qty, price_paise in items:
             iid = self._next_item_id
             self._next_item_id += 1
             item_records.append(
                 OrderItemRecord(
                     id=iid,
                     order_id=oid,
+                    item_id=item_id,
                     name=name,
                     quantity=qty,
-                    price=price,
+                    price_paise=price_paise,
                 )
             )
         rec = OrderRecord(
@@ -239,7 +262,9 @@ class InMemoryOrderRepository:
             provider_order_ref=provider_order_ref,
             idempotency_key=idempotency_key,
             status=status,
-            total=total,
+            total_paise=total_paise,
+            restaurant_id=restaurant_id,
+            restaurant_name=restaurant_name,
             placed_at=placed_at or datetime.now(UTC),
             items=item_records,
         )

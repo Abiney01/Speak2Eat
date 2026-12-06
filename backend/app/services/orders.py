@@ -1,14 +1,8 @@
 """Order history and persistence service."""
 
 from datetime import datetime
-from decimal import Decimal
 
 from app.db.account_repositories import OrderRecord, get_order_repository
-
-
-def paise_to_rupees_decimal(paise: int) -> Decimal:
-    """Convert integer paise to Decimal rupees at the persistence boundary (never float)."""
-    return (Decimal(paise) / Decimal(100)).quantize(Decimal("0.01"))
 
 
 async def list_user_orders(
@@ -30,7 +24,9 @@ async def create_internal_order(
     idempotency_key: str,
     status: str,
     total_paise: int,
-    items: list[tuple[str, int, int]],
+    restaurant_id: str,
+    restaurant_name: str,
+    items: list[tuple[str, str, int, int]],
     placed_at: datetime,
 ) -> tuple[OrderRecord, bool]:
     """Idempotently persist an order and its items for user_id.
@@ -43,18 +39,16 @@ async def create_internal_order(
     if existing is not None:
         return existing, False
 
-    decimal_items = [
-        (name, qty, paise_to_rupees_decimal(price_paise))
-        for name, qty, price_paise in items
-    ]
     created = await repo.create_order(
         user_id,
         provider=provider,
         provider_order_ref=provider_order_ref,
         idempotency_key=idempotency_key,
         status=status,
-        total=paise_to_rupees_decimal(total_paise),
-        items=decimal_items,
+        total_paise=total_paise,
+        restaurant_id=restaurant_id,
+        restaurant_name=restaurant_name,
+        items=items,
         placed_at=placed_at,
     )
     return created, True

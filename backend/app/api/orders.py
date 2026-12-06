@@ -1,7 +1,6 @@
 """Order history routes."""
 
 from datetime import datetime
-from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
@@ -21,9 +20,10 @@ class OrderItemResponse(BaseModel):
     """Order line item."""
 
     id: int
+    item_id: str
     name: str
     quantity: int
-    price: Decimal
+    price_paise: int
 
 
 class OrderResponse(BaseModel):
@@ -33,7 +33,9 @@ class OrderResponse(BaseModel):
     provider: str
     provider_order_ref: str | None
     status: str
-    total: Decimal
+    total_paise: int
+    restaurant_id: str
+    restaurant_name: str
     placed_at: datetime
     items: list[OrderItemResponse]
 
@@ -53,14 +55,17 @@ def _serialize_order(order: OrderRecord) -> OrderResponse:
         provider=order.provider,
         provider_order_ref=order.provider_order_ref,
         status=order.status,
-        total=order.total,
+        total_paise=order.total_paise,
+        restaurant_id=order.restaurant_id,
+        restaurant_name=order.restaurant_name,
         placed_at=order.placed_at,
         items=[
             OrderItemResponse(
                 id=item.id,
+                item_id=item.item_id,
                 name=item.name,
                 quantity=item.quantity,
-                price=item.price,
+                price_paise=item.price_paise,
             )
             for item in order.items
         ],
@@ -90,6 +95,7 @@ async def get_orders(
 class InternalOrderItemInput(BaseModel):
     """Line item payload sent by the voice agent."""
 
+    item_id: str = Field(default="unknown", min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=255)
     quantity: int = Field(gt=0)
     price_paise: int = Field(ge=0)
@@ -105,6 +111,8 @@ class InternalCreateOrderRequest(BaseModel):
     status: Literal["SIMULATED", "PLACED"]
     total_paise: int = Field(gt=0)
     fees_paise: int = Field(default=0, ge=0)
+    restaurant_id: str = Field(default="unknown", min_length=1, max_length=128)
+    restaurant_name: str = Field(default="Unknown restaurant", min_length=1, max_length=255)
     placed_at: datetime
     items: list[InternalOrderItemInput] = Field(min_length=1)
 
@@ -145,7 +153,9 @@ async def create_order_internal(
         idempotency_key=body.idempotency_key,
         status=body.status,
         total_paise=body.total_paise,
-        items=[(item.name, item.quantity, item.price_paise) for item in body.items],
+        restaurant_id=body.restaurant_id,
+        restaurant_name=body.restaurant_name,
+        items=[(item.item_id, item.name, item.quantity, item.price_paise) for item in body.items],
         placed_at=body.placed_at,
     )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
