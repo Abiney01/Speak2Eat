@@ -456,7 +456,7 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
   - Email verification, password reset, MFA, OAuth login, and account lockout notifications.
   - Data export endpoint.
   - Full privacy policy and DPDP Act review.
-  - Real MCP tool-description pinning and taste/order storage design.
+  - Real MCP tool-description pinning and taste/recommendation storage design (order history implemented).
   - Deployment hardening, monitoring, and alerts in M6.
 
 ### Prompt injection defenses
@@ -468,7 +468,7 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
 - **Deployment checklist:** Always set `APP_ENV=production` explicitly in production compose/deploy files (an unset `APP_ENV` defaults to `development`) and run `scripts/check-env --profile production` before starting services.
 - **Still open:**
   - **Real MCP tool-description pinning** (hash/allowlist verification against live Swiggy MCP servers once wired).
-  - **Storage & persistence design** for taste profiles, combo derivation, and order history.
+  - **Storage & persistence design** for taste profiles and combo derivation (order history implemented).
 
 ---
 
