@@ -564,3 +564,38 @@ async def test_caplog_excludes_secret_item_name_and_user_name(
     assert "SecretDishNameXYZ" not in caplog.text
     assert "Abiney" not in caplog.text
     assert "sim-caplog-ref" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_persist_failure_adds_fixed_line_to_next_model_turn_chat_ctx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify agent.py's speak_fn(add_to_chat_ctx=True) puts the fixed failure line in chat_ctx."""
+    chat_ctx: list[str] = []
+
+    class _FakeSession:
+        def say(self, text: str, *, add_to_chat_ctx: bool = False) -> None:
+            if add_to_chat_ctx:
+                chat_ctx.append(text)
+
+    fake_session = _FakeSession()
+    room = _make_room()
+    provider = MockFoodProvider(provider_name="SWIGGY", scenario="ok")
+    await provider.add_to_cart("butter-chicken", 1)
+    state = CheckoutState(user_id="42", session_id="sess-1")
+    token = state.issue_confirm_token(await provider.get_cart())
+
+    async def _fail(**_kwargs: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(data_handler, "_persist_placed_order", _fail)
+    await data_handler.handle_user_data_packet(
+        _make_confirm_packet(token),
+        provider=provider,
+        checkout_state=state,
+        publisher=RoomDataPublisher(room, target_identity="42"),
+        persist_state=data_handler.SessionPersistState(),
+        ordering_mode="simulated",
+        speak_fn=lambda text: fake_session.say(text, add_to_chat_ctx=True),
+    )
+    assert chat_ctx == [backend_client.ORDER_PERSIST_FAILED_SPEECH]

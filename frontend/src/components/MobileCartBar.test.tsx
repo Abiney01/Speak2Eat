@@ -33,9 +33,8 @@ describe("MobileCartBar", () => {
     const user = userEvent.setup();
     vi.spyOn(api, "fetchOrders").mockResolvedValue({
       items: [],
-      total: 0,
-      limit: 10,
-      offset: 0,
+      next_cursor: null,
+      has_more: false,
     });
 
     renderMobileCartBar(SAMPLE_CART);
@@ -51,6 +50,6 @@ describe("MobileCartBar", () => {
     expect(screen.getByText("Masala Dosa")).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "History" }));
-    expect(await screen.findByText("No orders yet")).toBeInTheDocument();
+    expect(await screen.findByText(/No orders yet/i)).toBeInTheDocument();
   });
 });

@@ -113,6 +113,7 @@ async def test_cart_payload_never_contains_model_written_text_and_tracks_changed
     publisher = RoomDataPublisher(room, target_identity="user-42")
     provider = MockFoodProvider()
 
+
     checkout_state = CheckoutState(user_id="user-42", session_id="sess-1")
 
     async def _on_cart_changed(cart: dict[str, Any], _hash: str) -> None:

@@ -1,45 +1,48 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../api";
 import type { OrderRecord } from "../api";
 import { OrderHistoryList } from "./OrderHistoryList";
 
-function renderOrderHistory() {
+function renderOrderHistory(onNavigateHome = vi.fn()) {
   const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-    },
+    defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <OrderHistoryList />
+      <OrderHistoryList onNavigateHome={onNavigateHome} />
     </QueryClientProvider>,
   );
 }
 
-function makeOrder(id: number): OrderRecord {
+function makeOrder(id: number, overrides: Partial<OrderRecord> = {}): OrderRecord {
   return {
     id,
-    provider: id % 2 === 0 ? "ZOMATO" : "SWIGGY",
-    provider_order_ref: `REF-${id}`,
-    status: "ORDER_CONFIRMED",
-    total: 340,
-    placed_at: "2026-12-01T12:00:00Z",
+    provider: "SWIGGY",
+    status: "PLACED",
+    total_paise: 28500,
+    restaurant_id: `rest-${id}`,
+    restaurant_name: `Kitchen ${id}`,
+    placed_at: "2026-12-06T12:00:00Z",
     items: [
-      { id: id * 10 + 1, name: `Masala Dosa ${id}`, quantity: 2, price: 140 },
-      { id: id * 10 + 2, name: "Filter Coffee", quantity: 1, price: 60 },
+      { id: id * 10, item_id: "i1", name: "Masala dosa", quantity: 2, price_paise: 14250 },
     ],
+    ...overrides,
   };
 }
 
 describe("OrderHistoryList", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(api, "fetchCurrentUser").mockResolvedValue({
+      user_id: "42",
+      email: "user@example.com",
+    });
   });
 
-  it("shows Skeleton while loading and EmptyState when no orders", async () => {
+  it("shows loading skeleton then empty state with Back to home action", async () => {
     let resolveOrders!: (value: api.OrderListResponse) => void;
     vi.spyOn(api, "fetchOrders").mockImplementation(
       () =>
@@ -51,64 +54,75 @@ describe("OrderHistoryList", () => {
     renderOrderHistory();
     expect(screen.getByLabelText("Loading orders")).toBeInTheDocument();
 
-    resolveOrders({ items: [], total: 0, limit: 10, offset: 0 });
-    expect(await screen.findByText("No orders yet")).toBeInTheDocument();
+    await waitFor(() => expect(resolveOrders).toBeTypeOf("function"));
+    resolveOrders({ items: [], next_cursor: null, has_more: false });
+    expect(
+      await screen.findByText("No orders yet. Your first one will show up here."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to home" })).toBeInTheDocument();
   });
 
   it("shows error state with Retry and recovers on click", async () => {
     const user = userEvent.setup();
-    const fetchSpy = vi
-      .spyOn(api, "fetchOrders")
-      .mockRejectedValueOnce(new Error("network"))
+    vi.spyOn(api, "fetchOrders")
+      .mockRejectedValueOnce(new Error("Network error"))
       .mockResolvedValueOnce({
-        items: [makeOrder(1)],
-        total: 1,
-        limit: 10,
-        offset: 0,
+        items: [makeOrder(1, { status: "SIMULATED" })],
+        next_cursor: null,
+        has_more: false,
       });
 
     renderOrderHistory();
-    expect(
-      await screen.findByText("Unable to load order history."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Unable to load order history.")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Swiggy")).toBeInTheDocument();
-    expect(screen.getByText("₹340")).toBeInTheDocument();
-    expect(screen.getByText("Order confirmed")).toBeInTheDocument();
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText("Kitchen 1")).toBeInTheDocument();
+    expect(screen.getByText("2 × Masala dosa")).toBeInTheDocument();
+    expect(screen.getByText("₹285.00")).toBeInTheDocument();
+    expect(screen.getByText("Practice")).toBeInTheDocument();
   });
 
-  it("caps at 10 orders and loads more on Show more", async () => {
-    const user = userEvent.setup();
-    const firstTen = Array.from({ length: 10 }, (_, idx) => makeOrder(idx + 1));
-    const twelve = Array.from({ length: 12 }, (_, idx) => makeOrder(idx + 1));
-
-    const fetchSpy = vi
-      .spyOn(api, "fetchOrders")
-      .mockResolvedValueOnce({ items: firstTen, total: 12, limit: 10, offset: 0 })
-      .mockResolvedValueOnce({ items: twelve, total: 12, limit: 20, offset: 0 });
-
-    renderOrderHistory();
-    expect(await screen.findByText(/Masala Dosa 10/)).toBeInTheDocument();
-    expect(screen.queryByText(/Masala Dosa 11/)).not.toBeInTheDocument();
-
-    const showMore = screen.getByRole("button", { name: "Show more" });
-    await user.click(showMore);
-
-    expect(await screen.findByText(/Masala Dosa 12/)).toBeInTheDocument();
-    expect(fetchSpy).toHaveBeenLastCalledWith(20, 0);
-  });
-
-  it("shows Practice badge for SIMULATED orders", async () => {
-    vi.spyOn(api, "fetchOrders").mockResolvedValueOnce({
-      items: [{ ...makeOrder(1), status: "SIMULATED" }],
-      total: 1,
-      limit: 10,
-      offset: 0,
+  it("renders Practice badge only for SIMULATED, neutral badges for FAILED and unknown status", async () => {
+    vi.spyOn(api, "fetchOrders").mockResolvedValue({
+      items: [
+        makeOrder(1, { status: "SIMULATED", restaurant_name: "Sim Rest" }),
+        makeOrder(2, { status: "PLACED", restaurant_name: "Real Rest" }),
+        makeOrder(3, { status: "FAILED", restaurant_name: "Fail Rest" }),
+        makeOrder(4, { status: "MYSTERY_STATE", restaurant_name: "Unknown Rest" }),
+      ],
+      next_cursor: null,
+      has_more: false,
     });
 
     renderOrderHistory();
-    expect(await screen.findByText("Practice")).toBeInTheDocument();
+    expect(await screen.findByText("Sim Rest")).toBeInTheDocument();
+    expect(screen.getAllByText("Practice")).toHaveLength(1);
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText("Mystery state")).toBeInTheDocument();
+  });
+
+  it("loads next page by cursor, keeps focus on Load more, and updates aria-live status", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi
+      .spyOn(api, "fetchOrders")
+      .mockResolvedValueOnce({
+        items: [makeOrder(1)],
+        next_cursor: "cursor-page-2",
+        has_more: true,
+      })
+      .mockResolvedValueOnce({
+        items: [makeOrder(2)],
+        next_cursor: null,
+        has_more: false,
+      });
+
+    renderOrderHistory();
+    const loadMoreBtn = await screen.findByRole("button", { name: "Load more" });
+    expect(screen.getByText("Showing 1 order.")).toBeInTheDocument();
+
+    await user.click(loadMoreBtn);
+    await waitFor(() => expect(screen.getByText("Kitchen 2")).toBeInTheDocument());
+    expect(fetchSpy).toHaveBeenNthCalledWith(2, { limit: 20, cursor: "cursor-page-2" });
+    expect(screen.getByText("Showing 2 orders.")).toBeInTheDocument();
   });
 });

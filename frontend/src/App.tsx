@@ -22,6 +22,7 @@ import {
   useVoiceSession,
 } from "./hooks/useVoiceSession";
 import { CheckoutPage } from "./pages/CheckoutPage";
+import { HistoryPage } from "./pages/HistoryPage";
 import { OperatorPage } from "./pages/OperatorPage";
 
 function HomeSessionView({
@@ -54,7 +55,7 @@ function HomeSessionView({
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const navigate = useCallback((to: "/" | "/checkout") => {
+  const navigate = useCallback((to: "/" | "/checkout" | "/history") => {
     if (window.location.pathname !== to) {
       window.history.pushState({}, "", to);
     }
@@ -97,6 +98,7 @@ function HomeSessionView({
         <UserMenu
           displayName={profile?.name ?? user.email}
           email={user.email}
+          onHistory={() => navigate("/history")}
           onSwitchOperator={onSwitchOperator}
           onLogout={() => void handleLogout()}
           onDeleteAccount={handleDeleteAccount}
@@ -106,6 +108,15 @@ function HomeSessionView({
     ) : (
       <span className="text-sm text-ink-soft">Voice preview</span>
     );
+
+  if (pathname === "/history") {
+    return (
+      <HistoryPage
+        headerRight={headerRight}
+        onBackToVoice={() => navigate("/")}
+      />
+    );
+  }
 
   if (pathname === "/checkout") {
     return (
@@ -143,8 +154,12 @@ function HomeSessionView({
           }
         />
         <aside className="hidden flex-col gap-6 md:flex">
-          <CartPanel cart={cart} onCheckout={handleCheckoutClick} />
-          <OrderHistoryList />
+          <CartPanel
+            cart={cart}
+            onCheckout={handleCheckoutClick}
+            onHistory={() => navigate("/history")}
+          />
+          <OrderHistoryList onNavigateHome={() => navigate("/")} />
         </aside>
       </div>
       <MobileCartBar cart={cart} onCheckout={handleCheckoutClick} />

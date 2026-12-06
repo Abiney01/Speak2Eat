@@ -156,8 +156,8 @@ Defined in `backend/prisma/schema.prisma` (`postgresqlExtensions` with `vector`)
 | `users` | `User` | `id`, `email`, `name`, `phone`, `created_at` |
 | `addresses` | `Address` | `id`, `user_id`, `label`, `line1`, `line2`, `city`, `pincode`, `is_default`, `created_at` |
 | `preferences` | `Preference` | `user_id`, `cuisines`, `spice_level`, `diet`, `budget`, `dislikes` |
-| `orders` | `Order` | `id`, `user_id`, `provider`, `provider_order_ref`, `status`, `total`, `placed_at` |
-| `order_items` | `OrderItem` | `id`, `order_id`, `name`, `quantity`, `price` |
+| `orders` | `Order` | `id`, `user_id`, `provider`, `provider_order_ref`, `idempotency_key`, `status`, `total_paise`, `restaurant_id`, `restaurant_name`, `placed_at` |
+| `order_items` | `OrderItem` | `id`, `order_id`, `item_id`, `name`, `quantity`, `price_paise` |
 | `provider_connections` | `ProviderConnection` | `id`, `user_id`, `provider`, `encrypted_token`, `expires_at`, `status`, `created_at` |
 | `dish_embeddings` | `DishEmbedding` | `id`, `user_id`, `dish_name`, `embedding` (`vector(512)`) |
 
@@ -176,7 +176,8 @@ All `/api/me/*`, `/api/operators/*`, and `/api/orders` routes require an authent
 | `GET /api/operators` | List supported providers (`SWIGGY`, `ZOMATO`) with `connected` status and `mode: "mock"` |
 | `POST /api/operators/{provider}/connect` | Store an encrypted mock credential (`status: "CONNECTED"`; real OAuth TODO) |
 | `DELETE /api/operators/{provider}/connect` | Disconnect the provider for the current user |
-| `GET /api/orders` | List current user's orders newest-first with `items` and `limit`/`offset` pagination |
+| `GET /api/orders` | List current user's orders newest-first with `items` and `(placedAt, id)` cursor pagination (`next_cursor`, `has_more`) |
+| `GET /api/orders/{id}` | Return a single owned order with `items` (returns `404` for missing or other user's order) |
 
 ### LiveKit data topics
 
@@ -199,6 +200,7 @@ All data messages use `reliable=True` and `destination_identities` scoped to the
 | Operator | `OperatorPage` | Select and connect food app (`Swiggy` / `Zomato` mock) |
 | Home | `/` (`App.tsx`) | Desktop 55/45 (`VoicePanel` + `CartPanel` + `OrderHistoryList`); mobile `VoicePanel` + sticky bottom bar opening `Cart` / `History` `Sheet` |
 | Checkout | `/checkout` (`CheckoutPage.tsx`) | `CheckoutSummary`, `ConfirmBar` (56px `Confirm order`, `Cancel`, expiry countdown), `CartChangedAlert`, and practice/order result; redirects to `/` if cart or checkout payload is missing |
+| History | `/history` (`HistoryPage.tsx`) | Dedicated order history page reusing `OrderHistoryList` with auth + operator guards, linked from `UserMenu` and `CartPanel` |
 | UI Kit | `/_kit` (`KitPage.tsx`, dev only) | Quiet Kitchen primitive gallery |
 
 HNSW index for cosine similarity search on `dish_embeddings`:
