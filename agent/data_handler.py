@@ -1,0 +1,190 @@
+"""LiveKit data-channel packet validation and dispatch metadata parsing."""
+
+import json
+import logging
+
+from backend_client import _persist_placed_order
+from gate import CheckoutState, render_cart_summary
+from gate import place_order as gate_place_order
+from publishing import (
+    TOPIC_CANCEL,
+    TOPIC_CONFIRM,
+    TOPIC_REQUEST_CHECKOUT,
+    TOPIC_SCENARIO,
+    RoomDataPublisher,
+    is_dev_build,
+)
+from tools import FoodProvider
+
+logger = logging.getLogger("speak2eat.agent")
+
+
+def _parse_dispatch_metadata(raw: str) -> tuple[str, str, str]:
+    """Extract authenticated user_id, session_id, and room from job dispatch metadata."""
+    if not raw:
+        return "", "", ""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return "", "", ""
+    if not isinstance(data, dict):
+        return "", "", ""
+    user_id = data.get("user_id")
+    session_id = data.get("session_id")
+    room = data.get("room")
+    return (
+        user_id if isinstance(user_id, str) else "",
+        session_id if isinstance(session_id, str) else "",
+        room if isinstance(room, str) else "",
+    )
+
+
+def should_accept_data_message(
+    sender_identity: str | None,
+    expected_user_id: str,
+) -> bool:
+    """Return True only when a data message comes from the authenticated user."""
+    return bool(expected_user_id and sender_identity and sender_identity == expected_user_id)
+
+
+async def handle_user_data_packet(
+    packet: object,
+    *,
+    provider: FoodProvider,
+    checkout_state: CheckoutState,
+    publisher: RoomDataPublisher,
+    ordering_mode: str = "disabled",
+) -> str | None:
+    """Validate sender and process s2e.confirm / s2e.cancel / dev s2e.scenario data packets."""
+    participant = getattr(packet, "participant", None)
+    sender_identity = getattr(participant, "identity", None)
+    if not should_accept_data_message(sender_identity, checkout_state.user_id):
+        logger.warning(
+            "Ignored data message from unauthorized participant=%r",
+            sender_identity,
+        )
+        return None
+
+    topic = getattr(packet, "topic", "")
+    if topic not in (TOPIC_CONFIRM, TOPIC_CANCEL, TOPIC_SCENARIO, TOPIC_REQUEST_CHECKOUT):
+        return None
+
+    raw_data = getattr(packet, "data", b"")
+    try:
+        decoded = raw_data.decode("utf-8") if isinstance(raw_data, (bytes, bytearray)) else str(raw_data)
+        payload = json.loads(decoded)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    if topic == TOPIC_SCENARIO:
+        if not is_dev_build():
+            return None
+        scenario = payload.get("scenario")
+        if isinstance(scenario, str) and hasattr(provider, "set_scenario"):
+            try:
+                updated_scenario = provider.set_scenario(scenario)  # type: ignore[attr-defined]
+            except ValueError:
+                return None
+            await publisher.publish_status(
+                ordering_mode=ordering_mode,
+                agent_state="listening",
+                scenario=updated_scenario,
+                force=True,
+            )
+            return f"scenario:{updated_scenario}"
+        return None
+
+    if topic == TOPIC_CONFIRM:
+        if payload.get("type") != "confirm":
+            return None
+        token = payload.get("confirm_token")
+        msg_session_id = payload.get("session_id")
+        if not isinstance(token, str) or not token or (
+            msg_session_id is not None and not isinstance(msg_session_id, str)
+        ):
+            await publisher.publish_order_result(
+                status="rejected",
+                message="Invalid, expired, or unauthorized confirmation.",
+            )
+            return "rejected"
+        raw_idem = payload.get("idempotency_key")
+        idem_key = (
+            raw_idem
+            if isinstance(raw_idem, str) and raw_idem.strip()
+            else f"{checkout_state.session_id}:{token}"
+        )
+        gate_result = await gate_place_order(
+            checkout_state,
+            confirm_token=token,
+            sender_identity=sender_identity,
+            idempotency_key=idem_key,
+            provider=provider,
+            ordering_mode=ordering_mode,
+            session_id=msg_session_id,
+        )
+        if gate_result.status == "cart_changed" and gate_result.updated_cart is not None:
+            await publisher.publish_cart(
+                gate_result.updated_cart,
+                last_heard_summary_hash=checkout_state.last_heard_summary_hash,
+            )
+            if gate_result.new_confirm_token is not None:
+                await publisher.publish_checkout(
+                    gate_result.new_confirm_token,
+                    summary_text=render_cart_summary(gate_result.updated_cart),
+                )
+            await publisher.publish_order_result(
+                status="cart_changed",
+                message=gate_result.message,
+            )
+            return "cart_changed"
+
+        if gate_result.status == "placed":
+            await _persist_placed_order(
+                user_id=checkout_state.user_id,
+                ordering_mode=ordering_mode,
+                idempotency_key=idem_key,
+                gate_result=gate_result,
+            )
+
+        await publisher.publish_order_result(
+            status=gate_result.status,
+            message=gate_result.message,
+            order_ref=gate_result.order_ref,
+        )
+        return gate_result.status
+
+    if topic == TOPIC_REQUEST_CHECKOUT:
+        if payload.get("type") != "request_checkout":
+            return None
+        cart = await provider.get_cart()
+        if not cart.get("items"):
+            return None
+        checkout_state.issue_confirm_token(cart)
+        await publisher.publish_cart(
+            cart,
+            last_heard_summary_hash=checkout_state.last_heard_summary_hash,
+        )
+        if checkout_state.active_token is not None:
+            await publisher.publish_checkout(
+                checkout_state.active_token,
+                summary_text=render_cart_summary(cart),
+            )
+        return "checkout_requested"
+
+    # TOPIC_CANCEL
+    if payload.get("type") != "cancel":
+        return None
+    msg_session_id = payload.get("session_id")
+    if msg_session_id is not None and msg_session_id != checkout_state.session_id:
+        return None
+
+    checkout_state.active_token = None
+    checkout_state.awaiting_confirm = False
+    checkout_state.last_heard_summary_hash = None
+    await publisher.publish_order_result(
+        status="cancelled",
+        message="Checkout cancelled.",
+    )
+    return "cancelled"

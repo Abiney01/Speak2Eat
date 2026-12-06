@@ -342,6 +342,7 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
     from types import SimpleNamespace
 
     import agent as agent_module
+    import backend_client
     from prompts import SYSTEM_PROMPT
     from publishing import TOPIC_CONFIRM, TOPIC_ORDER_RESULT, RoomDataPublisher
 
@@ -364,7 +365,7 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
             saved_requests.append({"url": url, "json": json, "headers": headers})
             return _FakeResp()
 
-    monkeypatch.setattr(agent_module.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(backend_client.httpx, "AsyncClient", _FakeAsyncClient)
 
     class _FakeLocalParticipant:
         def __init__(self) -> None:
