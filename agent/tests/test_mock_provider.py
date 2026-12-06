@@ -348,8 +348,14 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
 
     import agent as agent_module
     import backend_client
+    from data_handler import SessionPersistState
     from prompts import SYSTEM_PROMPT
     from publishing import TOPIC_CONFIRM, TOPIC_ORDER_RESULT, RoomDataPublisher
+    from settings import get_agent_settings
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", "mock-provider-test-secret-0123456789")
+    get_agent_settings.cache_clear()
 
     saved_requests: list[dict] = []
 
@@ -370,7 +376,8 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
             saved_requests.append({"url": url, "json": json, "headers": headers})
             return _FakeResp()
 
-    monkeypatch.setattr(backend_client.httpx, "AsyncClient", _FakeAsyncClient)
+    fake_client = _FakeAsyncClient()
+    monkeypatch.setattr(backend_client, "get_shared_http_client", lambda: fake_client)
 
     class _FakeLocalParticipant:
         def __init__(self) -> None:
@@ -381,8 +388,9 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
             self.published.append({"topic": topic, "payload": json.loads(raw)})
 
     room = SimpleNamespace(local_participant=_FakeLocalParticipant())
-    provider = MockFoodProvider(scenario="ok")
+    provider = MockFoodProvider(provider_name="SWIGGY", scenario="ok")
     state = CheckoutState(user_id="42", session_id="sess-e2e")
+    persist_state = SessionPersistState()
     publisher = RoomDataPublisher(room, target_identity="42")
 
     bot = agent_module.Speak2EatAgent(
@@ -414,6 +422,7 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
         provider=provider,
         checkout_state=state,
         publisher=publisher,
+        persist_state=persist_state,
         ordering_mode="simulated",
     )
     assert status1 == "placed"
@@ -429,6 +438,7 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
         provider=provider,
         checkout_state=state,
         publisher=publisher,
+        persist_state=persist_state,
         ordering_mode="simulated",
     )
     assert status2 == "rejected"

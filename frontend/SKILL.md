@@ -242,7 +242,7 @@ Move keyboard focus into the sheet when it opens and return it to the mic button
 
 **Inputs**: 48px tall, `radius-field`, 1px `--line` border, label above, helper text below. Focus ring 2px `--ink` with 2px offset.
 
-**Order history**: a simple list. Date, restaurant if available, item names in one line, total on the right. Tap to expand items. No cards with shadows.
+**Order history (`/history` route, Home sidebar, and mobile Sheet History tab)**: a simple list (`OrderHistoryList`) with no shadows. Each row shows `en-IN` date and time (`Asia/Kolkata`), `restaurant_name`, item names as `"2 × Masala dosa"` (plain text only, never HTML), and the `Money` total (`en-IN` INR, `tabular-nums`). Show a neutral `"Practice"` badge only when the row's `status` is `SIMULATED` (never from the current mode). `FAILED` and unknown statuses use neutral badges (chilli is reserved for live errors). Never display `idempotency_key` or provider internals. Support loading, error with `Retry`, empty state with a link back to Home, cursor-based `"Load more"` keeping focus on the button, and `aria-live="polite"` status announcements.
 
 **Toasts**: sparing. Only for completed user actions ("Preferences saved"). Errors that block progress are inline, not toasts.
 

@@ -1,7 +1,6 @@
 """Tests for profile, address, mock operator, and order history routes."""
 
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -294,53 +293,69 @@ async def test_orders_isolation_newest_first_and_pagination() -> None:
         user_a.id,
         provider="SWIGGY",
         provider_order_ref="SWG-1",
-        status="DELIVERED",
-        total=Decimal("240.00"),
-        items=[("Masala Dosa", 2, Decimal("120.00"))],
+        idempotency_key="idem-swg-1",
+        status="PLACED",
+        total_paise=24000,
+        restaurant_id="rest-1",
+        restaurant_name="Dosa Corner",
+        items=[("item-1", "Masala Dosa", 2, 12000)],
         placed_at=now - timedelta(hours=3),
     )
     await order_repo.create_order(
         user_a.id,
         provider="ZOMATO",
         provider_order_ref="ZOM-2",
-        status="DELIVERED",
-        total=Decimal("350.00"),
-        items=[("Paneer Tikka", 1, Decimal("350.00"))],
+        idempotency_key="idem-zom-2",
+        status="PLACED",
+        total_paise=35000,
+        restaurant_id="rest-2",
+        restaurant_name="Tandoor House",
+        items=[("item-2", "Paneer Tikka", 1, 35000)],
         placed_at=now - timedelta(hours=1),
     )
     await order_repo.create_order(
         user_a.id,
         provider="SWIGGY",
         provider_order_ref="SWG-3",
+        idempotency_key="idem-swg-3",
         status="PLACED",
-        total=Decimal("180.00"),
-        items=[("Filter Coffee", 2, Decimal("90.00"))],
+        total_paise=18000,
+        restaurant_id="rest-3",
+        restaurant_name="Filter Cafe",
+        items=[("item-3", "Filter Coffee", 2, 9000)],
         placed_at=now,
     )
     await order_repo.create_order(
         user_b.id,
         provider="SWIGGY",
         provider_order_ref="SWG-B1",
-        status="DELIVERED",
-        total=Decimal("500.00"),
-        items=[("Biryani", 1, Decimal("500.00"))],
+        idempotency_key="idem-swg-b1",
+        status="PLACED",
+        total_paise=50000,
+        restaurant_id="rest-4",
+        restaurant_name="Biryani Palace",
+        items=[("item-4", "Biryani", 1, 50000)],
         placed_at=now,
     )
 
-    page1 = client_a.get("/api/orders?limit=2&offset=0")
+    page1 = client_a.get("/api/orders?limit=2")
     assert page1.status_code == 200
     body1 = page1.json()
-    assert body1["total"] == 3
-    assert [o["provider_order_ref"] for o in body1["items"]] == ["SWG-3", "ZOM-2"]
+    assert body1["has_more"] is True
+    assert body1["next_cursor"] is not None
+    assert [o["restaurant_name"] for o in body1["items"]] == ["Filter Cafe", "Tandoor House"]
     assert body1["items"][0]["items"][0]["name"] == "Filter Coffee"
 
-    page2 = client_a.get("/api/orders?limit=2&offset=2")
+    page2 = client_a.get(f"/api/orders?limit=2&cursor={body1['next_cursor']}")
     assert page2.status_code == 200
-    assert [o["provider_order_ref"] for o in page2.json()["items"]] == ["SWG-1"]
+    body2 = page2.json()
+    assert body2["has_more"] is False
+    assert body2["next_cursor"] is None
+    assert [o["restaurant_name"] for o in body2["items"]] == ["Dosa Corner"]
 
     b_orders = client_b.get("/api/orders").json()
-    assert b_orders["total"] == 1
-    assert b_orders["items"][0]["provider_order_ref"] == "SWG-B1"
+    assert len(b_orders["items"]) == 1
+    assert b_orders["items"][0]["restaurant_name"] == "Biryani Palace"
 
 
 @pytest.mark.asyncio
@@ -373,9 +388,12 @@ async def test_delete_my_data_removes_addresses_connections_and_orders() -> None
         user.id,
         provider="ZOMATO",
         provider_order_ref="ZOM-DEL-1",
-        status="DELIVERED",
-        total=Decimal("199.00"),
-        items=[("Idli", 2, Decimal("99.50"))],
+        idempotency_key="idem-zom-del-1",
+        status="PLACED",
+        total_paise=19900,
+        restaurant_id="rest-del",
+        restaurant_name="Idli Express",
+        items=[("item-del", "Idli", 2, 9950)],
     )
 
     del_res = client.request(
@@ -400,10 +418,12 @@ async def test_internal_orders_auth_validation_idempotency_and_user_isolation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify POST /api/internal/orders checks secret, validates totals/mode, and deduplicates per user."""
+    from pydantic import SecretStr
+
     from app.settings import settings
 
     monkeypatch.setattr(settings, "ordering_mode", "simulated")
-    monkeypatch.setattr(settings, "livekit_api_secret", "test-agent-secret")
+    monkeypatch.setattr(settings, "agent_internal_secret", SecretStr("test-agent-secret"))
 
     client_a = _register_and_login("internal-a@example.com")
     client_b = _register_and_login("internal-b@example.com")
@@ -419,10 +439,12 @@ async def test_internal_orders_auth_validation_idempotency_and_user_isolation(
         "status": "SIMULATED",
         "total_paise": 49950,
         "fees_paise": 3000,
+        "restaurant_id": "rest-1",
+        "restaurant_name": "Spice Kitchen",
         "placed_at": "2026-12-05T12:00:00Z",
         "items": [
-            {"name": "Paneer Tikka", "quantity": 1, "price_paise": 26950},
-            {"name": "Masala Dosa", "quantity": 1, "price_paise": 20000},
+            {"item_id": "i1", "name": "Paneer Tikka", "quantity": 1, "price_paise": 26950},
+            {"item_id": "i2", "name": "Masala Dosa", "quantity": 1, "price_paise": 20000},
         ],
     }
 
@@ -479,7 +501,7 @@ async def test_internal_orders_auth_validation_idempotency_and_user_isolation(
     assert res1.status_code == 201
     body1 = res1.json()
     assert body1["status"] == "SIMULATED"
-    assert Decimal(str(body1["total"])) == Decimal("499.50")
+    assert body1["total_paise"] == 49950
 
     # Duplicate idempotency_key for same user returns existing row, no second row
     res2 = client_a.post(
@@ -494,7 +516,7 @@ async def test_internal_orders_auth_validation_idempotency_and_user_isolation(
     _orders_b, total_b = await get_order_repository().list_by_user(user_b.id, limit=10, offset=0)
     assert total_a == 1
     assert len(orders_a) == 1
-    assert orders_a[0].total == Decimal("499.50")
+    assert orders_a[0].total_paise == 49950
     assert total_b == 0
 
     # Same idempotency_key for user_b creates user_b's own order (per-user uniqueness)
@@ -514,9 +536,11 @@ async def test_preferences_public_and_internal_routes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify GET/PUT /api/preferences and /api/internal/preferences/{user_id} persist and isolate."""
+    from pydantic import SecretStr
+
     from app.settings import settings
 
-    monkeypatch.setattr(settings, "livekit_api_secret", "test-agent-secret")
+    monkeypatch.setattr(settings, "agent_internal_secret", SecretStr("test-agent-secret"))
     client = _register_and_login("prefs-user@example.com")
     user = await get_user_repository().get_by_email("prefs-user@example.com")
     assert user is not None
@@ -560,3 +584,72 @@ async def test_preferences_public_and_internal_routes(
     )
     assert int_get.status_code == 200
     assert int_get.json()["dislikes"] == ["mushrooms"]
+
+
+@pytest.mark.asyncio
+async def test_internal_auth_cross_service_whitespace_and_rejections(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify cross-service AgentSettings->verify_agent_secret, rejections, whitespace, and no secret in logs."""
+    import sys
+    from pathlib import Path
+
+    from pydantic import SecretStr
+
+    from app.settings import Settings, settings
+
+    agent_dir = str(Path(__file__).resolve().parents[2] / "agent")
+    if agent_dir not in sys.path:
+        sys.path.insert(0, agent_dir)
+    from settings import AgentSettings
+
+    shared_secret = "cross-service-agent-secret-value-0123456789"
+    lk_secret = "separate-livekit-secret-value-0123456789"
+
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", f"{shared_secret}  \n")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", lk_secret)
+    backend_cfg = Settings(_env_file=None)
+    agent_cfg = AgentSettings.from_env()
+
+    monkeypatch.setattr(settings, "agent_internal_secret", backend_cfg.agent_internal_secret)
+    monkeypatch.setattr(settings, "livekit_api_secret", SecretStr(lk_secret))
+
+    client = _register_and_login("cross-svc@example.com")
+    user = await get_user_repository().get_by_email("cross-svc@example.com")
+    assert user is not None
+
+    # AgentSettings header accepted
+    ok_res = client.get(
+        f"/api/internal/preferences/{user.id}",
+        headers={"X-Agent-Secret": agent_cfg.agent_internal_secret.get_secret_value()},
+    )
+    assert ok_res.status_code == 200
+
+    # Trailing whitespace on incoming header also accepted
+    ws_res = client.get(
+        f"/api/internal/preferences/{user.id}",
+        headers={"X-Agent-Secret": f" {shared_secret}\t"},
+    )
+    assert ws_res.status_code == 200
+
+    # LiveKit secret, wrong secret, missing secret rejected (401) and never logged
+    bad_header = "wrong-header-secret-never-appear-in-logs"
+    caplog.set_level("DEBUG")
+    for hdrs in (
+        {},
+        {"X-Agent-Secret": lk_secret},
+        {"X-Agent-Secret": bad_header},
+    ):
+        res = client.get(f"/api/internal/preferences/{user.id}", headers=hdrs)
+        assert res.status_code == 401
+    assert bad_header not in caplog.text
+    assert lk_secret not in caplog.text
+
+    # Empty configured secret rejects everything
+    monkeypatch.setattr(settings, "agent_internal_secret", SecretStr(""))
+    empty_res = client.get(
+        f"/api/internal/preferences/{user.id}",
+        headers={"X-Agent-Secret": shared_secret},
+    )
+    assert empty_res.status_code == 401

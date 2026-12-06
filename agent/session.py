@@ -230,7 +230,7 @@ class Speak2EatAgent(Agent):
                 resp = await client.put(
                     f"{limits_cfg.backend_url}/api/internal/preferences/{int(user_id)}",
                     json=payload,
-                    headers={"X-Agent-Secret": limits_cfg.agent_secret},
+                    headers={"X-Agent-Secret": limits_cfg.agent_secret.get_secret_value()},
                 )
                 if resp.status_code >= 400:
                     logger.warning("Failed to save preferences status=%d", resp.status_code)

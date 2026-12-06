@@ -30,6 +30,8 @@ export {
 } from "./profile";
 export {
   fetchOrders,
+  parseOrderListResponse,
+  type OrderItemRecord,
   type OrderListResponse,
   type OrderRecord,
 } from "./orders";

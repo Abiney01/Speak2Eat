@@ -16,6 +16,7 @@ configure_logging()
 
 from backend_client import _load_user_preferences_context
 from data_handler import (
+    SessionPersistState,
     _parse_dispatch_metadata,
     handle_user_data_packet,
     should_accept_data_message,
@@ -61,6 +62,7 @@ async def entrypoint(ctx: JobContext) -> None:
     expected_user_id, session_id, room_name = _parse_dispatch_metadata(ctx.job.metadata)
     room_name = room_name or getattr(ctx.room, "name", "") or ""
     checkout_state = CheckoutState(user_id=expected_user_id, session_id=session_id)
+    persist_state = SessionPersistState()
     publisher = RoomDataPublisher(ctx.room, expected_user_id)
 
     async def _publish_cart(cart: dict[str, Any], _cart_hash: str) -> None:
@@ -96,6 +98,8 @@ async def entrypoint(ctx: JobContext) -> None:
         room=room_name,
     )
 
+    session = create_session(limits_config)
+
     def _on_data_received(packet: object) -> None:
         asyncio.create_task(
             handle_user_data_packet(
@@ -104,12 +108,12 @@ async def entrypoint(ctx: JobContext) -> None:
                 checkout_state=checkout_state,
                 publisher=publisher,
                 ordering_mode=ordering_mode,
+                persist_state=persist_state,
+                speak_fn=lambda text: session.say(text, add_to_chat_ctx=True),
             )
         )
 
     ctx.room.on("data_received", _on_data_received)
-
-    session = create_session(limits_config)
 
     async def _end_with_line(closing_line: str) -> None:
         if limits.ended:

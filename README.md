@@ -156,8 +156,8 @@ Defined in `backend/prisma/schema.prisma` (`postgresqlExtensions` with `vector`)
 | `users` | `User` | `id`, `email`, `name`, `phone`, `created_at` |
 | `addresses` | `Address` | `id`, `user_id`, `label`, `line1`, `line2`, `city`, `pincode`, `is_default`, `created_at` |
 | `preferences` | `Preference` | `user_id`, `cuisines`, `spice_level`, `diet`, `budget`, `dislikes` |
-| `orders` | `Order` | `id`, `user_id`, `provider`, `provider_order_ref`, `status`, `total`, `placed_at` |
-| `order_items` | `OrderItem` | `id`, `order_id`, `name`, `quantity`, `price` |
+| `orders` | `Order` | `id`, `user_id`, `provider`, `provider_order_ref`, `idempotency_key`, `status`, `total_paise`, `restaurant_id`, `restaurant_name`, `placed_at` |
+| `order_items` | `OrderItem` | `id`, `order_id`, `item_id`, `name`, `quantity`, `price_paise` |
 | `provider_connections` | `ProviderConnection` | `id`, `user_id`, `provider`, `encrypted_token`, `expires_at`, `status`, `created_at` |
 | `dish_embeddings` | `DishEmbedding` | `id`, `user_id`, `dish_name`, `embedding` (`vector(512)`) |
 
@@ -176,7 +176,8 @@ All `/api/me/*`, `/api/operators/*`, and `/api/orders` routes require an authent
 | `GET /api/operators` | List supported providers (`SWIGGY`, `ZOMATO`) with `connected` status and `mode: "mock"` |
 | `POST /api/operators/{provider}/connect` | Store an encrypted mock credential (`status: "CONNECTED"`; real OAuth TODO) |
 | `DELETE /api/operators/{provider}/connect` | Disconnect the provider for the current user |
-| `GET /api/orders` | List current user's orders newest-first with `items` and `limit`/`offset` pagination |
+| `GET /api/orders` | List current user's orders newest-first with `items` and `(placedAt, id)` cursor pagination (`next_cursor`, `has_more`) |
+| `GET /api/orders/{id}` | Return a single owned order with `items` (returns `404` for missing or other user's order) |
 
 ### LiveKit data topics
 
@@ -199,6 +200,7 @@ All data messages use `reliable=True` and `destination_identities` scoped to the
 | Operator | `OperatorPage` | Select and connect food app (`Swiggy` / `Zomato` mock) |
 | Home | `/` (`App.tsx`) | Desktop 55/45 (`VoicePanel` + `CartPanel` + `OrderHistoryList`); mobile `VoicePanel` + sticky bottom bar opening `Cart` / `History` `Sheet` |
 | Checkout | `/checkout` (`CheckoutPage.tsx`) | `CheckoutSummary`, `ConfirmBar` (56px `Confirm order`, `Cancel`, expiry countdown), `CartChangedAlert`, and practice/order result; redirects to `/` if cart or checkout payload is missing |
+| History | `/history` (`HistoryPage.tsx`) | Dedicated order history page reusing `OrderHistoryList` with auth + operator guards, linked from `UserMenu` and `CartPanel` |
 | UI Kit | `/_kit` (`KitPage.tsx`, dev only) | Quiet Kitchen primitive gallery |
 
 HNSW index for cosine similarity search on `dish_embeddings`:
@@ -444,7 +446,7 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
   - LiveKit token creation (`/api/livekit/token`) enforces `20/min` per IP (`LIVEKIT_IP_RATE_LIMIT`), `10/min` per user (`LIVEKIT_TOKEN_RATE_LIMIT`), a per-user concurrent session cap (`2`, `MAX_CONCURRENT_SESSIONS_PER_USER`), and the per-user daily token budget (`100000`, `MAX_USER_DAILY_TOKENS`).
   - Concurrent slots are released on disconnect (`/api/livekit/release`, `/api/livekit/internal/release`) and expire by TTL (`livekit_token_ttl_seconds + max_session_duration_seconds`).
   - The voice agent enforces max session duration (`900s`), idle timeout (`120s`), turns-per-minute (`12`), per-turn history (`12` turns) and `max_completion_tokens` (`300`), per-session token budget (`16000`), and per-user daily token budget (`100000`), speaking a pre-written closing line and disconnecting cleanly on limit hit without retrying daily-limit `429`s.
-- **Key rotation (`backend/app/swiggy_auth/token_store.py`):** `TOKEN_ENCRYPTION_KEYS` configures `MultiFernet` (first key encrypts, all keys decrypt), with `reencrypt_stored_provider_tokens` to rotate stored `provider_connections` rows. Non-dev startup fails closed if `SESSION_SECRETS`, `TOKEN_ENCRYPTION_KEYS`, or default Postgres/LiveKit credentials are missing or unsafe.
+- **Key rotation (`backend/app/swiggy_auth/token_store.py`):** `TOKEN_ENCRYPTION_KEYS` configures `MultiFernet` (first key encrypts, all keys decrypt), with `reencrypt_stored_provider_tokens` to rotate stored `provider_connections` rows. Non-dev startup fails closed if `SESSION_SECRETS`, `TOKEN_ENCRYPTION_KEYS`, `AGENT_INTERNAL_SECRET`, or default Postgres/LiveKit credentials are missing or unsafe. `AGENT_INTERNAL_SECRET` is a dedicated shared secret (>= 32 chars, distinct from `LIVEKIT_API_SECRET`) sent via `X-Agent-Secret` for agent-to-backend internal calls.
 - **Logging, retention & privacy (`backend/app/logging_config.py`, `agent/latency.py`):** A `RedactingFilter` masks phone numbers, emails, long digit strings, address-like fragments, passwords, tokens, and cookies; `httpx` stays at `WARNING`; latency logs record timings only. Transcripts are not stored by default (`TRANSCRIPT_RETENTION_DAYS=0`). The frontend shows a privacy & consent notice before starting the microphone.
 - **Delete my data (`DELETE /api/auth/me`):** Password-verified endpoint that deletes the user's rows across `users`, `addresses`, `preferences`, `orders`, `order_items`, `provider_connections`, and `dish_embeddings`, clears their Redis keys, and clears the session cookie.
 - **Docker hardening (`docker-compose.yml`, `.env.example`):** All published ports bind to `127.0.0.1`, images are pinned by digest (no `:latest`), Postgres and LiveKit credentials are read from `.env`, and Redis is password-protected (`--requirepass`). Replace all `.env.example` dev credentials before any real deployment.
@@ -454,7 +456,7 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
   - Email verification, password reset, MFA, OAuth login, and account lockout notifications.
   - Data export endpoint.
   - Full privacy policy and DPDP Act review.
-  - Real MCP tool-description pinning and taste/order storage design.
+  - Real MCP tool-description pinning and taste/recommendation storage design (order history implemented).
   - Deployment hardening, monitoring, and alerts in M6.
 
 ### Prompt injection defenses
@@ -466,7 +468,7 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
 - **Deployment checklist:** Always set `APP_ENV=production` explicitly in production compose/deploy files (an unset `APP_ENV` defaults to `development`) and run `scripts/check-env --profile production` before starting services.
 - **Still open:**
   - **Real MCP tool-description pinning** (hash/allowlist verification against live Swiggy MCP servers once wired).
-  - **Storage & persistence design** for taste profiles, combo derivation, and order history.
+  - **Storage & persistence design** for taste profiles and combo derivation (order history implemented).
 
 ---
 
@@ -535,6 +537,9 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 | `401` from Swiggy | Token expired. Re-run the login flow |
 | Browser cannot connect to LiveKit in Docker | UDP port mapping or ICE IP. Check `--node-ip 127.0.0.1` and ports `7881` and `7882/udp`, or use LiveKit Cloud |
 | Agent says a total that does not match the cart | Reply check is missing. Replace with the deterministic summary |
+| Orders not saved in dev | Run `./scripts/init.sh --ensure-secrets` (or `.\scripts\init.ps1 -EnsureSecrets`), then restart backend and agent |
+| `placed_at is too far in the future` (422) | Sync system clocks between the agent and backend hosts (max 5-minute future skew) |
+| Practice orders not saved | Check that the agent and backend `ORDERING_MODE` agree (both `simulated`) |
 
 ---
 

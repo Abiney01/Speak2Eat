@@ -2,11 +2,11 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.api.auth import AuthenticatedUser, get_current_user
-from app.api.livekit import _verify_agent_secret
+from app.api.internal_auth import verify_agent_secret
 from app.db.account_repositories import PreferenceRecord
 from app.services.preferences import get_user_preferences, upsert_user_preferences
 
@@ -75,10 +75,9 @@ async def update_my_preferences(
 @internal_router.get("/{user_id}", response_model=PreferenceResponse)
 async def get_user_preferences_internal(
     user_id: int,
-    x_agent_secret: Annotated[str | None, Header()] = None,
+    _: Annotated[None, Depends(verify_agent_secret)],
 ) -> PreferenceResponse:
     """Fetch user preferences for the voice agent (X-Agent-Secret required)."""
-    _verify_agent_secret(x_agent_secret)
     pref = await get_user_preferences(user_id)
     return _serialize_preferences(pref)
 
@@ -87,10 +86,9 @@ async def get_user_preferences_internal(
 async def update_user_preferences_internal(
     user_id: int,
     body: PreferenceUpdateRequest,
-    x_agent_secret: Annotated[str | None, Header()] = None,
+    _: Annotated[None, Depends(verify_agent_secret)],
 ) -> PreferenceResponse:
     """Update user preferences from the voice agent (X-Agent-Secret required)."""
-    _verify_agent_secret(x_agent_secret)
     pref = await upsert_user_preferences(
         user_id,
         cuisines=body.cuisines,

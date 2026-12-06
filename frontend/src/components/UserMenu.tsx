@@ -4,6 +4,7 @@ import { Banner, Button, Field, Sheet, TextInput } from "./ui";
 interface UserMenuProps {
   displayName: string;
   email: string;
+  onHistory?: () => void;
   onSwitchOperator: () => void;
   onLogout: () => void;
   onDeleteAccount: (password: string) => Promise<void>;
@@ -13,6 +14,7 @@ interface UserMenuProps {
 export function UserMenu({
   displayName,
   email,
+  onHistory,
   onSwitchOperator,
   onLogout,
   onDeleteAccount,
@@ -138,6 +140,19 @@ export function UserMenu({
             <div className="border-b border-line px-3 py-2 text-xs text-ink-soft truncate">
               {email}
             </div>
+            {onHistory && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onHistory();
+                }}
+                className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              >
+                History
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"

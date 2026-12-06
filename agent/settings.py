@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 from pydantic import SecretStr
@@ -12,6 +12,8 @@ from env import (
     LIVE_PROVIDER_AVAILABLE,
     AppEnv,
     OrderingMode,
+    _warn_once,
+    agent_internal_secret_failures,
     is_truthy_flag,
     is_valid_app_env,
     live_guard_failures,
@@ -72,6 +74,19 @@ class AgentSettings:
     # Latency / filler
     holding_line_threshold_ms: str
     filler_style: str
+    agent_internal_secret: SecretStr = field(default_factory=lambda: SecretStr(""))
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "agent_internal_secret",
+            SecretStr(self.agent_internal_secret.get_secret_value().strip()),
+        )
+        object.__setattr__(
+            self,
+            "livekit_api_secret",
+            SecretStr(self.livekit_api_secret.get_secret_value().strip()),
+        )
 
     @classmethod
     def from_env(cls) -> AgentSettings:
@@ -116,15 +131,32 @@ class AgentSettings:
             max_user_daily_tokens=_env_int("MAX_USER_DAILY_TOKENS", 100000),
             backend_internal_url=os.getenv("BACKEND_INTERNAL_URL", "http://localhost:8000").strip().rstrip("/"),
             livekit_api_secret=SecretStr(os.getenv("LIVEKIT_API_SECRET", "secret")),
+            agent_internal_secret=SecretStr(os.getenv("AGENT_INTERNAL_SECRET", "")),
             holding_line_threshold_ms=os.getenv("HOLDING_LINE_THRESHOLD_MS", "").strip(),
             filler_style=os.getenv("FILLER_STYLE", "plain").strip().lower(),
         )
+
+    @classmethod
+    def _warn_if_unset_in_dev(cls, cfg: AgentSettings) -> None:
+        if cfg.is_dev and not cfg.agent_internal_secret.get_secret_value():
+            if cfg.ordering_mode == "simulated":
+                _warn_once(
+                    "agent_internal_secret_unset_sim",
+                    "AGENT_INTERNAL_SECRET is unset in simulated mode; orders will not be saved to history.",
+                )
+            else:
+                _warn_once(
+                    "agent_internal_secret_unset",
+                    "AGENT_INTERNAL_SECRET is unset; internal backend requests will fail.",
+                )
 
 
 @lru_cache(maxsize=1)
 def get_agent_settings() -> AgentSettings:
     """Return cached AgentSettings, lazily loaded on first call."""
-    return AgentSettings.from_env()
+    cfg = AgentSettings.from_env()
+    AgentSettings._warn_if_unset_in_dev(cfg)
+    return cfg
 
 
 def validate_agent_startup_settings(cfg: AgentSettings | None = None) -> None:
@@ -165,4 +197,12 @@ def validate_agent_startup_settings(cfg: AgentSettings | None = None) -> None:
     if current.livekit_api_secret.get_secret_value().strip() in DEFAULT_DEV_LIVEKIT_SECRETS:
         raise RuntimeError(
             "Default LiveKit devkey/secret is forbidden when APP_ENV is not 'development'."
+        )
+    agent_failures = agent_internal_secret_failures(
+        current.agent_internal_secret.get_secret_value(),
+        current.livekit_api_secret.get_secret_value(),
+    )
+    if agent_failures:
+        raise RuntimeError(
+            f"AGENT_INTERNAL_SECRET invalid ({', '.join(agent_failures)}) in production."
         )

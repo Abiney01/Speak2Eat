@@ -53,6 +53,8 @@ class DisabledFoodProvider:
     async def get_cart(self) -> Cart:
         return Cart(
             provider=self.provider_name,
+            restaurant_id="",
+            restaurant_name="",
             items=[],
             subtotal_paise=0,
             fees_paise=0,
@@ -84,4 +86,6 @@ def get_provider(
     if mode == "live":
         raise ValueError("Live SwiggyProvider is forbidden in development.")
     # Dev disabled keeps MockFoodProvider so the voice flow can reach Confirm.
-    return MockFoodProvider()
+    normalized = provider_enum.upper() if provider_enum else "SWIGGY"
+    provider_name = normalized if normalized in {"SWIGGY", "ZOMATO"} else "SWIGGY"
+    return MockFoodProvider(provider_name=provider_name)

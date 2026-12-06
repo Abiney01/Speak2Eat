@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from data_handler import handle_user_data_packet
+from data_handler import SessionPersistState, handle_user_data_packet
 from env import provider_label_for
 from gate import CheckoutState
 from publishing import (
@@ -106,6 +106,7 @@ async def test_dispatcher_and_data_handler_handle_ordering_disabled_error() -> N
             provider=provider,
             checkout_state=state,
             publisher=publisher,
+            persist_state=SessionPersistState(),
             ordering_mode="disabled",
         )
 

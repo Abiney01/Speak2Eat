@@ -8,15 +8,35 @@ import ssl
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TypeVar
 
 import httpx
+from pydantic import SecretStr
 
 from settings import get_agent_settings
 
 logger = logging.getLogger("speak2eat.limits")
 _DEFAULT_SSL_CONTEXT = ssl.create_default_context()
+_SHARED_HTTP_CLIENT: httpx.AsyncClient | None = None
+_SHARED_HTTP_LOOP: asyncio.AbstractEventLoop | None = None
+
+
+def get_shared_http_client() -> httpx.AsyncClient:
+    """Return a shared httpx.AsyncClient bound to the current running event loop."""
+    global _SHARED_HTTP_CLIENT, _SHARED_HTTP_LOOP
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+    if (
+        _SHARED_HTTP_CLIENT is None
+        or _SHARED_HTTP_CLIENT.is_closed
+        or (current_loop is not None and _SHARED_HTTP_LOOP is not current_loop)
+    ):
+        _SHARED_HTTP_CLIENT = httpx.AsyncClient(timeout=5.0, verify=_DEFAULT_SSL_CONTEXT)
+        _SHARED_HTTP_LOOP = current_loop
+    return _SHARED_HTTP_CLIENT
 
 T = TypeVar("T")
 
@@ -49,7 +69,7 @@ class AgentLimitsConfig:
     max_session_tokens: int = 16000
     max_user_daily_tokens: int = 100000
     backend_url: str = "http://localhost:8000"
-    agent_secret: str = "secret"
+    agent_secret: SecretStr = field(default_factory=lambda: SecretStr(""), repr=False)
 
     @classmethod
     def from_env(cls) -> AgentLimitsConfig:
@@ -64,7 +84,7 @@ class AgentLimitsConfig:
             max_session_tokens=cfg.max_session_tokens,
             max_user_daily_tokens=cfg.max_user_daily_tokens,
             backend_url=cfg.backend_internal_url,
-            agent_secret=cfg.livekit_api_secret.get_secret_value(),
+            agent_secret=cfg.agent_internal_secret,
         )
 
 
@@ -195,7 +215,7 @@ class SessionLimitsController:
             resp = await client.post(
                 f"{self.config.backend_url}/api/livekit/internal/budget",
                 json={"user_id": self.user_id, "tokens": tokens},
-                headers={"X-Agent-Secret": self.config.agent_secret},
+                headers={"X-Agent-Secret": self.config.agent_secret.get_secret_value()},
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -219,7 +239,7 @@ class SessionLimitsController:
             await client.post(
                 f"{self.config.backend_url}/api/livekit/internal/release",
                 json={"room": self.room, "user_id": self.user_id or None},
-                headers={"X-Agent-Secret": self.config.agent_secret},
+                headers={"X-Agent-Secret": self.config.agent_secret.get_secret_value()},
             )
         except httpx.HTTPError:
             pass

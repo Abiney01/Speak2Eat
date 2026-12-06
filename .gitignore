@@ -27,3 +27,6 @@ models/
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+# Local database backups (sensitive)
+backups/

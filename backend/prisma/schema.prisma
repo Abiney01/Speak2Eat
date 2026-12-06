@@ -62,11 +62,9 @@ model Preference {
 }
 
 enum OrderStatus {
-  PLACED
-  DELIVERED
   SIMULATED
+  PLACED
   FAILED
-  CANCELLED
 }
 
 model Order {
@@ -74,25 +72,30 @@ model Order {
   userId           Int         @map("user_id")
   provider         Provider    @default(SWIGGY)
   providerOrderRef String?     @map("provider_order_ref") @db.VarChar(128)
-  idempotencyKey   String?     @map("idempotency_key") @db.VarChar(128)
-  status           OrderStatus @default(PLACED)
-  total            Decimal     @db.Decimal(10, 2)
+  idempotencyKey   String      @map("idempotency_key") @db.VarChar(128)
+  status           OrderStatus
+  totalPaise       Int         @map("total_paise")
+  restaurantId     String      @map("restaurant_id") @db.VarChar(128)
+  restaurantName   String      @map("restaurant_name") @db.VarChar(255)
+  total            Decimal?    @db.Decimal(10, 2) // deprecated: use totalPaise
   placedAt         DateTime    @default(now()) @map("placed_at") @db.Timestamptz(6)
   user             User        @relation(fields: [userId], references: [id])
   items            OrderItem[]
 
   @@unique([userId, idempotencyKey])
-  @@index([userId, placedAt(sort: Desc)])
+  @@index([userId, placedAt(sort: Desc), id(sort: Desc)])
   @@map("orders")
 }
 
 model OrderItem {
-  id       Int     @id @default(autoincrement())
-  orderId  Int     @map("order_id")
-  name     String  @db.VarChar(255)
-  quantity Int
-  price    Decimal @db.Decimal(10, 2)
-  order    Order   @relation(fields: [orderId], references: [id])
+  id         Int      @id @default(autoincrement())
+  orderId    Int      @map("order_id")
+  itemId     String   @map("item_id") @db.VarChar(128)
+  name       String   @db.VarChar(255)
+  quantity   Int
+  pricePaise Int      @map("price_paise")
+  price      Decimal? @db.Decimal(10, 2) // deprecated: use pricePaise
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@map("order_items")
 }

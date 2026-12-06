@@ -31,6 +31,7 @@ export interface OrderResultPayload {
     | string;
   message: string;
   order_ref: string | null;
+  history_saved?: boolean;
 }
 
 function isValidCheckoutPayload(value: unknown): value is CheckoutPayload {
@@ -47,14 +48,22 @@ function isValidCheckoutPayload(value: unknown): value is CheckoutPayload {
   );
 }
 
-function isValidOrderResult(value: unknown): value is OrderResultPayload {
-  if (typeof value !== "object" || value === null) return false;
+function parseOrderResult(value: unknown): OrderResultPayload | null {
+  if (typeof value !== "object" || value === null) return null;
   const r = value as Record<string, unknown>;
-  return (
-    typeof r.status === "string" &&
-    typeof r.message === "string" &&
-    (r.order_ref === null || typeof r.order_ref === "string")
-  );
+  if (
+    typeof r.status !== "string" ||
+    typeof r.message !== "string" ||
+    (r.order_ref !== null && typeof r.order_ref !== "string")
+  ) {
+    return null;
+  }
+  return {
+    status: r.status,
+    message: r.message,
+    order_ref: r.order_ref,
+    ...(typeof r.history_saved === "boolean" ? { history_saved: r.history_saved } : {}),
+  };
 }
 
 function resolveAgentIdentity(room: Room | null, fallbackIdentity: string | null): string | null {
@@ -117,8 +126,8 @@ export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
       }
 
       if (topic === TOPIC_ORDER_RESULT) {
-        const parsed = decodeJsonPayload(payload);
-        if (!isValidOrderResult(parsed)) return;
+        const parsed = parseOrderResult(decodeJsonPayload(payload));
+        if (!parsed) return;
         setOrderResult(parsed);
         setIsSending(false);
         if (parsed.status === "placed" && queryClient) {

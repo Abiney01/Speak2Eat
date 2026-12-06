@@ -1,14 +1,12 @@
 """Hardened LiveKit access token endpoint."""
 
-import hashlib
-import hmac
 import json
 import logging
 import secrets
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from livekit.api import (
     AccessToken,
     RoomAgentDispatch,
@@ -18,6 +16,7 @@ from livekit.api import (
 from pydantic import BaseModel, Field
 
 from app.api.auth import AuthenticatedUser, get_current_user
+from app.api.internal_auth import verify_agent_secret
 from app.security import (
     daily_budget_store,
     get_client_ip,
@@ -70,18 +69,6 @@ class DailyBudgetResponse(BaseModel):
     exhausted: bool
 
 
-def _verify_agent_secret(x_agent_secret: str | None) -> None:
-    expected = settings.livekit_api_secret
-    if not x_agent_secret or not hmac.compare_digest(
-        hashlib.sha256(x_agent_secret.encode()).digest(),
-        hashlib.sha256(expected.encode()).digest(),
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid agent credentials",
-        )
-
-
 @router.post(
     "/token",
     response_model=TokenResponse,
@@ -130,7 +117,7 @@ def create_livekit_token(
     )
 
     token = (
-        AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
+        AccessToken(settings.livekit_api_key, settings.livekit_api_secret.get_secret_value())
         .with_identity(user.user_id)
         .with_ttl(timedelta(seconds=settings.livekit_token_ttl_seconds))
         .with_grants(
@@ -180,10 +167,9 @@ def release_livekit_session(
 @router.post("/internal/release")
 def internal_release_session(
     body: InternalReleaseRequest,
-    x_agent_secret: Annotated[str | None, Header()] = None,
+    _: Annotated[None, Depends(verify_agent_secret)],
 ) -> dict[str, str]:
     """Allow the voice agent worker to release a session slot on disconnect."""
-    _verify_agent_secret(x_agent_secret)
     session_store.release(body.room, user_id=body.user_id)
     return {"status": "ok"}
 
@@ -191,10 +177,9 @@ def internal_release_session(
 @router.post("/internal/budget", response_model=DailyBudgetResponse)
 def internal_record_budget(
     body: InternalBudgetRequest,
-    x_agent_secret: Annotated[str | None, Header()] = None,
+    _: Annotated[None, Depends(verify_agent_secret)],
 ) -> DailyBudgetResponse:
     """Record token usage for a user and report whether the daily budget is exhausted."""
-    _verify_agent_secret(x_agent_secret)
     used = daily_budget_store.add_tokens(body.user_id, body.tokens)
     limit = settings.max_user_daily_tokens
     exhausted = used >= limit

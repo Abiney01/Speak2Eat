@@ -86,6 +86,7 @@ def test_setters_reparse_through_guards() -> None:
         token_encryption_keys=["B" * 43 + "="],
         livekit_api_key="prodkey",
         livekit_api_secret="prodsecret",
+        agent_internal_secret="prod-agent-internal-secret-value-0123456789",
         database_url="postgresql://prod:prodpass@db.example.com:5432/voicefood",
     )
     s_prod.ordering_mode = "simulated"
@@ -101,6 +102,7 @@ def test_production_startup_validation() -> None:
         "token_encryption_keys": ["B" * 43 + "="],
         "livekit_api_key": "prodkey",
         "livekit_api_secret": "prodsecret",
+        "agent_internal_secret": "prod-agent-internal-secret-value-0123456789",
         "database_url": "postgresql://prod:prodpass@db.example.com:5432/voicefood",
     }
 
@@ -197,13 +199,15 @@ async def test_backend_startup_banner_contains_no_secrets(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Verify backend lifespan startup banner logs env, ordering_mode, provider with no secrets."""
+    from pydantic import SecretStr
+
     from app.main import app, lifespan
     from app.settings import settings
 
     caplog.set_level("INFO")
     monkeypatch.setattr(settings, "app_env", "development")
     monkeypatch.setattr(settings, "ordering_mode", "simulated")
-    monkeypatch.setattr(settings, "livekit_api_secret", "backend-banner-secret")
+    monkeypatch.setattr(settings, "livekit_api_secret", SecretStr("backend-banner-secret"))
 
     async with lifespan(app):
         pass
@@ -281,7 +285,17 @@ def test_check_env_templates_and_rules(tmp_path: Path) -> None:
     check_env = ilu.module_from_spec(spec)
     spec.loader.exec_module(check_env)
 
-    assert check_env.main(["--profile", "development", "--file", str(REPO_ROOT / ".env.development.example")]) == 0
+    # Unchanged dev template fails only dev_agent_internal_secret ("run init --ensure-secrets")
+    assert check_env.main(["--profile", "development", "--file", str(REPO_ROOT / ".env.development.example")]) == 1
+    dev_tpl_results = {
+        r: (ok, msg)
+        for r, ok, msg in check_env.check_env_dict(
+            check_env.parse_env_file(REPO_ROOT / ".env.development.example"),
+            profile="development",
+        )
+    }
+    assert dev_tpl_results["dev_agent_internal_secret"] == (False, "run init --ensure-secrets")
+    assert all(ok for r, (ok, _) in dev_tpl_results.items() if r != "dev_agent_internal_secret")
     assert check_env.main(["--profile", "production", "--file", str(REPO_ROOT / ".env.production.example")]) == 1
 
     # Flag ORDERING_ENABLED leftover, bad bool (y), and secret-looking VITE_ variable
@@ -323,6 +337,7 @@ def test_check_env_and_validate_production_parity(tmp_path: Path, capsys: pytest
         "TOKEN_ENCRYPTION_KEYS": json.dumps([valid_fernet]),
         "LIVEKIT_API_KEY": "prodkey",
         "LIVEKIT_API_SECRET": "prodsecret",
+        "AGENT_INTERNAL_SECRET": "prod-agent-internal-secret-value-0123456789",
         "DATABASE_URL": "postgresql://prod:prodpass@db.example.com:5432/voicefood",
     }
 
@@ -334,6 +349,10 @@ def test_check_env_and_validate_production_parity(tmp_path: Path, capsys: pytest
         ({**base_prod, "MOCK_SCENARIO": "timeout"}, False),
         ({**base_prod, "LOG_TOOL_RESULTS": "true"}, False),
         ({**base_prod, "LIVEKIT_API_SECRET": "secret"}, False),
+        ({**base_prod, "AGENT_INTERNAL_SECRET": ""}, False),
+        ({**base_prod, "AGENT_INTERNAL_SECRET": "change-me-please"}, False),
+        ({**base_prod, "AGENT_INTERNAL_SECRET": "short-secret-12345"}, False),
+        ({**base_prod, "AGENT_INTERNAL_SECRET": "prodsecret"}, False),
         ({**base_prod, "DATABASE_URL": "postgresql://app:app@localhost:5432/voicefood"}, False),
         ({**base_prod, "SESSION_SECRETS": json.dumps(["short"])}, False),
     ]
@@ -357,3 +376,96 @@ def test_check_env_and_validate_production_parity(tmp_path: Path, capsys: pytest
             except (ValidationError, RuntimeError, ValueError):
                 backend_ok = False
             assert backend_ok is expected_ok
+
+
+def test_placeholder_and_low_entropy_secret_table() -> None:
+    """Verify whole-value/prefix placeholder matching and low-entropy rules."""
+    import secrets
+
+    from app.env import agent_internal_secret_failures, is_placeholder_secret
+
+    generated = secrets.token_urlsafe(32)
+    assert is_placeholder_secret(generated) is False
+    assert agent_internal_secret_failures(generated, "other-livekit-secret") == []
+
+    assert is_placeholder_secret("change-me-please") is True
+    assert is_placeholder_secret("secret") is True
+    assert is_placeholder_secret("a" * 40) is True
+
+    legit_with_secret = "my-legit-secret-token-with-32-plus-chars"
+    assert is_placeholder_secret(legit_with_secret) is False
+    assert agent_internal_secret_failures(legit_with_secret, "other-livekit-secret") == []
+
+
+def test_settings_secretstr_strip_and_no_repr_leak() -> None:
+    """Verify str/SecretStr strip validator and that repr/str never expose secret values."""
+    from pydantic import SecretStr
+
+    raw_agent = "agent-secret-with-32-plus-chars-0123456"
+    raw_lk = "lk-secret-with-32-plus-chars-01234567"
+    s1 = Settings(_env_file=None, agent_internal_secret=f"  {raw_agent}\n", livekit_api_secret=f" {raw_lk} ")
+    s2 = Settings(_env_file=None, agent_internal_secret=SecretStr(f"  {raw_agent}\t"), livekit_api_secret=SecretStr(f"\n{raw_lk} "))
+    assert s1.agent_internal_secret.get_secret_value() == raw_agent
+    assert s2.agent_internal_secret.get_secret_value() == raw_agent
+    assert s1.livekit_api_secret.get_secret_value() == raw_lk
+    assert s2.livekit_api_secret.get_secret_value() == raw_lk
+    assert raw_agent not in repr(s1) and raw_agent not in str(s1)
+    assert raw_lk not in repr(s1) and raw_lk not in str(s1)
+
+
+def test_prod_refuses_bad_agent_internal_secret() -> None:
+    """Verify production startup refuses empty, placeholder, too_short, and matches_livekit_secret."""
+    from cryptography.fernet import Fernet
+    from pydantic import ValidationError
+
+    base = {
+        "app_env": "production",
+        "session_secrets": ["s" * 40],
+        "token_encryption_keys": [Fernet.generate_key().decode()],
+        "livekit_api_key": "prodkey",
+        "livekit_api_secret": "prod-livekit-secret-value-0123456789",
+        "database_url": "postgresql://prod:prodpass@db.example.com:5432/voicefood",
+    }
+    for bad_val, expected_tag in (
+        ("", "empty"),
+        ("change-me-please", "placeholder"),
+        ("too-short-unique-chars-123", "too_short"),
+        ("prod-livekit-secret-value-0123456789", "matches_livekit_secret"),
+    ):
+        with pytest.raises(ValidationError, match=expected_tag):
+            Settings(_env_file=None, **{**base, "agent_internal_secret": bad_val})
+
+
+def test_check_env_ignores_shell_livekit_secret(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """check_env.py must read LIVEKIT_API_SECRET from --file, not from os.environ."""
+    import importlib.util as ilu
+
+    from cryptography.fernet import Fernet
+
+    spec = ilu.spec_from_file_location("check_env_mod", REPO_ROOT / "scripts" / "check_env.py")
+    assert spec is not None and spec.loader is not None
+    check_env = ilu.module_from_spec(spec)
+    spec.loader.exec_module(check_env)
+
+    # Shell has a different value than the file; file's AGENT_INTERNAL_SECRET matches file's LIVEKIT_API_SECRET
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "shell-secret-different-from-file-012345")
+    env_file = tmp_path / ".env.prod"
+    env_file.write_text(
+        "\n".join(
+            [
+                "APP_ENV=production",
+                "ORDERING_MODE=disabled",
+                "SWIGGY_LIVE_ENABLED=false",
+                f"SESSION_SECRETS={json.dumps(['s' * 40])}",
+                f"TOKEN_ENCRYPTION_KEYS={json.dumps([Fernet.generate_key().decode()])}",
+                "LIVEKIT_API_KEY=prodkey",
+                "LIVEKIT_API_SECRET=file-livekit-secret-value-0123456789",
+                "AGENT_INTERNAL_SECRET=file-livekit-secret-value-0123456789",
+                "DATABASE_URL=postgresql://prod:prodpass@db.example.com:5432/voicefood",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    results = {r: (ok, msg) for r, ok, msg in check_env.check_env_dict(check_env.parse_env_file(env_file), profile="production")}
+    assert results["prod_agent_internal_secret"][0] is False
+    assert "matches_livekit_secret" in results["prod_agent_internal_secret"][1]
