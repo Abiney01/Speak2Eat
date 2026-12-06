@@ -77,6 +77,9 @@ model Order {
   idempotencyKey   String?     @map("idempotency_key") @db.VarChar(128)
   status           OrderStatus @default(PLACED)
   total            Decimal     @db.Decimal(10, 2)
+  totalPaise       Int?        @map("total_paise")
+  restaurantId     String?     @map("restaurant_id") @db.VarChar(128)
+  restaurantName   String?     @map("restaurant_name") @db.VarChar(255)
   placedAt         DateTime    @default(now()) @map("placed_at") @db.Timestamptz(6)
   user             User        @relation(fields: [userId], references: [id])
   items            OrderItem[]
@@ -87,12 +90,14 @@ model Order {
 }
 
 model OrderItem {
-  id       Int     @id @default(autoincrement())
-  orderId  Int     @map("order_id")
-  name     String  @db.VarChar(255)
-  quantity Int
-  price    Decimal @db.Decimal(10, 2)
-  order    Order   @relation(fields: [orderId], references: [id])
+  id         Int     @id @default(autoincrement())
+  orderId    Int     @map("order_id")
+  itemId     String? @map("item_id") @db.VarChar(128)
+  name       String  @db.VarChar(255)
+  quantity   Int
+  price      Decimal @db.Decimal(10, 2)
+  pricePaise Int?    @map("price_paise")
+  order      Order   @relation(fields: [orderId], references: [id])
 
   @@map("order_items")
 }
