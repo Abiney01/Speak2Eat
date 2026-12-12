@@ -8,6 +8,7 @@ import {
   Icon,
   PageHeader,
   Skeleton,
+  useToast,
 } from "../components/ui";
 import {
   useConnectOperator,
@@ -21,6 +22,7 @@ interface OperatorPageProps {
 }
 
 export function OperatorPage({ onContinue, onBack }: OperatorPageProps) {
+  const { showToast } = useToast();
   const {
     operators,
     selectedOperator,
@@ -79,6 +81,7 @@ export function OperatorPage({ onContinue, onBack }: OperatorPageProps) {
       });
       selectOperator(updated.provider);
       setConnectingProvider(null);
+      showToast(`Connected to ${updated.label}.`);
       onContinue();
     } catch (err) {
       setConnectError(
@@ -105,6 +108,7 @@ export function OperatorPage({ onContinue, onBack }: OperatorPageProps) {
     setDisconnectingProvider(provider);
     try {
       await disconnectMutation.mutateAsync(provider);
+      showToast("Operator disconnected.");
     } catch (err) {
       setDisconnectError(
         err instanceof Error

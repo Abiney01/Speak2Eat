@@ -44,5 +44,5 @@ export { Tabs } from "./Tabs";
 export type { TabItem, TabsProps } from "./Tabs";
 export { TextInput } from "./TextInput";
 export type { TextInputProps } from "./TextInput";
-export { ThemeToggle } from "./ThemeToggle";
-export type { ThemeMode, ThemeToggleProps } from "./ThemeToggle";
+export { ToastProvider, useToast } from "./Toast";
+export type { ToastItem, ToastVariant } from "./Toast";

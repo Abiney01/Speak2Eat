@@ -23,7 +23,6 @@ import {
   Switch,
   Tabs,
   TextInput,
-  ThemeToggle,
 } from "../components/ui";
 
 function MicIcon() {
@@ -93,7 +92,6 @@ function KitShowcase({ themeLabel }: { themeLabel: string }) {
           right={
             <div className="flex items-center gap-2">
               <Badge variant="neutral">{themeLabel}</Badge>
-              <ThemeToggle />
               <Avatar name="Abiney Yadav" />
             </div>
           }
@@ -382,17 +380,11 @@ export function KitPage() {
         <header className="space-y-2">
           <h1 className="text-3xl font-semibold">Speak2Eat UI kit</h1>
           <p className="text-base text-ink-soft">
-            Dev-only preview of all UI primitives in light and dark themes.
+            Dev-only preview of all UI primitives.
           </p>
         </header>
 
-        <div data-theme="light">
-          <KitShowcase themeLabel="Light theme" />
-        </div>
-
-        <div data-theme="dark">
-          <KitShowcase themeLabel="Dark theme" />
-        </div>
+        <KitShowcase themeLabel="Light theme" />
       </div>
     </main>
   );

@@ -7,7 +7,7 @@ import {
   useSetDefaultAddress,
   useUpdateProfile,
 } from "../hooks/useProfile";
-import { Badge, Banner, Button, Field, Sheet, TextInput } from "./ui";
+import { Badge, Banner, Button, Field, Sheet, TextInput, useToast } from "./ui";
 
 const PINCODE_RE = /^[1-9][0-9]{5}$/;
 
@@ -22,6 +22,7 @@ export interface AddressSheetProps {
 }
 
 export function AddressSheet({ open, onClose }: AddressSheetProps) {
+  const { showToast } = useToast();
   const { data: profile } = useProfile();
   const { data: addresses = [] } = useAddresses();
   const updateProfileMutation = useUpdateProfile();
@@ -63,6 +64,7 @@ export function AddressSheet({ open, onClose }: AddressSheetProps) {
     setPendingDefaultId(addressId);
     try {
       await setDefaultMutation.mutateAsync(addressId);
+      showToast("Default address updated.");
       handleClose();
     } catch (err) {
       setActionError(
@@ -110,6 +112,7 @@ export function AddressSheet({ open, onClose }: AddressSheetProps) {
         pincode: trimmedPincode,
         is_default: true,
       });
+      showToast("Delivery address added.");
       setNameInput("");
       setLabelInput("Home");
       setLine1Input("");

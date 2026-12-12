@@ -7,7 +7,8 @@ import { OrderHistoryList } from "./components/OrderHistoryList";
 import { PracticeBanner } from "./components/PracticeBanner";
 import { UserMenu } from "./components/UserMenu";
 import { VoicePanel } from "./components/VoicePanel";
-import { Icon, Skeleton, ThemeToggle } from "./components/ui";
+import { Icon, Skeleton, useToast } from "./components/ui";
+import { useAgentStatus } from "./hooks/useAgentStatus";
 import {
   useCurrentUser,
   useDeleteAccount,
@@ -37,6 +38,8 @@ function HomeSessionView({
   const logoutMutation = useLogout();
   const deleteAccountMutation = useDeleteAccount();
   const { disconnect } = useVoiceSession();
+  const { showToast } = useToast();
+  const { orderingMode } = useAgentStatus();
   const cart = useCart();
   const {
     checkout,
@@ -70,6 +73,16 @@ function HomeSessionView({
     }
   }, [pendingCheckoutNav, checkout, navigate]);
 
+  useEffect(() => {
+    if (pathname === "/checkout" && orderResult?.status === "placed") {
+      showToast(
+        orderingMode === "live" ? "Order confirmed." : "Practice order placed.",
+      );
+      clearCheckout();
+      navigate("/history");
+    }
+  }, [clearCheckout, navigate, orderResult, orderingMode, pathname, showToast]);
+
   const handleCheckoutClick = useCallback(() => {
     if (checkout) {
       navigate("/checkout");
@@ -82,34 +95,30 @@ function HomeSessionView({
   const handleLogout = useCallback(async () => {
     disconnect();
     await logoutMutation.mutateAsync();
-  }, [disconnect, logoutMutation]);
+    showToast("Signed out.");
+  }, [disconnect, logoutMutation, showToast]);
 
   const handleDeleteAccount = useCallback(
     async (password: string) => {
       await deleteAccountMutation.mutateAsync(password);
       disconnect();
+      showToast("Account deleted.");
     },
-    [deleteAccountMutation, disconnect],
+    [deleteAccountMutation, disconnect, showToast],
   );
 
   const headerRight =
     user && selectedOperator ? (
-      <>
-        <ThemeToggle />
-        <UserMenu
-          displayName={profile?.name ?? user.email}
-          email={user.email}
-          onSwitchOperator={onSwitchOperator}
-          onLogout={() => void handleLogout()}
-          onDeleteAccount={handleDeleteAccount}
-          isDeleting={deleteAccountMutation.isPending}
-        />
-      </>
+      <UserMenu
+        displayName={profile?.name ?? user.email}
+        email={user.email}
+        onSwitchOperator={onSwitchOperator}
+        onLogout={() => void handleLogout()}
+        onDeleteAccount={handleDeleteAccount}
+        isDeleting={deleteAccountMutation.isPending}
+      />
     ) : (
-      <>
-        <ThemeToggle />
-        <span className="text-sm text-ink-soft">Voice preview</span>
-      </>
+      <span className="text-sm text-ink-soft">Voice preview</span>
     );
 
   if (pathname === "/profile") {
@@ -139,7 +148,11 @@ function HomeSessionView({
         orderResult={orderResult}
         isSending={isSending}
         onConfirm={sendConfirm}
-        onCancel={sendCancel}
+        onCancel={async () => {
+          const ok = await sendCancel();
+          if (ok) showToast("Order cancelled.");
+          return ok;
+        }}
         onBackToVoice={() => {
           clearCheckout();
           navigate("/");

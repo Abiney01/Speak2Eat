@@ -9,6 +9,7 @@ import {
   Panel,
   Tabs,
   TextInput,
+  useToast,
 } from "../components/ui";
 import { useLogin, useRegister } from "../hooks/useAuth";
 
@@ -55,6 +56,7 @@ export function LoginPage() {
 
   const loginMutation = useLogin();
   const registerMutation = useRegister();
+  const { showToast } = useToast();
 
   const isSubmitting = loginMutation.isPending || registerMutation.isPending;
 
@@ -101,8 +103,10 @@ export function LoginPage() {
     try {
       if (mode === "login") {
         await loginMutation.mutateAsync({ email: trimmedEmail, password });
+        showToast("Signed in.");
       } else {
         await registerMutation.mutateAsync({ email: trimmedEmail, password });
+        showToast("Account created.");
       }
       setPassword("");
     } catch (error) {
@@ -111,10 +115,10 @@ export function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center overflow-x-clip bg-bg px-4 py-10 text-ink sm:px-8">
+    <main className="flex min-h-screen items-center overflow-x-clip bg-bg px-4 py-6 text-ink sm:px-8">
       <div className="mx-auto grid w-full max-w-page grid-cols-1 items-center gap-10 md:grid-cols-2 lg:gap-16">
         <section className="flex flex-col items-start gap-6">
-          <BrandMark size="md" />
+          <BrandMark size="lg" animated />
           <div className="space-y-3">
             <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
               Order food with your voice
@@ -126,7 +130,7 @@ export function LoginPage() {
           </div>
         </section>
 
-        <Panel className="w-full max-w-md justify-self-center space-y-5 md:justify-self-end">
+        <Panel className="w-full max-w-md justify-self-center space-y-4 p-5 sm:p-6 md:justify-self-end">
           <Tabs
             aria-label="Account access"
             fullWidth
@@ -139,7 +143,7 @@ export function LoginPage() {
           />
 
           <div className="space-y-1">
-            <h2 className="text-xl font-semibold text-ink">
+            <h2 className="text-xl font-semibold tracking-tight text-ink">
               {mode === "login"
                 ? "Sign in to Speak2Eat"
                 : "Create your account"}
@@ -156,7 +160,7 @@ export function LoginPage() {
           <form
             onSubmit={(e) => void handleSubmit(e)}
             noValidate
-            className="space-y-4"
+            className="space-y-3.5"
           >
             <Field label="Email address" error={emailError}>
               <TextInput
@@ -170,6 +174,7 @@ export function LoginPage() {
                 }}
                 placeholder="you@example.com"
                 disabled={isSubmitting}
+                className="border-line hover:border-line-strong/70 focus:border-line-strong focus-visible:outline-line-strong"
                 leadingIcon={
                   <Icon size="sm">
                     <svg viewBox="0 0 20 20" fill="none">
@@ -212,6 +217,7 @@ export function LoginPage() {
                   if (passwordError) setPasswordError(undefined);
                 }}
                 disabled={isSubmitting}
+                className="border-line hover:border-line-strong/70 focus:border-line-strong focus-visible:outline-line-strong"
                 leadingIcon={
                   <Icon size="sm">
                     <svg viewBox="0 0 20 20" fill="none">
@@ -239,7 +245,7 @@ export function LoginPage() {
                     aria-label={showPassword ? "Hide password" : "Show password"}
                     aria-pressed={showPassword}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-field text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                    className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-field text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-strong"
                   >
                     <Icon size="sm">
                       {showPassword ? (
@@ -279,18 +285,18 @@ export function LoginPage() {
               variant="primary"
               size="lg"
               loading={isSubmitting}
-              className="w-full"
+              className="w-full focus-visible:outline-line-strong"
             >
               {mode === "login" ? "Sign in" : "Create account"}
             </Button>
           </form>
 
           {mode === "login" && (
-            <div className="flex flex-col items-center gap-3">
+            <div className="flex flex-col items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowForgotInfo((prev) => !prev)}
-                className="min-h-11 cursor-pointer rounded-field px-3 text-sm font-medium text-ink-soft underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                className="min-h-11 cursor-pointer rounded-field px-3 text-sm font-medium text-ink-soft underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-strong"
               >
                 Forgot password?
               </button>

@@ -65,9 +65,16 @@ export function Tabs({
     }
   }
 
+  const selectedIndex = items.findIndex((item) => item.id === value);
+  const useSlidingPill = fullWidth && items.length === 2 && selectedIndex >= 0;
+
   const listClasses = [
-    fullWidth ? "flex w-full" : "inline-flex",
-    "items-center gap-1 rounded-pill bg-tint p-1 border border-line",
+    useSlidingPill
+      ? "relative grid w-full grid-cols-2"
+      : fullWidth
+        ? "flex w-full gap-1"
+        : "inline-flex gap-1",
+    "items-center rounded-pill bg-tint p-1 border border-line",
     className,
   ]
     .filter(Boolean)
@@ -75,6 +82,16 @@ export function Tabs({
 
   return (
     <div role="tablist" aria-label={ariaLabel} className={listClasses}>
+      {useSlidingPill && (
+        <span
+          aria-hidden="true"
+          className={[
+            "pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-pill bg-accent shadow-card",
+            "transition-transform duration-200 ease-out motion-reduce:transition-none",
+            selectedIndex === 1 ? "translate-x-full" : "translate-x-0",
+          ].join(" ")}
+        />
+      )}
       {items.map((item, index) => {
         const selected = item.id === value;
         return (
@@ -91,13 +108,15 @@ export function Tabs({
             onClick={() => onValueChange(item.id)}
             onKeyDown={(e) => handleKeyDown(e, index)}
             className={[
-              fullWidth ? "flex-1" : "",
-              "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-pill text-sm font-medium",
-              "transition-colors duration-150 ease-out motion-reduce:transition-none cursor-pointer",
+              fullWidth && !useSlidingPill ? "flex-1" : "",
+              "relative z-10 inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-pill text-sm font-medium",
+              "transition-colors duration-200 ease-out motion-reduce:transition-none cursor-pointer",
               "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
               "disabled:opacity-50 disabled:cursor-not-allowed",
               selected
-                ? "bg-accent text-accent-ink shadow-card"
+                ? useSlidingPill
+                  ? "text-accent-ink"
+                  : "bg-accent text-accent-ink shadow-card"
                 : "text-ink-soft hover:text-ink",
             ]
               .filter(Boolean)

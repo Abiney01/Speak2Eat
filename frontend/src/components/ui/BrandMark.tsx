@@ -1,24 +1,28 @@
-export type BrandMarkSize = "sm" | "md";
+export type BrandMarkSize = "sm" | "md" | "lg";
 
 export interface BrandMarkProps {
   size?: BrandMarkSize;
   showWordmark?: boolean;
+  animated?: boolean;
   className?: string;
 }
 
 const MARK_SIZES: Record<BrandMarkSize, string> = {
   sm: "h-8 w-8",
   md: "h-9 w-9",
+  lg: "h-12 w-12",
 };
 
 const TEXT_SIZES: Record<BrandMarkSize, string> = {
   sm: "text-base",
   md: "text-lg",
+  lg: "text-2xl",
 };
 
 export function BrandMark({
   size = "md",
   showWordmark = true,
+  animated = false,
   className,
 }: BrandMarkProps) {
   const classes = ["inline-flex items-center gap-2.5 select-none", className]
@@ -31,7 +35,13 @@ export function BrandMark({
         aria-hidden="true"
         viewBox="0 0 96 96"
         fill="none"
-        className={[MARK_SIZES[size], "shrink-0"].join(" ")}
+        className={[
+          MARK_SIZES[size],
+          "shrink-0",
+          animated ? "motion-safe:animate-dance origin-bottom" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
       >
         <circle cx="48" cy="48" r="43" className="fill-go" />
         <path
@@ -58,7 +68,10 @@ export function BrandMark({
           className={[
             "font-semibold tracking-tight text-ink",
             TEXT_SIZES[size],
-          ].join(" ")}
+            animated ? "motion-safe:animate-bob" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
         >
           Speak2Eat
         </span>

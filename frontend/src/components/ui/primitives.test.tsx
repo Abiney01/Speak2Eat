@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
   Banner,
+  BrandMark,
   Button,
   Chip,
   Field,
@@ -14,7 +15,8 @@ import {
   Switch,
   Tabs,
   TextInput,
-  ThemeToggle,
+  ToastProvider,
+  useToast,
 } from "./index";
 
 describe("Money", () => {
@@ -222,27 +224,6 @@ describe("Tabs", () => {
   });
 });
 
-describe("ThemeToggle", () => {
-  it("sets data-theme and persists selection to localStorage s2e.theme", async () => {
-    const user = userEvent.setup();
-    window.localStorage.removeItem("s2e.theme");
-    document.documentElement.removeAttribute("data-theme");
-
-    render(<ThemeToggle />);
-
-    const toggle = screen.getByRole("button", { name: /Switch to dark theme/i });
-    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-
-    await user.click(toggle);
-    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
-    expect(window.localStorage.getItem("s2e.theme")).toBe("dark");
-
-    await user.click(screen.getByRole("button", { name: /Switch to light theme/i }));
-    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-    expect(window.localStorage.getItem("s2e.theme")).toBe("light");
-  });
-});
-
 describe("Chip", () => {
   it("calls onRemove when the remove button is clicked", async () => {
     const user = userEvent.setup();
@@ -299,5 +280,57 @@ describe("QtyStepper", () => {
       screen.getByRole("button", { name: "Increase Masala dosa quantity" }),
     );
     expect(onChangeQty).toHaveBeenCalledWith(3);
+  });
+});
+
+describe("BrandMark", () => {
+  it("renders static mark by default without animate-dance", () => {
+    const { container } = render(<BrandMark />);
+    const svg = container.querySelector("svg");
+    expect(svg).toBeInTheDocument();
+    expect(svg).toHaveAttribute("aria-hidden", "true");
+    expect(svg).not.toHaveClass("motion-safe:animate-dance");
+    expect(svg).not.toHaveClass("animate-dance");
+    expect(screen.getByText("Speak2Eat")).not.toHaveClass("motion-safe:animate-bob");
+  });
+
+  it("animates the aria-hidden SVG and wordmark when animated is true", () => {
+    const { container } = render(<BrandMark animated />);
+    const svg = container.querySelector("svg");
+    const wordmark = screen.getByText("Speak2Eat");
+
+    expect(svg).toBeInTheDocument();
+    expect(svg).toHaveAttribute("aria-hidden", "true");
+    expect(svg).toHaveClass("motion-safe:animate-dance", "origin-bottom");
+
+    expect(wordmark).not.toHaveClass("motion-safe:animate-dance");
+    expect(wordmark).not.toHaveClass("animate-dance");
+    expect(wordmark).toHaveClass("motion-safe:animate-bob");
+  });
+});
+
+describe("ToastProvider", () => {
+  it("shows and dismisses a toast notification", async () => {
+    const user = userEvent.setup();
+    function Trigger() {
+      const { showToast } = useToast();
+      return (
+        <button type="button" onClick={() => showToast("Order confirmed.")}>
+          Notify
+        </button>
+      );
+    }
+
+    render(
+      <ToastProvider>
+        <Trigger />
+      </ToastProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Notify" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Order confirmed.");
+
+    await user.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 });

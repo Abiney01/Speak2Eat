@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App.tsx";
 import { RequireAuth } from "./components/RequireAuth.tsx";
+import { ToastProvider } from "./components/ui";
 
 const queryClient = new QueryClient();
 
@@ -19,15 +20,17 @@ const isKitRoute =
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      {isKitRoute && KitPage ? (
-        <Suspense fallback={null}>
-          <KitPage />
-        </Suspense>
-      ) : (
-        <RequireAuth>
-          <App />
-        </RequireAuth>
-      )}
+      <ToastProvider>
+        {isKitRoute && KitPage ? (
+          <Suspense fallback={null}>
+            <KitPage />
+          </Suspense>
+        ) : (
+          <RequireAuth>
+            <App />
+          </RequireAuth>
+        )}
+      </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,
 );

@@ -13,6 +13,7 @@ import {
   Skeleton,
   Tabs,
   TextInput,
+  useToast,
 } from "../components/ui";
 import { usePreferences, useUpdatePreferences } from "../hooks/usePreferences";
 
@@ -49,6 +50,7 @@ export function ProfilePage({
   onBack,
   onNavigateHistory,
 }: ProfilePageProps) {
+  const { showToast } = useToast();
   const { data: prefs, isLoading, isError, refetch } = usePreferences();
   const updatePrefsMutation = useUpdatePreferences();
 
@@ -143,6 +145,7 @@ export function ProfilePage({
         dislikes: activeDislikes,
       });
       setSaveMessage("Preferences saved");
+      showToast("Preferences saved.");
     } catch (err) {
       setSaveError(
         err instanceof Error ? err.message : "Unable to save preferences.",
@@ -169,6 +172,7 @@ export function ProfilePage({
       setDislikes([]);
       setFavourites([]);
       setSaveMessage("Preferences saved");
+      showToast("Taste data cleared.");
     } catch (err) {
       setSaveError(
         err instanceof Error ? err.message : "Unable to delete taste data.",
