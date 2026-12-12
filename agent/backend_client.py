@@ -11,7 +11,15 @@ import httpx
 
 from env import _warn_once
 from limits import AgentLimitsConfig, get_shared_http_client
-from memory import StructuredMemory, format_memory_for_prompt
+from memory import ALLOWED_CUISINES, StructuredMemory, format_memory_for_prompt
+from recommender import (
+    ALLOWED_MOOD_TAGS,
+    FavoriteDishRef,
+    FavoriteRestaurantRef,
+    MoodDishRef,
+    TasteProfile,
+)
+from untrusted import sanitize_untrusted_text, wrap_untrusted_text
 
 logger = logging.getLogger("speak2eat.agent")
 
@@ -78,6 +86,7 @@ def build_order_persist_payload(
     user_id: int,
     idempotency_key: str,
     gate_result: Any,
+    mood_tag: str | None = None,
 ) -> dict[str, Any] | None:
     """Build a verified POST /api/internal/orders payload from OrderResult and placed_cart.
 
@@ -154,7 +163,7 @@ def build_order_persist_payload(
     if items_sum + fees_raw != total_raw:
         return None
 
-    return {
+    payload: dict[str, Any] = {
         "user_id": user_id,
         "provider": provider_raw.upper(),
         "provider_order_ref": order_ref,
@@ -167,6 +176,16 @@ def build_order_persist_payload(
         "placed_at": placed_at_iso,
         "items": items,
     }
+    if isinstance(mood_tag, str) and mood_tag.strip().lower() in {
+        "comfort",
+        "light",
+        "spicy_craving",
+        "celebrate",
+        "quick",
+        "healthy",
+    }:
+        payload["mood_tag"] = mood_tag.strip().upper()
+    return payload
 
 
 async def _persist_placed_order(
@@ -175,7 +194,9 @@ async def _persist_placed_order(
     ordering_mode: str,
     idempotency_key: str,
     gate_result: Any,
+    mood_tag: str | None = None,
     http_client: httpx.AsyncClient | None = None,
+    out_order_id: list[int] | None = None,
 ) -> bool:
     """Persist a simulated order to POST /api/internal/orders (never logs secrets or PII)."""
     if ordering_mode != "simulated":
@@ -197,6 +218,7 @@ async def _persist_placed_order(
         user_id=numeric_user_id,
         idempotency_key=idempotency_key,
         gate_result=gate_result,
+        mood_tag=mood_tag,
     )
     order_ref = getattr(gate_result, "order_ref", None)
     if payload is None:
@@ -223,6 +245,14 @@ async def _persist_placed_order(
             return False
 
         if resp.status_code in (200, 201):
+            if out_order_id is not None:
+                try:
+                    body = resp.json()
+                    oid = body.get("id") if isinstance(body, dict) else None
+                    if isinstance(oid, int) and not isinstance(oid, bool) and oid > 0:
+                        out_order_id.append(oid)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Order response id parse skipped: %s", type(exc).__name__)
             return True
         if resp.status_code == 409:
             logger.warning("Order persist conflict status=409 order_ref=%s", order_ref)
@@ -244,6 +274,242 @@ async def _persist_placed_order(
         )
         return False
     return False
+
+
+async def derive_post_order_favorites(
+    *,
+    user_id: str,
+    order_id: int,
+    http_client: httpx.AsyncClient | None = None,
+) -> bool:
+    """Update favorite dish counts from a verified persisted order (one background call, no free text)."""
+    numeric_user_id = parse_numeric_user_id(user_id)
+    if numeric_user_id is None or isinstance(order_id, bool) or order_id <= 0:
+        return False
+    limits_cfg = AgentLimitsConfig.from_env()
+    secret = limits_cfg.agent_secret.get_secret_value()
+    if not secret:
+        return False
+    client = http_client or get_shared_http_client()
+    try:
+        resp = await client.post(
+            f"{limits_cfg.backend_url}/api/internal/favorites/from-order",
+            json={"user_id": numeric_user_id, "order_id": order_id},
+            headers={"X-Agent-Secret": secret},
+        )
+        return resp.status_code in (200, 201)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Post-order favorites update failed: %s", type(exc).__name__)
+        return False
+
+
+_ALLOWED_DIETS = frozenset({"veg", "non_veg", "eggetarian", "vegan", "jain"})
+_ALLOWED_SPICE = frozenset({"mild", "medium", "spicy", "extra_spicy"})
+_ALLOWED_ALLERGIES = frozenset(
+    {
+        "peanuts",
+        "tree_nuts",
+        "dairy",
+        "eggs",
+        "gluten",
+        "soy",
+        "shellfish",
+        "sesame",
+        "mustard",
+        "sulfites",
+    }
+)
+_MAX_BUDGET_PAISE = 5_000_000
+
+
+def _sanitize_profile_name(raw: object, *, field: str, max_length: int = 60) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned, _ = sanitize_untrusted_text(raw, field=field, max_length=max_length)
+    return cleaned
+
+
+def parse_compact_taste_profile(data: dict[str, Any]) -> TasteProfile:
+    """Parse GET /api/internal/taste-profile/{user_id} JSON into a validated TasteProfile."""
+    raw_prefs = data.get("preferences") if isinstance(data.get("preferences"), dict) else {}
+
+    raw_diet = str(raw_prefs.get("diet") or "").strip().lower()
+    diet = raw_diet if raw_diet in _ALLOWED_DIETS else None
+
+    raw_spice = str(raw_prefs.get("spice_level") or "").strip().lower()
+    spice_level = raw_spice if raw_spice in _ALLOWED_SPICE else None
+
+    cuisines = tuple(
+        c
+        for c in (str(x).strip().lower() for x in (raw_prefs.get("cuisines") or []))
+        if c in ALLOWED_CUISINES
+    )[:5]
+    allergies = tuple(
+        a
+        for a in (str(x).strip().lower() for x in (raw_prefs.get("allergies") or []))
+        if a in _ALLOWED_ALLERGIES
+    )[:10]
+
+    dislikes_list: list[str] = []
+    for raw_d in (raw_prefs.get("dislikes") or [])[:8]:
+        if isinstance(raw_d, str):
+            cleaned, flagged = sanitize_untrusted_text(raw_d, field="dislikes", max_length=30)
+            norm = cleaned.lower().strip()
+            if not flagged and norm and norm not in dislikes_list:
+                dislikes_list.append(norm)
+
+    b_min = raw_prefs.get("budget_min_paise")
+    b_max = raw_prefs.get("budget_max_paise")
+    budget_min = (
+        b_min
+        if isinstance(b_min, int) and not isinstance(b_min, bool) and 0 <= b_min <= _MAX_BUDGET_PAISE
+        else None
+    )
+    budget_max = (
+        b_max
+        if isinstance(b_max, int) and not isinstance(b_max, bool) and 0 <= b_max <= _MAX_BUDGET_PAISE
+        else None
+    )
+
+    fav_restaurants: list[FavoriteRestaurantRef] = []
+    for r in (data.get("favorite_restaurants") or [])[:5]:
+        if not isinstance(r, dict):
+            continue
+        rid = str(r.get("restaurant_id") or "").strip()
+        name = _sanitize_profile_name(r.get("name"), field="restaurant_name")
+        if rid and name:
+            fav_restaurants.append(
+                FavoriteRestaurantRef(
+                    provider=str(r.get("provider") or "SWIGGY").upper(),
+                    restaurant_id=rid,
+                    name=name,
+                )
+            )
+
+    fav_dishes: list[FavoriteDishRef] = []
+    for d in (data.get("favorite_dishes") or [])[:5]:
+        if not isinstance(d, dict):
+            continue
+        iid = str(d.get("item_id") or "").strip()
+        rid = str(d.get("restaurant_id") or "").strip()
+        name = _sanitize_profile_name(d.get("name"), field="dish_name")
+        if iid and name:
+            price = d.get("price_paise")
+            count = d.get("order_count")
+            fav_dishes.append(
+                FavoriteDishRef(
+                    provider=str(d.get("provider") or "SWIGGY").upper(),
+                    restaurant_id=rid,
+                    item_id=iid,
+                    name=name,
+                    price_paise=price if isinstance(price, int) and price >= 0 else 0,
+                    order_count=count if isinstance(count, int) and count >= 0 else 0,
+                    last_ordered_at=str(d.get("last_ordered_at")) if d.get("last_ordered_at") else None,
+                )
+            )
+
+    mood_dishes: list[MoodDishRef] = []
+    for m in (data.get("mood_dishes") or [])[:5]:
+        if not isinstance(m, dict):
+            continue
+        iid = str(m.get("item_id") or "").strip()
+        rid = str(m.get("restaurant_id") or "").strip()
+        name = _sanitize_profile_name(m.get("name"), field="dish_name")
+        mood_tag = str(m.get("mood_tag") or "").strip().lower()
+        if iid and name and mood_tag in ALLOWED_MOOD_TAGS:
+            count = m.get("order_count")
+            mood_dishes.append(
+                MoodDishRef(
+                    provider=str(m.get("provider") or "SWIGGY").upper(),
+                    restaurant_id=rid,
+                    item_id=iid,
+                    name=name,
+                    mood_tag=mood_tag,
+                    order_count=count if isinstance(count, int) and count >= 1 else 1,
+                )
+            )
+
+    raw_uid = data.get("user_id")
+    uid = raw_uid if isinstance(raw_uid, int) and not isinstance(raw_uid, bool) else None
+    return TasteProfile(
+        user_id=uid,
+        cuisines=cuisines,
+        spice_level=spice_level,
+        diet=diet,
+        allergies=allergies,
+        budget_min_paise=budget_min,
+        budget_max_paise=budget_max,
+        dislikes=tuple(dislikes_list),
+        favorite_restaurants=tuple(fav_restaurants),
+        favorite_dishes=tuple(fav_dishes),
+        mood_dishes=tuple(mood_dishes),
+    )
+
+
+def format_taste_profile_for_prompt(profile: TasteProfile) -> str:
+    """Render a compact typed TasteProfile block wrapped with wrap_untrusted_text."""
+    parts: list[str] = []
+    if profile.diet:
+        parts.append(f"diet={profile.diet}")
+    if profile.spice_level:
+        parts.append(f"spice={profile.spice_level}")
+    if profile.allergies:
+        parts.append(f"allergies={', '.join(profile.allergies)}")
+    if profile.budget_min_paise is not None or profile.budget_max_paise is not None:
+        lo = profile.budget_min_paise // 100 if profile.budget_min_paise is not None else 0
+        hi = str(profile.budget_max_paise // 100) if profile.budget_max_paise is not None else "any"
+        parts.append(f"budget_inr={lo}-{hi}")
+    if profile.cuisines:
+        parts.append(f"cuisines={', '.join(profile.cuisines)}")
+    if profile.dislikes:
+        parts.append(f"dislikes={', '.join(profile.dislikes)}")
+    if profile.favorite_restaurants:
+        rests = ", ".join(f"{r.name} [{r.restaurant_id}]" for r in profile.favorite_restaurants)
+        parts.append(f"fav_restaurants={rests}")
+    if profile.favorite_dishes:
+        dishes = ", ".join(
+            f"{d.name} [{d.item_id}] (x{d.order_count})" for d in profile.favorite_dishes
+        )
+        parts.append(f"fav_dishes={dishes}")
+    if profile.mood_dishes:
+        moods = ", ".join(
+            f"{m.mood_tag}:{m.name} (x{m.order_count})" for m in profile.mood_dishes
+        )
+        parts.append(f"mood_links={moods}")
+    if not parts:
+        return ""
+    return wrap_untrusted_text("; ".join(parts), field="taste_profile", max_length=900)
+
+
+async def load_taste_profile_for_session(
+    user_id: str,
+    limits_config: AgentLimitsConfig,
+    *,
+    http_client: httpx.AsyncClient | None = None,
+) -> tuple[TasteProfile, str | None]:
+    """Fetch compact taste profile at session start (cached for session only, never cart)."""
+    numeric_user_id = parse_numeric_user_id(user_id)
+    if numeric_user_id is None:
+        return TasteProfile(), None
+    secret = limits_config.agent_secret.get_secret_value()
+    if not secret:
+        return TasteProfile(), None
+    try:
+        client = http_client or get_shared_http_client()
+        resp = await client.get(
+            f"{limits_config.backend_url}/api/internal/taste-profile/{numeric_user_id}",
+            headers={"X-Agent-Secret": secret},
+        )
+        if resp.status_code != 200:
+            return TasteProfile(), None
+        data = resp.json()
+    except Exception:  # noqa: BLE001
+        return TasteProfile(), None
+    if not isinstance(data, dict):
+        return TasteProfile(), None
+    profile = parse_compact_taste_profile(data)
+    prompt_block = format_taste_profile_for_prompt(profile)
+    return profile, (prompt_block or None)
 
 
 async def _load_user_preferences_context(

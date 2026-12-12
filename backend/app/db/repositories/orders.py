@@ -53,6 +53,7 @@ class OrderRecord:
     restaurant_id: str
     restaurant_name: str
     placed_at: datetime
+    mood_tags: list[str] = field(default_factory=list)
     items: list[OrderItemRecord] = field(default_factory=list)
 
 
@@ -104,8 +105,13 @@ class OrderRepository(Protocol):
         restaurant_name: str,
         items: list[tuple[str, str, int, int]],
         placed_at: datetime | None = None,
+        mood_tags: list[str] | None = None,
     ) -> OrderRecord:
         """Create an order with items (item_id, name, quantity, price_paise)."""
+        ...
+
+    async def clear_mood_tags_by_user(self, user_id: int) -> None:
+        """Clear mood_tags on all orders for user_id without deleting orders."""
         ...
 
     async def delete_by_user(self, user_id: int) -> None:
@@ -126,6 +132,8 @@ def _to_order_record(row: object) -> OrderRecord:
         )
         for item in raw_items
     ]
+    raw_mood_tags = getattr(row, "moodTags", None) or []
+    mood_tags = [_enum_str(tag).lower() for tag in raw_mood_tags]
     return OrderRecord(
         id=row.id,  # type: ignore[attr-defined]
         user_id=row.userId,  # type: ignore[attr-defined]
@@ -137,6 +145,7 @@ def _to_order_record(row: object) -> OrderRecord:
         restaurant_id=row.restaurantId,  # type: ignore[attr-defined]
         restaurant_name=row.restaurantName,  # type: ignore[attr-defined]
         placed_at=row.placedAt,  # type: ignore[attr-defined]
+        mood_tags=mood_tags,
         items=items,
     )
 
@@ -219,8 +228,10 @@ class PrismaOrderRepository:
         restaurant_name: str,
         items: list[tuple[str, str, int, int]],
         placed_at: datetime | None = None,
+        mood_tags: list[str] | None = None,
     ) -> OrderRecord:
         await ensure_db_connected()
+        normalized_tags = [tag.upper() for tag in mood_tags] if mood_tags else []
         try:
             async with db.tx() as tx:
                 row = await tx.order.create(
@@ -233,6 +244,7 @@ class PrismaOrderRepository:
                         "totalPaise": total_paise,
                         "restaurantId": restaurant_id,
                         "restaurantName": restaurant_name,
+                        **({"moodTags": normalized_tags} if normalized_tags else {}),
                         **({"placedAt": placed_at} if placed_at is not None else {}),
                         "items": {
                             "create": [
@@ -253,6 +265,13 @@ class PrismaOrderRepository:
         except ForeignKeyViolationError as exc:
             raise InvalidOrderUserError from exc
         return _to_order_record(row)
+
+    async def clear_mood_tags_by_user(self, user_id: int) -> None:
+        await ensure_db_connected()
+        await db.order.update_many(
+            where={"userId": user_id},
+            data={"moodTags": []},
+        )
 
     async def delete_by_user(self, user_id: int) -> None:
         await ensure_db_connected()
@@ -331,6 +350,7 @@ class InMemoryOrderRepository:
         restaurant_name: str,
         items: list[tuple[str, str, int, int]],
         placed_at: datetime | None = None,
+        mood_tags: list[str] | None = None,
     ) -> OrderRecord:
         if await self.get_by_idempotency_key(user_id, idempotency_key) is not None:
             raise DuplicateIdempotencyKeyError
@@ -361,10 +381,16 @@ class InMemoryOrderRepository:
             restaurant_id=restaurant_id,
             restaurant_name=restaurant_name,
             placed_at=placed_at or datetime.now(UTC),
+            mood_tags=[tag.lower() for tag in mood_tags] if mood_tags else [],
             items=item_records,
         )
         self._orders[oid] = rec
         return rec
+
+    async def clear_mood_tags_by_user(self, user_id: int) -> None:
+        for order in self._orders.values():
+            if order.user_id == user_id:
+                order.mood_tags = []
 
     async def delete_by_user(self, user_id: int) -> None:
         to_delete = [oid for oid, o in self._orders.items() if o.user_id == user_id]

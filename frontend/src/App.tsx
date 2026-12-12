@@ -24,6 +24,7 @@ import {
 import { CheckoutPage } from "./pages/CheckoutPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { OperatorPage } from "./pages/OperatorPage";
+import { ProfilePage } from "./pages/ProfilePage";
 
 function HomeSessionView({
   onSwitchOperator,
@@ -55,7 +56,7 @@ function HomeSessionView({
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const navigate = useCallback((to: "/" | "/checkout" | "/history") => {
+  const navigate = useCallback((to: "/" | "/checkout" | "/history" | "/profile") => {
     if (window.location.pathname !== to) {
       window.history.pushState({}, "", to);
     }
@@ -98,6 +99,7 @@ function HomeSessionView({
         <UserMenu
           displayName={profile?.name ?? user.email}
           email={user.email}
+          onProfile={() => navigate("/profile")}
           onHistory={() => navigate("/history")}
           onSwitchOperator={onSwitchOperator}
           onLogout={() => void handleLogout()}
@@ -112,6 +114,15 @@ function HomeSessionView({
   if (pathname === "/history") {
     return (
       <HistoryPage
+        headerRight={headerRight}
+        onBackToVoice={() => navigate("/")}
+      />
+    );
+  }
+
+  if (pathname === "/profile") {
+    return (
+      <ProfilePage
         headerRight={headerRight}
         onBackToVoice={() => navigate("/")}
       />

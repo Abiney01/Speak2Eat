@@ -3,7 +3,7 @@
 import inspect
 import logging
 import ssl
-from collections.abc import AsyncIterable, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -12,9 +12,11 @@ from livekit import rtc
 from livekit.agents import (
     Agent,
     AgentSession,
+    FlushSentinel,
     ModelSettings,
     TurnHandlingOptions,
     function_tool,
+    llm,
     tokenize,
     tts,
 )
@@ -31,11 +33,15 @@ from gate import (
 from guard import verify_spoken_reply
 from limits import AgentLimitsConfig
 from memory import StructuredMemory
+from recommender import TasteProfile
 from settings import get_agent_settings
 from tools import FoodProvider, MockFoodProvider, ToolDispatcher
 
 logger = logging.getLogger("speak2eat.agent")
 _WORKER_SSL_CONTEXT = ssl.create_default_context()
+FALLBACK_ERROR_LINE = (
+    "Sorry, I ran into a snag processing that. Could you please try again?"
+)
 
 INITIAL_DISH_KEYWORDS = [
     "paneer",
@@ -63,13 +69,29 @@ class Speak2EatAgent(Agent):
         cart: dict[str, Any] | None = None,
         provider: FoodProvider | None = None,
         checkout_state: CheckoutState | None = None,
+        taste_profile: TasteProfile | None = None,
         on_cart_changed: Callable[[dict[str, Any], str], Awaitable[None] | None] | None = None,
         on_checkout_requested: Callable[[ConfirmToken, str], Awaitable[None] | None] | None = None,
+        on_mood_selected: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(instructions=instructions)
         self._provider: FoodProvider = provider or MockFoodProvider()
         self._checkout_state = checkout_state or CheckoutState(user_id="", session_id="")
-        self._dispatcher = ToolDispatcher(self._provider, self._checkout_state)
+        self._session_mood_tag: str | None = None
+        self._on_mood_selected = on_mood_selected
+
+        def _handle_mood(mood: str) -> None:
+            self._session_mood_tag = mood
+            if self._on_mood_selected is not None:
+                self._on_mood_selected(mood)
+
+        self._dispatcher = ToolDispatcher(
+            self._provider,
+            self._checkout_state,
+            taste_profile=taste_profile,
+            on_save_preference=self._persist_single_preference,
+            on_mood_selected=_handle_mood,
+        )
         self._on_cart_changed = on_cart_changed
         self._on_checkout_requested = on_checkout_requested
         self._fetched_cart: dict[str, Any] = (
@@ -131,6 +153,9 @@ class Speak2EatAgent(Agent):
         except (TypeError, ValueError, KeyError) as exc:
             first_line = str(exc).splitlines()[0].strip() if str(exc) else type(exc).__name__
             return f"Tool error: {first_line}"
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Tool %s failed: %s", tool_name, type(exc).__name__)
+            return "Tool error: I couldn't complete that right now. Please try again."
         if cart_mutated or mark_heard:
             await self._sync_cart_from_provider(mark_heard=mark_heard)
         if publish_checkout and self._on_checkout_requested is not None:
@@ -185,6 +210,70 @@ class Speak2EatAgent(Agent):
         return await self._call_tool(
             "request_checkout", {}, mark_heard=True, publish_checkout=True
         )
+
+    @function_tool
+    async def get_recommendations(self, mood: str | None = None) -> str:
+        """Recommend up to two dishes from the menu using saved preferences, history, and optional mood.
+
+        For mood, map what the user says to one of: comfort, light, spicy_craving, celebrate, quick, healthy.
+        """
+        return await self._call_tool("get_recommendations", {"mood": mood})
+
+    @function_tool
+    async def save_favorite(self, kind: str, id: str) -> str:
+        """Save a dish or restaurant as a favorite using its exact id from the last fetched menu or order.
+
+        kind must be 'dish' or 'restaurant'.
+        """
+        return await self._call_tool("save_favorite", {"kind": kind, "id": id})
+
+    @function_tool
+    async def set_preference(
+        self,
+        field: str,
+        value: str,
+        confirmed: bool = False,
+    ) -> str:
+        """Update one user preference field after reading it back and getting user confirmation.
+
+        field must be one of: diet, spice_level, allergies, cuisines, budget_max_inr, dislikes.
+        Call with confirmed=False first to get the read-back prompt, then confirmed=True after the user agrees.
+        """
+        return await self._call_tool(
+            "set_preference",
+            {"field": field, "value": value, "confirmed": confirmed},
+        )
+
+    async def _persist_single_preference(self, field: str, value: str) -> bool:
+        """Persist a validated preference field to the internal backend endpoint."""
+        numeric_user_id = parse_numeric_user_id(self._checkout_state.user_id)
+        if numeric_user_id is None:
+            return True
+        payload: dict[str, Any]
+        if field in {"diet", "spice_level"}:
+            payload = {field: value}
+        elif field in {"allergies", "cuisines", "dislikes"}:
+            payload = {field: [p.strip() for p in value.split(",") if p.strip()]}
+        elif field == "budget_max_inr":
+            payload = {"budget_max_paise": int(value) * 100}
+        else:
+            return False
+
+        limits_cfg = AgentLimitsConfig.from_env()
+        secret = limits_cfg.agent_secret.get_secret_value()
+        if not secret:
+            return False
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.put(
+                    f"{limits_cfg.backend_url}/api/internal/preferences/{numeric_user_id}",
+                    json=payload,
+                    headers={"X-Agent-Secret": secret},
+                )
+                return resp.status_code < 400
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Preference save request failed: %s", type(exc).__name__)
+            return False
 
     @function_tool
     async def save_preferences(
@@ -245,6 +334,34 @@ class Speak2EatAgent(Agent):
         """Verify reply text against the latest fetched cart."""
         return verify_spoken_reply(reply_text, self._fetched_cart)
 
+    async def llm_node(
+        self,
+        chat_ctx: llm.ChatContext,
+        tools: list[llm.Tool],
+        model_settings: ModelSettings,
+    ) -> AsyncGenerator[llm.ChatChunk | str | FlushSentinel, None]:
+        """Wrap default LLM node so errors or empty output yield a calm spoken fallback."""
+        saw_content = False
+        try:
+            async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+                if isinstance(chunk, str) and chunk.strip() or (
+                    isinstance(chunk, llm.ChatChunk)
+                    and chunk.delta is not None
+                    and (
+                        (chunk.delta.content and chunk.delta.content.strip())
+                        or chunk.delta.tool_calls
+                    )
+                ):
+                    saw_content = True
+                yield chunk
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("LLM node failed: %s", type(exc).__name__)
+            if not saw_content:
+                yield FALLBACK_ERROR_LINE
+                return
+        if not saw_content:
+            yield FALLBACK_ERROR_LINE
+
     async def tts_node(
         self, text: AsyncIterable[str], model_settings: ModelSettings
     ) -> AsyncIterable[rtc.AudioFrame]:
@@ -252,6 +369,8 @@ class Speak2EatAgent(Agent):
         chunks = [chunk async for chunk in text]
         full_text = "".join(chunks)
         verified = self.verify_reply(full_text) if full_text.strip() else full_text
+        if full_text.strip() and not verified.strip():
+            verified = FALLBACK_ERROR_LINE
 
         async def _verified_stream() -> AsyncIterable[str]:
             if verified:

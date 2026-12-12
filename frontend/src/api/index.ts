@@ -35,3 +35,19 @@ export {
   type OrderListResponse,
   type OrderRecord,
 } from "./orders";
+export {
+  deleteFavoriteDish,
+  deleteFavoriteRestaurant,
+  deleteTasteData,
+  fetchFavoriteDishes,
+  fetchFavoriteRestaurants,
+  fetchPreferences,
+  updatePreferences,
+  type AllergyType,
+  type DietType,
+  type FavoriteDish,
+  type FavoriteRestaurant,
+  type PreferenceData,
+  type PreferenceUpdatePayload,
+  type SpiceLevel,
+} from "./preferences";

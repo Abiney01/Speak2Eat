@@ -7,7 +7,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from backend_client import ORDER_PERSIST_FAILED_SPEECH, _persist_placed_order
+from backend_client import (
+    ORDER_PERSIST_FAILED_SPEECH,
+    _persist_placed_order,
+    derive_post_order_favorites,
+)
 from gate import CheckoutState, render_cart_summary
 from gate import place_order as gate_place_order
 from publishing import (
@@ -28,7 +32,9 @@ class SessionPersistState:
     """Per-session order persistence deduplication state (outside gate.py)."""
 
     persisted_keys: set[str] = field(default_factory=set)
+    memory_updated_keys: set[str] = field(default_factory=set)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    mood_tag: str | None = None
 
 
 def _parse_dispatch_metadata(raw: str) -> tuple[str, str, str]:
@@ -155,6 +161,7 @@ async def handle_user_data_packet(
             return "cart_changed"
 
         history_saved: bool | None = None
+        persisted_order_ids: list[int] = []
         if (
             gate_result.status == "placed"
             and ordering_mode == "simulated"
@@ -170,6 +177,8 @@ async def handle_user_data_packet(
                             ordering_mode=ordering_mode,
                             idempotency_key=idem_key,
                             gate_result=gate_result,
+                            mood_tag=persist_state.mood_tag,
+                            out_order_id=persisted_order_ids,
                         )
                     except Exception as exc:  # noqa: BLE001
                         logger.warning(
@@ -180,6 +189,14 @@ async def handle_user_data_packet(
                         history_saved = False
                     if history_saved:
                         persist_state.persisted_keys.add(idem_key)
+                        if persisted_order_ids and idem_key not in persist_state.memory_updated_keys:
+                            persist_state.memory_updated_keys.add(idem_key)
+                            asyncio.create_task(
+                                derive_post_order_favorites(
+                                    user_id=checkout_state.user_id,
+                                    order_id=persisted_order_ids[0],
+                                )
+                            )
 
         await publisher.publish_order_result(
             status=gate_result.status,
