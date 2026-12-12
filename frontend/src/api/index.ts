@@ -33,3 +33,9 @@ export {
   type OrderListResponse,
   type OrderRecord,
 } from "./orders";
+export {
+  fetchPreferences,
+  updatePreferences,
+  type PreferenceRecord,
+  type PreferenceUpdatePayload,
+} from "./preferences";

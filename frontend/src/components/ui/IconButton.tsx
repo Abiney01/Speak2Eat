@@ -14,9 +14,9 @@ export interface IconButtonProps
 }
 
 const VARIANT_CLASSES: Record<IconButtonVariant, string> = {
-  primary: "bg-ink text-bg hover:opacity-90",
-  secondary: "bg-surface text-ink border border-line hover:bg-bg",
-  ghost: "bg-transparent text-ink hover:bg-line/40",
+  primary: "bg-accent text-accent-ink hover:bg-accent-hover",
+  secondary: "bg-surface text-ink border border-line-strong hover:bg-bg",
+  ghost: "bg-transparent text-ink hover:bg-tint/60",
   danger: "bg-alert-soft text-alert border border-alert hover:opacity-90",
 };
 

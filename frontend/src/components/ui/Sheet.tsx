@@ -113,7 +113,7 @@ export function Sheet({
   }
 
   const panelClasses = [
-    "relative w-full max-w-lg rounded-t-panel sm:rounded-panel bg-surface border border-line",
+    "relative w-full max-w-lg rounded-t-panel sm:rounded-panel bg-surface border border-line shadow-card",
     "px-5 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-ink",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
     className,
@@ -122,7 +122,7 @@ export function Sheet({
     .join(" ");
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+    <div className="fixed inset-0 z-[var(--z-sheet)] flex items-end sm:items-center justify-center sm:p-4">
       <div
         aria-hidden="true"
         onClick={onClose}

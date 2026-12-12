@@ -35,7 +35,9 @@ class FakeRoom {
   }
 }
 
-const BANNER_TEXT = "Practice mode: orders are simulated, nothing is sent to Swiggy.";
+const BANNER_TITLE = "Practice mode";
+const BANNER_TEXT =
+  "You're ordering in a simulated environment. No real order will be placed.";
 
 describe("PracticeBanner", () => {
   it("shows neutral sentence-case banner only when ordering_mode is simulated", () => {
@@ -56,8 +58,9 @@ describe("PracticeBanner", () => {
       room.emitRawStatus({ ordering_mode: "simulated", agent_state: "listening" }, true);
     });
     const banner = screen.getByRole("status");
+    expect(banner).toHaveTextContent(BANNER_TITLE);
     expect(banner).toHaveTextContent(BANNER_TEXT);
-    expect(banner.className).toContain("bg-surface");
+    expect(banner.className).toContain("bg-tint");
     expect(banner.className).not.toContain("bg-alert");
     expect(banner.className).not.toContain("bg-live");
 

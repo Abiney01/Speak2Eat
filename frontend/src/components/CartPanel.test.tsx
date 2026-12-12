@@ -30,7 +30,7 @@ describe("CartPanel", () => {
     expect(
       screen.getByText("Add items by voice to check out."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Checkout" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Go to checkout" })).toBeDisabled();
   });
 
   it("renders read-only items, totals via Money, and navigates to /checkout", async () => {
@@ -41,15 +41,16 @@ describe("CartPanel", () => {
 
     expect(screen.getByText("3 items")).toBeInTheDocument();
     expect(screen.getByText("Masala Dosa")).toBeInTheDocument();
-    expect(screen.getByText("×2")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByText("₹280")).toBeInTheDocument();
     expect(screen.getByText("Filter Coffee")).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
     expect(screen.getByText("₹60")).toBeInTheDocument();
     expect(screen.getByText("₹340")).toBeInTheDocument();
     expect(screen.getByText("₹30")).toBeInTheDocument();
     expect(screen.getByText("₹370")).toBeInTheDocument();
 
-    const checkoutBtn = screen.getByRole("button", { name: "Checkout" });
+    const checkoutBtn = screen.getByRole("button", { name: "Go to checkout" });
     expect(checkoutBtn).toBeEnabled();
     await user.click(checkoutBtn);
 
@@ -71,7 +72,7 @@ describe("CartPanel", () => {
     );
 
     expect(screen.getByText("1 item")).toBeInTheDocument();
-    expect(screen.getByText("×1")).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
     expect(screen.getByText("₹170")).toBeInTheDocument();
   });
 

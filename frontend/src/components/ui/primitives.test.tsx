@@ -5,11 +5,16 @@ import { describe, expect, it, vi } from "vitest";
 import {
   Banner,
   Button,
+  Chip,
   Field,
   Money,
+  QtyStepper,
+  Select,
   Sheet,
   Switch,
+  Tabs,
   TextInput,
+  ThemeToggle,
 } from "./index";
 
 describe("Money", () => {
@@ -166,5 +171,133 @@ describe("Banner", () => {
 
     expect(screen.getByRole("status")).toHaveTextContent("Practice mode");
     expect(screen.getByRole("alert")).toHaveTextContent("Cart changed");
+  });
+});
+
+describe("Tabs", () => {
+  it("supports ArrowRight, ArrowLeft, Home, and End keyboard navigation skipping disabled tabs", async () => {
+    const user = userEvent.setup();
+
+    function ControlledTabs() {
+      const [value, setValue] = useState("login");
+      return (
+        <Tabs
+          aria-label="Account sections"
+          value={value}
+          onValueChange={setValue}
+          items={[
+            { id: "login", label: "Sign in" },
+            { id: "disabled", label: "Locked", disabled: true },
+            { id: "register", label: "Create account" },
+            { id: "help", label: "Help" },
+          ]}
+        />
+      );
+    }
+
+    render(<ControlledTabs />);
+
+    const signIn = screen.getByRole("tab", { name: "Sign in" });
+    const register = screen.getByRole("tab", { name: "Create account" });
+    const help = screen.getByRole("tab", { name: "Help" });
+
+    signIn.focus();
+    expect(signIn).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{ArrowRight}");
+    expect(register).toHaveFocus();
+    expect(register).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{End}");
+    expect(help).toHaveFocus();
+    expect(help).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{Home}");
+    expect(signIn).toHaveFocus();
+    expect(signIn).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{ArrowLeft}");
+    expect(help).toHaveFocus();
+    expect(help).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("ThemeToggle", () => {
+  it("sets data-theme and persists selection to localStorage s2e.theme", async () => {
+    const user = userEvent.setup();
+    window.localStorage.removeItem("s2e.theme");
+    document.documentElement.removeAttribute("data-theme");
+
+    render(<ThemeToggle />);
+
+    const toggle = screen.getByRole("button", { name: /Switch to dark theme/i });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+
+    await user.click(toggle);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(window.localStorage.getItem("s2e.theme")).toBe("dark");
+
+    await user.click(screen.getByRole("button", { name: /Switch to light theme/i }));
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(window.localStorage.getItem("s2e.theme")).toBe("light");
+  });
+});
+
+describe("Chip", () => {
+  it("calls onRemove when the remove button is clicked", async () => {
+    const user = userEvent.setup();
+    const onRemove = vi.fn();
+
+    render(<Chip onRemove={onRemove}>No onion</Chip>);
+
+    const removeBtn = screen.getByRole("button", { name: "Remove No onion" });
+    await user.click(removeBtn);
+    expect(onRemove).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Select", () => {
+  it("associates Field label, hint, and error with the native select", () => {
+    render(
+      <Field label="Spice level" hint="Choose default spice" error="Required">
+        <Select defaultValue="medium">
+          <option value="mild">Mild</option>
+          <option value="medium">Medium</option>
+        </Select>
+      </Field>,
+    );
+
+    const select = screen.getByLabelText("Spice level");
+    expect(select).toHaveAttribute("aria-invalid", "true");
+    const describedBy = select.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    const ids = describedBy!.split(" ");
+    expect(document.getElementById(ids[0])).toHaveTextContent("Choose default spice");
+    expect(document.getElementById(ids[1])).toHaveTextContent("Required");
+  });
+});
+
+describe("QtyStepper", () => {
+  it("disables minus and plus buttons by default when read-only", () => {
+    render(<QtyStepper qty={2} itemName="Masala dosa" />);
+
+    expect(
+      screen.getByRole("button", { name: "Decrease Masala dosa quantity" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Increase Masala dosa quantity" }),
+    ).toBeDisabled();
+    expect(screen.getByText("2")).toBeInTheDocument();
+  });
+
+  it("calls onChangeQty when interactive", async () => {
+    const user = userEvent.setup();
+    const onChangeQty = vi.fn();
+    render(<QtyStepper qty={2} itemName="Masala dosa" onChangeQty={onChangeQty} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Increase Masala dosa quantity" }),
+    );
+    expect(onChangeQty).toHaveBeenCalledWith(3);
   });
 });

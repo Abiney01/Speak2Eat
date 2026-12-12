@@ -33,15 +33,15 @@ Design consequences:
 
 ## 2. Design direction: "Quiet kitchen"
 
-A light, airy, almost clinical-clean surface with a deep leaf-green ink and one warm spice accent. It should feel like a well-run restaurant pass: calm, precise, nothing decorative.
+A warm beige light background with crisp white surfaces, neutral charcoal ink, and a burnt-orange accent (or near-black surfaces with warm orange in dark mode). It should feel like a well-run restaurant pass: calm, precise, nothing decorative.
 
 - Mood: calm, precise, warm only where it matters.
 - Reference ideas that informed this (see section 14): turn-by-turn voice UIs that signal clearly whose turn it is with colour, copy and motion together; no avatar or face so attention stays on the exchange; confirmation read aloud and shown.
-- Signature element: **the Plate**, a round rim (a thali seen from above) that is the voice indicator. It replaces the generic glowing orb. See section 6.
+- Signature element: **the Plate / glowing mic disc**, a round voice indicator with soft concentric rings, `--shadow-glow` when active, and equaliser bars when listening. See section 6.
 - Spend boldness in two places only: the Plate and the Confirm control. Everything else is quiet.
 
 ### Brand separation from Swiggy
-Speak2Eat uses Swiggy's service but is not Swiggy. Do not use Swiggy orange (#FF5200 in its current brand book), its Gilroy typeface, or its logo. Swiggy's own sub-brands each take a distinct lead colour with orange as a supporting colour, which is a good reason to keep Speak2Eat visually separate. A plain text mention such as "Orders are placed through Swiggy" is fine. Check the Swiggy Builders Club terms before using any Swiggy logo.
+Speak2Eat uses Swiggy's and Zomato's services but is not either brand. Do not use Swiggy orange (#FF5200) as a general UI accent or Gilroy typeface. Swiggy and Zomato operator logos are allowed inside the operator picker only.
 
 ---
 
@@ -53,32 +53,58 @@ Put this in `frontend/src/index.css`. Semantic variables first, then expose them
 @import "tailwindcss";
 
 :root {
-  --bg: #F6F7F4;        /* Chalk: page background */
+  --bg: #F6F1E7;        /* Beige: page background */
   --surface: #FFFFFF;   /* Panels, sheets */
-  --ink: #16382B;       /* Leaf: text and primary actions */
-  --ink-soft: #4F6258;  /* Secondary text */
-  --line: #DDE3DC;      /* Hairlines, input borders */
+  --ink: #221F1B;       /* Warm charcoal text */
+  --ink-soft: #5E574E;  /* Secondary text */
+  --line: #E4DDCF;      /* Soft hairlines, dividers, panel borders */
+  --line-strong: #948A79; /* Interactive control borders */
   --live: #E3A008;      /* Turmeric: live voice state ONLY */
-  --live-ink: #16382B;  /* Text placed on --live */
-  --go: #16382B;        /* Confirm button fill */
-  --go-ink: #F6F7F4;
-  --alert: #B8361F;     /* Chilli: cart changed, errors, destructive */
-  --alert-soft: #F8E7E3;
+  --live-ink: #1F2428;  /* Text placed on --live */
+  --accent: #C2410C;    /* Burnt orange accent */
+  --accent-hover: #A8360A;
+  --accent-ink: #FFFFFF;
+  --go: #C2410C;        /* Confirm button fill */
+  --go-ink: #FFFFFF;
+  --alert: #C4262E;     /* Chilli: cart changed, errors, destructive */
+  --alert-soft: #FBE6E7;
+  --tint: #F9E1D2;      /* Soft orange tint: selected cards, info banners, badges */
+  --tint-strong: #F3CBB1;
+  --mark-bars: #1F2428;
+  --mark-u: #FFFFFF;
+  --shadow-card: 0 2px 10px -2px rgb(34 31 27 / 0.06), 0 1px 3px 0 rgb(34 31 27 / 0.04);
+  --shadow-glow: 0 0 0 8px rgb(227 160 8 / 0.14), 0 10px 28px -4px rgb(227 160 8 / 0.35);
+  --z-bar: 20;
+  --z-menu: 30;
+  --z-sheet: 40;
+  --dur-fast: 150ms;
+  --dur-base: 220ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0E1A14;
-    --surface: #15251D;
-    --ink: #EAF0E9;
-    --ink-soft: #9DB0A3;
-    --line: #25382E;
+    --bg: #0F1113;
+    --surface: #1A1D20;
+    --ink: #F3F4F5;
+    --ink-soft: #A3ABB2;
+    --line: #2C3136;
+    --line-strong: #6B747C;
     --live: #F0B429;
-    --live-ink: #0E1A14;
-    --go: #8FD5AE;
-    --go-ink: #0E1A14;
-    --alert: #F08A75;
-    --alert-soft: #2E1C17;
+    --live-ink: #0F1113;
+    --accent: #F2793A;
+    --accent-hover: #FF8D52;
+    --accent-ink: #0F1113;
+    --go: #F2793A;
+    --go-ink: #0F1113;
+    --alert: #FF7B7F;
+    --alert-soft: #2E1618;
+    --tint: #2A1A12;
+    --tint-strong: #3A2417;
+    --mark-bars: #1F2428;
+    --mark-u: #FFFFFF;
+    --shadow-card: 0 4px 14px -2px rgb(0 0 0 / 0.35), 0 1px 3px 0 rgb(0 0 0 / 0.25);
+    --shadow-glow: 0 0 0 8px rgb(240 180 41 / 0.18), 0 10px 28px -4px rgb(240 180 41 / 0.32);
   }
 }
 
@@ -88,12 +114,22 @@ Put this in `frontend/src/index.css`. Semantic variables first, then expose them
   --color-ink: var(--ink);
   --color-ink-soft: var(--ink-soft);
   --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-live: var(--live);
   --color-live-ink: var(--live-ink);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
   --color-go: var(--go);
   --color-go-ink: var(--go-ink);
   --color-alert: var(--alert);
   --color-alert-soft: var(--alert-soft);
+  --color-tint: var(--tint);
+  --color-tint-strong: var(--tint-strong);
+  --color-mark-bars: var(--mark-bars);
+  --color-mark-u: var(--mark-u);
+  --shadow-card: var(--shadow-card);
+  --shadow-glow: var(--shadow-glow);
 
   --font-sans: "Bricolage Grotesque", "Noto Sans", ui-sans-serif, system-ui, sans-serif;
 
@@ -108,8 +144,10 @@ html { background: var(--bg); color: var(--ink); font-family: var(--font-sans); 
 Colour rules:
 - **Turmeric (`--live`) is for the live voice state and the active-turn indicator only.** Never use it as a general accent, link colour, or text colour on a light background.
 - **Chilli (`--alert`) is for things that need attention: cart changed, errors, ordering disabled.** Never decorative.
-- Leaf (`--ink`/`--go`) carries text, borders of focus, and the Confirm action.
-- No gradients as decoration. No tinted-shadow glow. No pure `#000`.
+- Burnt orange (`--accent`/`--go`) is for primary actions, active states, and Confirm only — never for errors or live voice.
+- Two-token line rule: `--line` is for decorative hairlines, dividers, `Panel` borders, `TopBar`, and `EmptyState`; `--line-strong` is for interactive control borders (`TextInput`, `Select`, unselected `Chip`, `Switch` off-state, secondary `Button`). `Skeleton` uses `--tint-strong`.
+- Text-on-tint rule: text on `--tint` or `--tint-strong` is `--ink` (or `--accent-hover` if it must be orange); never `--accent` text on a tint.
+- Pages sit on a plain flat `var(--bg)` with no decorative gradients, illustrations, or leaf art. Use `--shadow-glow` for the active mic disc only.
 - Before shipping any new colour pairing, run a contrast check. Body text 4.5:1 minimum, large text and UI boundaries 3:1.
 
 ---
@@ -144,7 +182,7 @@ Rules:
 - Use whitespace instead of borders to group. Use a hairline (`border-line`) only where it carries meaning, for example separating line items from the total.
 - Not everything is a card. Panels (cart, gate sheet) are surfaces; lists and transcript are plain text on the page background.
 - Radius is a hierarchy, not one value: field 10px, panel 20px, pill 999px. Do not apply one radius to everything.
-- Shadows: almost none. Use one soft elevation only for the gate sheet, so it reads as sitting above the page.
+- Shadows: use `--shadow-card` (`shadow-card`) for cards, panels, and sheets.
 
 ### Main screen (the session)
 
@@ -183,7 +221,7 @@ Left column about 55%, cart column about 45%. The cart column is empty-state fri
 
 ## 6. The Plate (voice indicator)
 
-A circle outline (the rim of a plate seen from above) with a smaller inner circle. SVG or a single `<div>` with border-radius 999px. Size: 168px on mobile, 224px on desktop. 2px rim in `--ink` at rest.
+A glowing golden mic disc with soft concentric rings and equaliser bars when listening (`--live` and `--shadow-glow` when active). Size: 168px on mobile, 224px on desktop.
 
 Turn signalling must combine **colour, copy and motion** so the user never wonders whose turn it is. Always show the state as text under the Plate; never rely on colour alone.
 
@@ -218,7 +256,7 @@ Details:
 - Source of truth is the backend cart. Show a quiet skeleton ("Updating cart") between a voice change and the re-fetched cart. Never edit the cart locally.
 - Each line: dish name, quantity, price (tabular numbers). Total on its own line, slightly larger. Payment method on the line below.
 - No quantity steppers unless they send a command through the agent and wait for the re-fetched cart.
-- Empty state: "Your cart is empty. Say what you feel like eating." Plain text, no illustration.
+- Empty state: "Your cart is empty. Say what you feel like eating." Plain text only.
 
 **Confirmation gate (bottom sheet on mobile, cart panel footer on desktop)**
 Sequence the UI must support:
@@ -230,7 +268,7 @@ Sequence the UI must support:
 
 Move keyboard focus into the sheet when it opens and return it to the mic button when it closes. Trap focus while open.
 
-**Practice-mode banner (`ORDERING_MODE=simulated`)**: a slim bar at the top of the session in neutral tokens (`bg-surface`, `text-ink`, `border-line`): "Practice mode: orders are simulated, nothing is sent to Swiggy." Derived from `s2e.status` `ordering_mode === "simulated"` only. Remove nothing else when it shows; the full flow stays usable.
+**Practice-mode banner (`ORDERING_MODE=simulated`)**: a slim bar at the top of the session in tint tokens (`bg-tint`, `text-ink`, `border-tint-strong`) with a flask icon and title `"Practice mode"`: "You're ordering in a simulated environment. No real order will be placed." Derived from `s2e.status` `ordering_mode === "simulated"` only. Remove nothing else when it shows; the full flow stays usable.
 
 **Transcript**
 - Plain text on the page background. User lines right-aligned or marked "You", agent lines left-aligned or marked "Speak2Eat". Pick one convention and keep it.
@@ -265,7 +303,7 @@ Voice of the product: plain, warm, short. Sentence case. Active verbs. Name thin
 | Slow tool call | "Checking the menu" (label), agent speaks a short holding line |
 | Rate limited (429) | "Swiggy is busy. Trying again in a few seconds." Only when it is a per-minute limit |
 | Cart changed | "Your cart changed since I last read it out. Listen again, then confirm." |
-| Ordering simulated | "Practice mode: orders are simulated, nothing is sent to Swiggy." |
+| Ordering simulated | "You're ordering in a simulated environment. No real order will be placed." |
 | Order failed | "The order did not go through. Nothing was charged. Check your cart and try again." Only say "Nothing was charged" if that is verified for the failure type. |
 | Empty history | "No orders yet. Your first one will show up here." |
 | Connection lost | "Connection lost. Reconnecting." then "Back online." |
@@ -331,13 +369,12 @@ Voice of the product: plain, warm, short. Sentence case. Active verbs. Name thin
 
 ## 13. Avoid list (common generic-design tells)
 
-- Warm cream background with a terracotta or clay accent. That is the default look of generated pages and it also sits too close to Swiggy's orange and "salt" tint.
+- Never use Swiggy orange (`#FF5200`), Gilroy, or the Swiggy logo outside the operator picker (Speak2Eat intentionally uses a beige light background `#F6F1E7` with a burnt-orange accent `#C2410C`).
 - Near-black background with one acid-green or neon accent.
-- A glowing gradient orb or sparkle icon for the AI. Use the Plate.
-- Identical rounded cards with the same grey shadow for every block.
+- Sparkle icons for the AI.
 - All-caps tracked eyebrow labels, spaced em-dash labels, middle-dot meta strings, arrows appended to button text.
 - Numbered 01 / 02 / 03 markers where the content is not a sequence.
-- Emoji as food illustration; stock photos of food; decorative blobs.
+- Emoji as food art; stock photos of food; decorative blobs or leaf art.
 - Fade-and-slide entrance on every section; hover lift on every card.
 - Modals for non-critical messages; toasts for blocking errors.
 - Any colour, copy or motion that makes the cart look final before the gate has passed.
@@ -349,6 +386,6 @@ Voice of the product: plain, warm, short. Sentence case. Active verbs. Name thin
 Short notes on what shaped these choices, so later edits keep the intent:
 - Turn-by-turn voice UIs work best with no face or avatar; clear turn signalling combines colour, copy and motion; show progress so users know where they are. Source: "8 voice AI UX patterns" (uxdesign.cc).
 - Voice-only users cannot scroll back, so important details are repeated in the next turn and are best also shown or sent as text. Same source. This is why the cart and total are always on screen.
-- Swiggy's current brand guidance leads with orange and a light warm "salt" tint, uses the Gilroy typeface, and gives each sub-brand (Dineout, Instamart, Scenes) its own lead colour. Source: Swiggy brand guidelines PDFs on swiggy.com. This is why Speak2Eat avoids orange, cream and Gilroy.
-- Premium AI-assistant concepts on design showcase sites lean heavily on glowing spheres and dark gradients, which is the cliche to avoid. That is the reason for the Plate.
+- Swiggy's current brand guidance leads with `#FF5200` orange and uses the Gilroy typeface. Speak2Eat deliberately uses a darker burnt orange (`#C2410C` / `#F2793A`) with neutral charcoal ink so it stays visually distinct from Swiggy.
+- Premium AI-assistant concepts on design showcase sites lean heavily on glowing spheres and dark backdrops, which is the cliche to avoid. That is the reason for the Plate.
 - Revisit this section when the product gains new surfaces (payments, addresses, multi-language voice).

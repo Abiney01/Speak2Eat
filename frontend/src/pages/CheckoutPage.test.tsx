@@ -76,9 +76,9 @@ describe("CheckoutPage", () => {
     expect(await screen.findByText(/12 MG Road/)).toBeInTheDocument();
     expect(screen.getByText("Masala Dosa")).toBeInTheDocument();
     expect(screen.getByText("₹310")).toBeInTheDocument();
-    expect(screen.getByText(/Expires in/)).toBeInTheDocument();
+    expect(screen.getByText(/Confirm within/)).toBeInTheDocument();
 
-    const confirmBtn = screen.getByRole("button", { name: "Confirm order" });
+    const confirmBtn = screen.getByRole("button", { name: /Confirm order/ });
     expect(confirmBtn).toBeEnabled();
     await user.click(confirmBtn);
     expect(onConfirm).toHaveBeenCalledTimes(1);
@@ -90,7 +90,7 @@ describe("CheckoutPage", () => {
     });
 
     expect(
-      screen.getByRole("button", { name: "Confirm order" }),
+      screen.getByRole("button", { name: /Confirm order/ }),
     ).toBeDisabled();
     const alerts = screen.getAllByRole("alert");
     expect(
@@ -106,7 +106,7 @@ describe("CheckoutPage", () => {
     });
 
     expect(
-      screen.getByRole("button", { name: "Confirm order" }),
+      screen.getByRole("button", { name: /Confirm order/ }),
     ).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     expect(screen.getByText("Confirmation expired")).toBeInTheDocument();

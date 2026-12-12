@@ -4,21 +4,27 @@ import {
   type CartItem,
   type CartState,
 } from "../hooks/useCart";
-import { Banner, Button, EmptyState, Money, Panel } from "./ui";
+import {
+  Badge,
+  Banner,
+  Button,
+  EmptyState,
+  Icon,
+  Money,
+  Panel,
+  PriceRow,
+  QtyStepper,
+} from "./ui";
 
 function CartLine({ item }: { item: CartItem }) {
   const linePaise = item.price * item.qty;
   return (
-    <li className="flex items-baseline justify-between gap-3 py-2 text-base">
-      <div className="min-w-0 flex-1">
-        <span className="font-medium text-ink">{item.name}</span>
-        <span className="ml-2 text-sm text-ink-soft tabular-nums">
-          ×{item.qty}
-        </span>
-      </div>
+    <li className="flex items-center justify-between gap-3 py-2.5 text-base">
+      <span className="min-w-0 flex-1 font-medium text-ink">{item.name}</span>
+      <QtyStepper qty={item.qty} itemName={item.name} />
       <Money
         amount={paiseToRupees(linePaise)}
-        className="shrink-0 font-medium text-ink"
+        className="min-w-14 shrink-0 text-right font-medium text-ink"
       />
     </li>
   );
@@ -34,26 +40,16 @@ function CartTotals({
   total: number;
 }) {
   return (
-    <dl className="space-y-1.5 border-t border-line pt-3 text-sm">
-      <div className="flex items-center justify-between text-ink-soft">
-        <dt>Subtotal</dt>
-        <dd>
-          <Money amount={paiseToRupees(subtotal)} />
-        </dd>
-      </div>
-      <div className="flex items-center justify-between text-ink-soft">
-        <dt>Delivery &amp; fees</dt>
-        <dd>
-          <Money amount={paiseToRupees(fees)} />
-        </dd>
-      </div>
-      <div className="flex items-center justify-between pt-1 text-base font-semibold text-ink">
-        <dt>Total</dt>
-        <dd>
-          <Money amount={paiseToRupees(total)} />
-        </dd>
-      </div>
-    </dl>
+    <div className="space-y-1.5 border-t border-line pt-3">
+      <PriceRow label="Subtotal" amount={paiseToRupees(subtotal)} />
+      <PriceRow label="Delivery & fees" amount={paiseToRupees(fees)} />
+      <PriceRow
+        label="Total"
+        amount={paiseToRupees(total)}
+        emphasis
+        className="pt-1"
+      />
+    </div>
   );
 }
 
@@ -97,11 +93,24 @@ export function CartPanel({ cart, onCheckout, className }: CartPanelProps) {
 
   return (
     <Panel className={["flex flex-col gap-4", className].filter(Boolean).join(" ")}>
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-xl font-semibold text-ink">Your cart</h2>
-        <span className="text-sm font-medium text-ink-soft tabular-nums">
-          {countLabel}
-        </span>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Icon size="md" className="text-ink-soft">
+            <svg viewBox="0 0 20 20" fill="none">
+              <path
+                d="M3 3.5h2l1.6 8.2a1 1 0 0 0 1 .8h7.3a1 1 0 0 0 1-.8l1.1-5.2H6.1"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="8" cy="15.75" r="1.25" fill="currentColor" />
+              <circle cx="14.5" cy="15.75" r="1.25" fill="currentColor" />
+            </svg>
+          </Icon>
+          <h2 className="text-xl font-semibold text-ink">Your cart</h2>
+        </div>
+        <Badge variant="tint">{countLabel}</Badge>
       </div>
 
       <p className="sr-only" aria-live="polite">
@@ -137,13 +146,13 @@ export function CartPanel({ cart, onCheckout, className }: CartPanelProps) {
           </p>
         )}
         <Button
-          variant="go"
+          variant="primary"
           size="lg"
           disabled={!hasItems}
           onClick={handleCheckout}
           className="w-full"
         >
-          Checkout
+          Go to checkout
         </Button>
       </div>
     </Panel>

@@ -73,9 +73,10 @@ describe("OrderHistoryList", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Swiggy")).toBeInTheDocument();
+    expect(await screen.findByText(/Swiggy/)).toBeInTheDocument();
+    expect(screen.getByText("#REF-1")).toBeInTheDocument();
     expect(screen.getByText("₹340")).toBeInTheDocument();
-    expect(screen.getByText("Order confirmed")).toBeInTheDocument();
+    expect(screen.getByText(/Order confirmed/)).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
@@ -93,8 +94,8 @@ describe("OrderHistoryList", () => {
     expect(await screen.findByText(/Masala Dosa 10/)).toBeInTheDocument();
     expect(screen.queryByText(/Masala Dosa 11/)).not.toBeInTheDocument();
 
-    const showMore = screen.getByRole("button", { name: "Show more" });
-    await user.click(showMore);
+    const loadMore = screen.getByRole("button", { name: "Load more" });
+    await user.click(loadMore);
 
     expect(await screen.findByText(/Masala Dosa 12/)).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenLastCalledWith(20, 0);

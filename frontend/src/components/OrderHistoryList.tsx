@@ -1,117 +1,93 @@
-import { useState } from "react";
-import type { OrderRecord } from "../api";
+import { useState, type MouseEvent } from "react";
 import { useOrders } from "../hooks/useOrders";
-import { Badge, Banner, Button, EmptyState, Money, Skeleton } from "./ui";
+import { OrderRow } from "./OrderRow";
+import { Banner, Button, EmptyState, Icon, Panel, Skeleton } from "./ui";
 
 const INITIAL_VISIBLE_ORDERS = 10;
-
-const dateFormatter = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
-
-function formatOrderDate(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return dateFormatter.format(parsed);
-}
-
-function formatProvider(provider: string): string {
-  const upper = provider.toUpperCase();
-  if (upper === "SWIGGY") return "Swiggy";
-  if (upper === "ZOMATO") return "Zomato";
-  if (!provider) return "Order";
-  return provider.charAt(0).toUpperCase() + provider.slice(1).toLowerCase();
-}
-
-function formatStatus(status: string): string {
-  if (!status) return "Unknown";
-  const cleaned = status.replace(/_/g, " ").trim().toLowerCase();
-  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-}
-
-function OrderRow({ order }: { order: OrderRecord }) {
-  const [expanded, setExpanded] = useState(false);
-  const itemSummary =
-    order.items.length > 0
-      ? order.items.map((item) => `${item.quantity} ${item.name}`).join(", ")
-      : "No items recorded";
-
-  return (
-    <li className="py-2">
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        className="flex min-h-11 w-full flex-col gap-1 rounded-field px-2 py-2 text-left transition-colors duration-150 ease-out hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer"
-      >
-        <div className="flex w-full items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="text-sm text-ink-soft">
-              {formatOrderDate(order.placed_at)}
-            </span>
-            <Badge variant="neutral">{formatProvider(order.provider)}</Badge>
-            {order.status.toUpperCase() === "SIMULATED" && (
-              <Badge variant="neutral">Practice</Badge>
-            )}
-          </div>
-          <Money
-            amount={Number(order.total)}
-            className="shrink-0 text-base font-semibold text-ink"
-          />
-        </div>
-        <div className="flex w-full items-baseline justify-between gap-3">
-          <span className="min-w-0 flex-1 truncate text-sm text-ink">
-            {itemSummary}
-          </span>
-          <span className="shrink-0 text-xs font-medium text-ink-soft">
-            {formatStatus(order.status)}
-          </span>
-        </div>
-      </button>
-
-      {expanded && order.items.length > 0 && (
-        <ul className="mt-1 space-y-1 pl-2 pr-2 pb-2 text-sm text-ink-soft">
-          {order.items.map((item) => (
-            <li key={item.id} className="flex items-baseline justify-between gap-3">
-              <span>
-                {item.name} ×{item.quantity}
-              </span>
-              <Money amount={Number(item.price) * item.quantity} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
+const COMPACT_LIMIT = 3;
 
 interface OrderHistoryListProps {
+  compact?: boolean;
+  hideHeader?: boolean;
+  onViewAll?: () => void;
   className?: string;
 }
 
-export function OrderHistoryList({ className }: OrderHistoryListProps) {
-  const [limit, setLimit] = useState(INITIAL_VISIBLE_ORDERS);
+export function OrderHistoryList({
+  compact = false,
+  hideHeader = false,
+  onViewAll,
+  className,
+}: OrderHistoryListProps) {
+  const [limit, setLimit] = useState(
+    compact ? COMPACT_LIMIT : INITIAL_VISIBLE_ORDERS,
+  );
   const { data, isLoading, isError, refetch } = useOrders(limit, 0);
 
   const orders = data?.items ?? [];
   const totalCount = data?.total ?? 0;
   const visibleOrders = orders.slice(0, limit);
-  const hasMore = totalCount > visibleOrders.length;
+  const hasMore = !compact && totalCount > visibleOrders.length;
 
-  return (
-    <section
-      aria-label="Order history"
-      className={["flex flex-col gap-3", className].filter(Boolean).join(" ")}
-    >
-      <h2 className="text-lg font-semibold text-ink">Order history</h2>
+  const handleViewAllClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!onViewAll) return;
+    event.preventDefault();
+    onViewAll();
+  };
+
+  const content = (
+    <>
+      {!hideHeader && (
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            {compact && (
+              <Icon size="md" className="text-ink-soft">
+                <svg viewBox="0 0 20 20" fill="none">
+                  <circle
+                    cx="10"
+                    cy="10"
+                    r="7"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                  />
+                  <path
+                    d="M10 6.25V10l2.5 1.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </Icon>
+            )}
+            <h2
+              className={
+                compact
+                  ? "text-xl font-semibold text-ink"
+                  : "text-lg font-semibold text-ink"
+              }
+            >
+              {compact ? "Recent orders" : "Order history"}
+            </h2>
+          </div>
+
+          {compact && (
+            <a
+              href="/history"
+              onClick={handleViewAllClick}
+              className="inline-flex min-h-11 items-center rounded-field px-2 text-sm font-medium text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            >
+              View all
+            </a>
+          )}
+        </div>
+      )}
 
       {isLoading && (
         <div className="space-y-3" aria-busy="true">
           <Skeleton label="Loading orders" className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-12 w-full" />
+          {!compact && <Skeleton className="h-12 w-full" />}
         </div>
       )}
 
@@ -150,11 +126,31 @@ export function OrderHistoryList({ className }: OrderHistoryListProps) {
               onClick={() => setLimit((prev) => prev + INITIAL_VISIBLE_ORDERS)}
               className="self-start"
             >
-              Show more
+              Load more
             </Button>
           )}
         </>
       )}
+    </>
+  );
+
+  if (compact) {
+    return (
+      <Panel
+        aria-label="Recent orders"
+        className={["flex flex-col gap-3", className].filter(Boolean).join(" ")}
+      >
+        {content}
+      </Panel>
+    );
+  }
+
+  return (
+    <section
+      aria-label="Order history"
+      className={["flex flex-col gap-3", className].filter(Boolean).join(" ")}
+    >
+      {content}
     </section>
   );
 }

@@ -43,13 +43,13 @@ export function Switch({
         aria-hidden="true"
         className={[
           "relative inline-flex h-7 w-12 shrink-0 items-center rounded-pill border transition-colors duration-150 ease-out motion-reduce:transition-none",
-          checked ? "bg-ink border-ink" : "bg-line border-line",
+          checked ? "bg-accent border-accent" : "bg-line-strong border-line-strong",
         ].join(" ")}
       >
         <span
           className={[
-            "inline-block h-5 w-5 rounded-pill bg-surface transition-transform duration-150 ease-out motion-reduce:transition-none",
-            checked ? "translate-x-6" : "translate-x-0.5",
+            "inline-block h-5 w-5 rounded-pill shadow-card transition-transform duration-150 ease-out motion-reduce:transition-none",
+            checked ? "translate-x-6 bg-accent-ink" : "translate-x-0.5 bg-surface",
           ].join(" ")}
         />
       </span>

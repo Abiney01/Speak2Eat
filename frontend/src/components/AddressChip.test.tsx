@@ -101,7 +101,7 @@ describe("AddressChip", () => {
     });
   });
 
-  it("shows first name and default address on one truncating line", async () => {
+  it("shows label and default address on one truncating line", async () => {
     vi.spyOn(api, "fetchProfile").mockResolvedValue({
       user_id: "u1",
       email: "a@example.com",
@@ -111,7 +111,7 @@ describe("AddressChip", () => {
     vi.spyOn(api, "fetchAddresses").mockResolvedValue([
       {
         ...ONE_ADDRESS,
-        line1:
+        line2:
           "1200 Very Long Apartment Complex Name Opposite Metro Station Phase 2",
       },
     ]);
@@ -119,14 +119,13 @@ describe("AddressChip", () => {
     renderAddressChip();
 
     const trigger = await screen.findByRole("button", {
-      name: /Delivery address: Asha, Home, 1200 Very Long Apartment Complex Name/,
+      name: /Delivery address: Home · 1200 Very Long Apartment Complex Name/,
     });
     expect(trigger).toHaveClass("max-w-full", "min-w-0");
-    const span = trigger.querySelector("span");
-    expect(span).toHaveClass("truncate");
-    expect(span).toHaveTextContent(
-      "Asha · Home, 1200 Very Long Apartment Complex Name Opposite Metro Station Phase 2, Bengaluru",
+    const span = within(trigger).getByText(
+      "Home · 1200 Very Long Apartment Complex Name Opposite Metro Station Phase 2, Bengaluru",
     );
+    expect(span).toHaveClass("truncate");
   });
 
   it("lists many addresses, switches default with Use this, and opens Add address form", async () => {
@@ -145,7 +144,7 @@ describe("AddressChip", () => {
     renderAddressChip();
 
     const trigger = await screen.findByRole("button", {
-      name: /Delivery address: Asha, Home/,
+      name: /Delivery address: Home · Indiranagar, Bengaluru/,
     });
     await user.click(trigger);
 
