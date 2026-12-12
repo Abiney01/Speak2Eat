@@ -16,6 +16,43 @@ enum Provider {
   ZOMATO
 }
 
+enum DietType {
+  VEG
+  NON_VEG
+  EGGETARIAN
+  VEGAN
+  JAIN
+}
+
+enum SpiceLevel {
+  MILD
+  MEDIUM
+  SPICY
+  EXTRA_SPICY
+}
+
+enum Allergy {
+  PEANUTS
+  TREE_NUTS
+  DAIRY
+  EGGS
+  GLUTEN
+  SOY
+  SHELLFISH
+  SESAME
+  MUSTARD
+  SULFITES
+}
+
+enum MoodTag {
+  COMFORT
+  LIGHT
+  SPICY_CRAVING
+  CELEBRATE
+  QUICK
+  HEALTHY
+}
+
 model User {
   id                  Int                  @id @default(autoincrement())
   email               String               @unique @db.VarChar(320)
@@ -29,6 +66,8 @@ model User {
   orders              Order[]
   providerConnections ProviderConnection[]
   dishEmbeddings      DishEmbedding[]
+  favoriteRestaurants FavoriteRestaurant[]
+  favoriteDishes      FavoriteDish[]
 
   @@map("users")
 }
@@ -50,15 +89,51 @@ model Address {
 }
 
 model Preference {
-  userId     Int      @id @map("user_id")
-  cuisines   Json?
-  spiceLevel String?  @map("spice_level") @db.VarChar(32)
-  diet       String?  @db.VarChar(64)
-  budget     Int?
-  dislikes   Json?
-  user       User     @relation(fields: [userId], references: [id])
+  userId         Int         @id @map("user_id")
+  cuisines       Json?
+  spiceLevel     SpiceLevel? @map("spice_level")
+  diet           DietType?
+  allergies      Allergy[]   @default([])
+  budget         Int?        // deprecated: use budgetMinPaise / budgetMaxPaise
+  budgetMinPaise Int?        @map("budget_min_paise")
+  budgetMaxPaise Int?        @map("budget_max_paise")
+  dislikes       Json?
+  updatedAt      DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("preferences")
+}
+
+model FavoriteRestaurant {
+  id           Int      @id @default(autoincrement())
+  userId       Int      @map("user_id")
+  provider     Provider @default(SWIGGY)
+  restaurantId String   @map("restaurant_id") @db.VarChar(128)
+  name         String   @db.VarChar(255)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider, restaurantId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("favorite_restaurants")
+}
+
+model FavoriteDish {
+  id            Int       @id @default(autoincrement())
+  userId        Int       @map("user_id")
+  provider      Provider  @default(SWIGGY)
+  restaurantId  String    @map("restaurant_id") @db.VarChar(128)
+  itemId        String    @map("item_id") @db.VarChar(128)
+  name          String    @db.VarChar(255)
+  pricePaise    Int       @map("price_paise")
+  lastOrderedAt DateTime? @map("last_ordered_at") @db.Timestamptz(6)
+  orderCount    Int       @default(1) @map("order_count")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider, restaurantId, itemId])
+  @@index([userId, orderCount(sort: Desc), lastOrderedAt(sort: Desc)])
+  @@map("favorite_dishes")
 }
 
 enum OrderStatus {
@@ -77,6 +152,7 @@ model Order {
   totalPaise       Int         @map("total_paise")
   restaurantId     String      @map("restaurant_id") @db.VarChar(128)
   restaurantName   String      @map("restaurant_name") @db.VarChar(255)
+  moodTags         MoodTag[]   @default([]) @map("mood_tags")
   total            Decimal?    @db.Decimal(10, 2) // deprecated: use totalPaise
   placedAt         DateTime    @default(now()) @map("placed_at") @db.Timestamptz(6)
   user             User        @relation(fields: [userId], references: [id])

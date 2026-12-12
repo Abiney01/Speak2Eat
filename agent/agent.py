@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,7 @@ from limits import (
 )
 from prompts import build_prompt
 from publishing import RoomDataPublisher
-from session import Speak2EatAgent, create_session
+from session import FALLBACK_ERROR_LINE, Speak2EatAgent, create_session
 from settings import get_agent_settings, validate_agent_startup_settings
 from tools import get_provider
 
@@ -158,14 +159,52 @@ async def entrypoint(ctx: JobContext) -> None:
                 )
             )
 
+    closed_event = asyncio.Event()
+
     def _on_disconnected(*_args: object) -> None:
         if not limits.ended:
             limits.ended = True
             asyncio.create_task(limits.release_slot())
+        closed_event.set()
+
+    def _on_session_close(*_args: object) -> None:
+        closed_event.set()
+
+    last_error_fallback_at = 0.0
+
+    def _on_session_error(event: object) -> None:
+        nonlocal last_error_fallback_at
+        err = getattr(event, "error", event)
+        source = getattr(event, "source", None)
+        logger.warning(
+            "AgentSession error from %s: %s",
+            type(source).__name__ if source is not None else "unknown",
+            type(err).__name__,
+        )
+        if limits.ended:
+            return
+        # Avoid recursive TTS loop if TTS itself failed
+        source_name = type(source).__name__.lower() if source is not None else ""
+        if "tts" in source_name:
+            return
+        now = time.monotonic()
+        if now - last_error_fallback_at < 5.0:
+            return
+        last_error_fallback_at = now
+
+        async def _speak_fallback() -> None:
+            try:
+                await session.say(FALLBACK_ERROR_LINE, allow_interruptions=True)
+            except (RuntimeError, OSError) as exc:
+                logger.warning("Failed to speak error fallback: %s", type(exc).__name__)
+
+        asyncio.create_task(_speak_fallback())
 
     session.on("user_input_transcribed", _on_user_input)
     session.on("metrics_collected", _on_metrics)
     session.on("agent_state_changed", _on_agent_state_changed)
+    session.on("error", _on_session_error)
+    session.on("close", _on_session_close)
     ctx.room.on("disconnected", _on_disconnected)
     ctx.room.on("participant_disconnected", _on_disconnected)
 
@@ -181,6 +220,7 @@ async def entrypoint(ctx: JobContext) -> None:
             "Hi! What would you like to eat today?",
             allow_interruptions=True,
         )
+        await closed_event.wait()
     finally:
         timeout_task.cancel()
         await latency_tracker.aclose()

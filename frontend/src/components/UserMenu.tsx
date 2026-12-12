@@ -4,6 +4,7 @@ import { Banner, Button, Field, Sheet, TextInput } from "./ui";
 interface UserMenuProps {
   displayName: string;
   email: string;
+  onProfile?: () => void;
   onHistory?: () => void;
   onSwitchOperator: () => void;
   onLogout: () => void;
@@ -14,6 +15,7 @@ interface UserMenuProps {
 export function UserMenu({
   displayName,
   email,
+  onProfile,
   onHistory,
   onSwitchOperator,
   onLogout,
@@ -140,6 +142,19 @@ export function UserMenu({
             <div className="border-b border-line px-3 py-2 text-xs text-ink-soft truncate">
               {email}
             </div>
+            {onProfile && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onProfile();
+                }}
+                className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              >
+                Taste profile
+              </button>
+            )}
             {onHistory && (
               <button
                 type="button"

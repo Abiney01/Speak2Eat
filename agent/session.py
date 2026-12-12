@@ -3,7 +3,7 @@
 import inspect
 import logging
 import ssl
-from collections.abc import AsyncIterable, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -12,9 +12,11 @@ from livekit import rtc
 from livekit.agents import (
     Agent,
     AgentSession,
+    FlushSentinel,
     ModelSettings,
     TurnHandlingOptions,
     function_tool,
+    llm,
     tokenize,
     tts,
 )
@@ -36,6 +38,9 @@ from tools import FoodProvider, MockFoodProvider, ToolDispatcher
 
 logger = logging.getLogger("speak2eat.agent")
 _WORKER_SSL_CONTEXT = ssl.create_default_context()
+FALLBACK_ERROR_LINE = (
+    "Sorry, I ran into a snag processing that. Could you please try again?"
+)
 
 INITIAL_DISH_KEYWORDS = [
     "paneer",
@@ -131,6 +136,9 @@ class Speak2EatAgent(Agent):
         except (TypeError, ValueError, KeyError) as exc:
             first_line = str(exc).splitlines()[0].strip() if str(exc) else type(exc).__name__
             return f"Tool error: {first_line}"
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Tool %s failed: %s", tool_name, type(exc).__name__)
+            return "Tool error: I couldn't complete that right now. Please try again."
         if cart_mutated or mark_heard:
             await self._sync_cart_from_provider(mark_heard=mark_heard)
         if publish_checkout and self._on_checkout_requested is not None:
@@ -245,6 +253,34 @@ class Speak2EatAgent(Agent):
         """Verify reply text against the latest fetched cart."""
         return verify_spoken_reply(reply_text, self._fetched_cart)
 
+    async def llm_node(
+        self,
+        chat_ctx: llm.ChatContext,
+        tools: list[llm.Tool],
+        model_settings: ModelSettings,
+    ) -> AsyncGenerator[llm.ChatChunk | str | FlushSentinel, None]:
+        """Wrap default LLM node so errors or empty output yield a calm spoken fallback."""
+        saw_content = False
+        try:
+            async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+                if isinstance(chunk, str) and chunk.strip() or (
+                    isinstance(chunk, llm.ChatChunk)
+                    and chunk.delta is not None
+                    and (
+                        (chunk.delta.content and chunk.delta.content.strip())
+                        or chunk.delta.tool_calls
+                    )
+                ):
+                    saw_content = True
+                yield chunk
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("LLM node failed: %s", type(exc).__name__)
+            if not saw_content:
+                yield FALLBACK_ERROR_LINE
+                return
+        if not saw_content:
+            yield FALLBACK_ERROR_LINE
+
     async def tts_node(
         self, text: AsyncIterable[str], model_settings: ModelSettings
     ) -> AsyncIterable[rtc.AudioFrame]:
@@ -252,6 +288,8 @@ class Speak2EatAgent(Agent):
         chunks = [chunk async for chunk in text]
         full_text = "".join(chunks)
         verified = self.verify_reply(full_text) if full_text.strip() else full_text
+        if full_text.strip() and not verified.strip():
+            verified = FALLBACK_ERROR_LINE
 
         async def _verified_stream() -> AsyncIterable[str]:
             if verified:

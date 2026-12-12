@@ -561,7 +561,7 @@ async def test_preferences_public_and_internal_routes(
             "cuisines": ["south indian"],
             "spice_level": "medium",
             "diet": "veg",
-            "budget": 350,
+            "budget_max_paise": 35000,
             "dislikes": ["mushrooms"],
         },
         headers={"X-Agent-Secret": "test-agent-secret"},
@@ -575,7 +575,7 @@ async def test_preferences_public_and_internal_routes(
     assert get_res.status_code == 200
     assert get_res.json()["cuisines"] == ["south indian"]
     assert get_res.json()["spice_level"] == "medium"
-    assert get_res.json()["budget"] == 350
+    assert get_res.json()["budget_max_paise"] == 35000
 
     # Agent reads back saved preferences
     int_get = client.get(
