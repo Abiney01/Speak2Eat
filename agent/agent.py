@@ -15,7 +15,7 @@ from latency import TurnLatencyTracker, configure_logging
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 configure_logging()
 
-from backend_client import _load_user_preferences_context
+from backend_client import load_taste_profile_for_session
 from data_handler import (
     SessionPersistState,
     _parse_dispatch_metadata,
@@ -76,15 +76,17 @@ async def entrypoint(ctx: JobContext) -> None:
         await publisher.publish_checkout(token_obj, summary_text=summary_text)
 
     limits_config = AgentLimitsConfig.from_env()
-    pref_context = await _load_user_preferences_context(expected_user_id, limits_config)
+    taste_profile, pref_context = await load_taste_profile_for_session(expected_user_id, limits_config)
     instructions = build_prompt(pref_context, ordering_mode=ordering_mode)
 
     agent = Speak2EatAgent(
         instructions=instructions,
         provider=provider,
         checkout_state=checkout_state,
+        taste_profile=taste_profile,
         on_cart_changed=_publish_cart,
         on_checkout_requested=_publish_checkout,
+        on_mood_selected=lambda mood: setattr(persist_state, "mood_tag", mood),
     )
     await publisher.publish_status(
         ordering_mode=ordering_mode,

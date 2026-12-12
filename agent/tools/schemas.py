@@ -2,13 +2,38 @@
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from memory import ALLOWED_CUISINES
+from untrusted import sanitize_untrusted_text
 
 MAX_QUANTITY_PER_ITEM = 10
 MAX_ITEMS_PER_CART = 15
 MAX_TOOL_CALLS_PER_TURN = 5
+
+ALLOWED_DIET_VALUES = frozenset({"veg", "non_veg", "eggetarian", "vegan", "jain"})
+ALLOWED_SPICE_VALUES = frozenset({"mild", "medium", "spicy", "extra_spicy"})
+ALLOWED_ALLERGY_VALUES = frozenset(
+    {
+        "peanuts",
+        "tree_nuts",
+        "dairy",
+        "eggs",
+        "gluten",
+        "soy",
+        "shellfish",
+        "sesame",
+        "mustard",
+        "sulfites",
+    }
+)
+ALLOWED_MOOD_VALUES = frozenset(
+    {"comfort", "light", "spicy_craving", "celebrate", "quick", "healthy"}
+)
+_DISLIKE_VALUE_RE = re.compile(r"^[a-z0-9][a-z0-9\s-]{0,29}$")
 
 ALLOWED_MODEL_TOOLS = frozenset(
     {
@@ -19,6 +44,9 @@ ALLOWED_MODEL_TOOLS = frozenset(
         "set_cart_item_quantity",
         "get_cart",
         "request_checkout",
+        "get_recommendations",
+        "save_favorite",
+        "set_preference",
     }
 )
 
@@ -76,6 +104,94 @@ class EmptyArgs(_StrictArgs):
     pass
 
 
+class GetRecommendationsArgs(_StrictArgs):
+    mood: Literal["comfort", "light", "spicy_craving", "celebrate", "quick", "healthy"] | None = None
+
+    @field_validator("mood", mode="before")
+    @classmethod
+    def _clean_mood(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise TypeError("mood must be a string")
+        cleaned = value.strip().lower().replace("-", "_").replace(" ", "_")
+        if not cleaned:
+            return None
+        if cleaned not in ALLOWED_MOOD_VALUES:
+            raise ValueError(f"mood must be one of {sorted(ALLOWED_MOOD_VALUES)}")
+        return cleaned
+
+
+class SaveFavoriteArgs(_StrictArgs):
+    kind: Literal["dish", "restaurant"]
+    id: str = Field(min_length=1, max_length=120)
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _clean_kind(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            raise TypeError("kind must be a string")
+        return value.strip().lower()
+
+
+class SetPreferenceArgs(_StrictArgs):
+    field: Literal["diet", "spice_level", "allergies", "cuisines", "budget_max_inr", "dislikes"]
+    value: str = Field(min_length=1, max_length=120)
+    confirmed: bool = False
+
+    @field_validator("field", mode="before")
+    @classmethod
+    def _clean_field(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            raise TypeError("field must be a string")
+        return value.strip().lower().replace("-", "_").replace(" ", "_")
+
+    @model_validator(mode="after")
+    def _validate_field_value(self) -> SetPreferenceArgs:
+        raw = self.value.strip()
+        if self.field == "diet":
+            norm = raw.lower().replace("-", "_").replace(" ", "_")
+            if norm not in ALLOWED_DIET_VALUES:
+                raise ValueError(f"diet must be one of {sorted(ALLOWED_DIET_VALUES)}")
+            self.value = norm
+        elif self.field == "spice_level":
+            norm = raw.lower().replace("-", "_").replace(" ", "_")
+            if norm not in ALLOWED_SPICE_VALUES:
+                raise ValueError(f"spice_level must be one of {sorted(ALLOWED_SPICE_VALUES)}")
+            self.value = norm
+        elif self.field == "allergies":
+            parts = [p.strip().lower().replace("-", "_").replace(" ", "_") for p in raw.split(",") if p.strip()]
+            if not parts or any(p not in ALLOWED_ALLERGY_VALUES for p in parts):
+                raise ValueError(f"allergies must be from {sorted(ALLOWED_ALLERGY_VALUES)}")
+            self.value = ",".join(dict.fromkeys(parts))
+        elif self.field == "cuisines":
+            parts = [p.strip().lower() for p in raw.split(",") if p.strip()]
+            if not parts or any(p not in ALLOWED_CUISINES for p in parts):
+                raise ValueError(f"cuisines must be from {sorted(ALLOWED_CUISINES)}")
+            self.value = ",".join(dict.fromkeys(parts))
+        elif self.field == "budget_max_inr":
+            if not raw.isdigit():
+                raise ValueError("budget_max_inr must be a positive integer")
+            amount = int(raw)
+            if amount <= 0 or amount > 50_000:
+                raise ValueError("budget_max_inr must be between 1 and 50000")
+            self.value = str(amount)
+        elif self.field == "dislikes":
+            parts = [p.strip().lower() for p in raw.split(",") if p.strip()]
+            if not parts:
+                raise ValueError("dislikes must not be empty")
+            cleaned_parts: list[str] = []
+            for p in parts:
+                cleaned, flagged = sanitize_untrusted_text(p, field="dislikes", max_length=30)
+                norm = cleaned.lower().strip()
+                if flagged or not _DISLIKE_VALUE_RE.fullmatch(norm):
+                    raise ValueError("dislikes entry contains invalid or unsafe text")
+                if norm not in cleaned_parts:
+                    cleaned_parts.append(norm)
+            self.value = ",".join(cleaned_parts)
+        return self
+
+
 _TOOL_SCHEMAS: dict[str, type[_StrictArgs]] = {
     "search_restaurants": SearchRestaurantsArgs,
     "get_menu": GetMenuArgs,
@@ -84,4 +200,7 @@ _TOOL_SCHEMAS: dict[str, type[_StrictArgs]] = {
     "set_cart_item_quantity": CartItemSetArgs,
     "get_cart": EmptyArgs,
     "request_checkout": EmptyArgs,
+    "get_recommendations": GetRecommendationsArgs,
+    "save_favorite": SaveFavoriteArgs,
+    "set_preference": SetPreferenceArgs,
 }
