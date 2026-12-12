@@ -220,15 +220,15 @@ Details:
 - No quantity steppers unless they send a command through the agent and wait for the re-fetched cart.
 - Empty state: "Your cart is empty. Say what you feel like eating." Plain text, no illustration.
 
-**Confirmation gate (bottom sheet on mobile, cart panel footer on desktop)**
+**Confirmation gate (`/checkout` route override, plus Home cart panel / mobile sheet)**
 Sequence the UI must support:
-1. Agent calls `request_checkout()`. The sheet opens with items, total, payment method, and the line "I read this out loud. Check it here too."
+1. Agent calls `request_checkout()`. On desktop and mobile, `/checkout` (`CheckoutPage.tsx`) overrides the inline-only sheet with a dedicated confirmation screen (`CheckoutSummary`, `ConfirmBar` with 56px `Confirm order`, `Cancel`, expiry countdown, `CartChangedAlert`, and order result) while keeping the exact same gate, focus, and single-use token rules; if cart or checkout payload is missing, `/checkout` redirects to `/`.
 2. User taps **Confirm order**. Spoken "yes" alone never enables the placing step.
-3. If the cart changed since the last summary the user heard, the sheet switches to the *cart changed* state: `--alert-soft` background, text "Your cart changed since I last read it out. Listen again, then confirm." Confirm stays disabled until the new summary has been read back.
-4. On success: "Order placed", the Swiggy order reference, and "Saved to your history."
+3. If the cart changed since the last summary the user heard, the view switches to the *cart changed* state: `--alert-soft` background, text "Your cart changed since I last read it out. Listen again, then confirm." Confirm stays disabled until the new summary has been read back.
+4. On success: "Order placed" (or practice-mode status), the order reference, and "Saved to your history." (`history_saved` indicator).
 5. On failure: say what happened and what to do (section 8).
 
-Move keyboard focus into the sheet when it opens and return it to the mic button when it closes. Trap focus while open.
+Move keyboard focus into the sheet/heading when it opens and return it to the mic button when it closes. Trap focus while a `Sheet` is open.
 
 **Practice-mode banner (`ORDERING_MODE=simulated`)**: a slim bar at the top of the session in neutral tokens (`bg-surface`, `text-ink`, `border-line`): "Practice mode: orders are simulated, nothing is sent to Swiggy." Derived from `s2e.status` `ordering_mode === "simulated"` only. Remove nothing else when it shows; the full flow stays usable.
 
@@ -242,7 +242,12 @@ Move keyboard focus into the sheet when it opens and return it to the mic button
 
 **Inputs**: 48px tall, `radius-field`, 1px `--line` border, label above, helper text below. Focus ring 2px `--ink` with 2px offset.
 
-**Order history (`/history` route, Home sidebar, and mobile Sheet History tab)**: a simple list (`OrderHistoryList`) with no shadows. Each row shows `en-IN` date and time (`Asia/Kolkata`), `restaurant_name`, item names as `"2 × Masala dosa"` (plain text only, never HTML), and the `Money` total (`en-IN` INR, `tabular-nums`). Show a neutral `"Practice"` badge only when the row's `status` is `SIMULATED` (never from the current mode). `FAILED` and unknown statuses use neutral badges (chilli is reserved for live errors). Never display `idempotency_key` or provider internals. Support loading, error with `Retry`, empty state with a link back to Home, cursor-based `"Load more"` keeping focus on the button, and `aria-live="polite"` status announcements.
+**Order history (`/history` route override, Home sidebar, and mobile Sheet History tab)**: `HistoryPage` (`/history`) overrides the Home-only sidebar with a dedicated `AppShell` + `PracticeBanner` + `Back to voice` (`min-h-11`) page reusing `OrderHistoryList` with no shadows. Each row shows `en-IN` date and time (`Asia/Kolkata`), `restaurant_name`, item names as `"2 × Masala dosa"` (plain text only, never HTML), and the `Money` total (`en-IN` INR, `tabular-nums`). Show a neutral `"Practice"` badge only when the row's `status` is `SIMULATED` (never from the current mode). `FAILED` and unknown statuses use neutral badges (chilli is reserved for live errors). Never display `idempotency_key` or provider internals. Support loading `Skeleton`, error `Banner` with `Retry`, `EmptyState` with a link back to Home, cursor-based `"Load more"` keeping focus on the button, and `aria-live="polite"` status announcements.
+
+**Taste profile (`/profile` route, `ProfilePage.tsx`)**:
+- Structured editors only (no free-text prompt injection surface): `Diet` (chips), `Allergies` (chips), `Spice` (segmented control), `Cuisines` (chips), `Budget` (segmented presets), and `Dislikes` (validated lowercase alphanumeric/hyphen input + `Add`/remove chips).
+- `Favorite restaurants` and `Favorite dishes` sections show saved/order-derived items with `min-h-11` `Remove` actions; `Wipe taste data` opens a focus-trapped `Sheet` (`Escape` closes and restores focus).
+- Show `Skeleton` loaders on initial fetch, inline `Banner` errors with `Retry`, and `aria-live="polite"` feedback on save/wipe.
 
 **Toasts**: sparing. Only for completed user actions ("Preferences saved"). Errors that block progress are inline, not toasts.
 

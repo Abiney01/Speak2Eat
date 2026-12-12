@@ -165,10 +165,18 @@ async def test_status_published_on_join_and_deduplicated(monkeypatch: pytest.Mon
         ),
     )
 
+    session_handlers: dict[str, list] = {}
     fake_session = MagicMock()
-    fake_session.on = MagicMock()
+    fake_session.on = MagicMock(
+        side_effect=lambda event, cb: session_handlers.setdefault(event, []).append(cb)
+    )
     fake_session.start = AsyncMock()
-    fake_session.say = AsyncMock()
+
+    async def _say_and_close(*_args: object, **_kwargs: object) -> None:
+        for cb in session_handlers.get("close", ()):
+            cb()
+
+    fake_session.say = AsyncMock(side_effect=_say_and_close)
 
     monkeypatch.setattr(agent_module, "create_session", lambda _cfg: fake_session)
     monkeypatch.setattr(agent_module, "monitor_session_timeouts", AsyncMock())

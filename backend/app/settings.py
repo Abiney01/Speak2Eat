@@ -99,9 +99,9 @@ class Settings(BaseSettings):
     max_session_duration_seconds: int = 900
     max_user_daily_tokens: int = 100000
     livekit_token_ttl_seconds: int = 300
-    livekit_token_rate_limit: int = 10
+    livekit_token_rate_limit: int = 20
     livekit_token_rate_window_seconds: int = 60
-    livekit_ip_rate_limit: int = 20
+    livekit_ip_rate_limit: int = 40
     livekit_ip_rate_window_seconds: int = 60
     cors_origins: list[str] = [
         "http://localhost:5173",
