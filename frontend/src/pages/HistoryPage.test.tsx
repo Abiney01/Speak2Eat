@@ -123,19 +123,19 @@ describe("/history route and auth/operator guards", () => {
 
     let redirectHandler: ((orderRef: string | null) => void) | null = null;
     vi.spyOn(useVoiceSessionHook, "useVoiceSession").mockReturnValue({
-      state: "connected",
+      state: "listening",
       mode: "chat",
       sessionId: "s1",
       error: null,
       room: null,
-      transcripts: [],
-      connect: vi.fn().mockResolvedValue(true),
-      disconnect: vi.fn().mockResolvedValue(undefined),
-      setMode: vi.fn().mockResolvedValue(true),
-      chatMessages: [],
-      isChatSending: false,
-      isChatThinking: false,
+      entries: [],
+      isSending: false,
+      isThinking: false,
+      failedMessageId: null,
       chatError: null,
+      connect: vi.fn().mockResolvedValue(undefined),
+      disconnect: vi.fn(),
+      switchMode: vi.fn().mockResolvedValue(undefined),
       sendMessage: vi.fn().mockResolvedValue(true),
       retryMessage: vi.fn().mockResolvedValue(true),
       cancelOrderRedirect: vi.fn(),
@@ -149,11 +149,14 @@ describe("/history route and auth/operator guards", () => {
 
     const checkoutPayload = {
       checkout_id: "chk-1",
+      confirm_token: "tok-1",
+      session_id: "s1",
       provider: "SWIGGY" as const,
       restaurant_id: "r-1",
       restaurant_name: "Order One Kitchen",
       summary_hash: "h1",
-      expires_at: "2099-01-01T00:00:00Z",
+      summary_text: "Order One Kitchen summary",
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
       changed_since_heard: false,
       items: [],
       subtotal_paise: 15000,
@@ -163,7 +166,7 @@ describe("/history route and auth/operator guards", () => {
     };
 
     const checkoutState = {
-      checkout: checkoutPayload as ReturnType<typeof useCheckoutHook.useCheckout>["checkout"],
+      checkout: checkoutPayload,
       orderResult: {
         status: "placed" as const,
         message: "Practice order placed (sim-1).",
@@ -171,8 +174,9 @@ describe("/history route and auth/operator guards", () => {
         history_saved: true,
       },
       isSending: false,
-      confirmOrder: vi.fn().mockResolvedValue(true),
-      cancelCheckout: vi.fn().mockResolvedValue(true),
+      requestCheckout: vi.fn().mockResolvedValue(true),
+      sendConfirm: vi.fn().mockResolvedValue(true),
+      sendCancel: vi.fn().mockResolvedValue(true),
       clearCheckout: vi.fn(),
     };
     vi.spyOn(useCheckoutHook, "useCheckout").mockImplementation(() => checkoutState);
@@ -279,19 +283,19 @@ describe("/history route and auth/operator guards", () => {
 
     let redirectHandler: ((orderRef: string | null) => void) | null = null;
     vi.spyOn(useVoiceSessionHook, "useVoiceSession").mockReturnValue({
-      state: "connected",
+      state: "listening",
       mode: "chat",
       sessionId: "s1",
       error: null,
       room: null,
-      transcripts: [],
-      connect: vi.fn().mockResolvedValue(true),
-      disconnect: vi.fn().mockResolvedValue(undefined),
-      setMode: vi.fn().mockResolvedValue(true),
-      chatMessages: [],
-      isChatSending: false,
-      isChatThinking: false,
+      entries: [],
+      isSending: false,
+      isThinking: false,
+      failedMessageId: null,
       chatError: null,
+      connect: vi.fn().mockResolvedValue(undefined),
+      disconnect: vi.fn(),
+      switchMode: vi.fn().mockResolvedValue(undefined),
       sendMessage: vi.fn().mockResolvedValue(true),
       retryMessage: vi.fn().mockResolvedValue(true),
       cancelOrderRedirect: vi.fn(),
@@ -311,8 +315,9 @@ describe("/history route and auth/operator guards", () => {
         history_saved: true,
       },
       isSending: false,
-      confirmOrder: vi.fn().mockResolvedValue(true),
-      cancelCheckout: vi.fn().mockResolvedValue(true),
+      requestCheckout: vi.fn().mockResolvedValue(true),
+      sendConfirm: vi.fn().mockResolvedValue(true),
+      sendCancel: vi.fn().mockResolvedValue(true),
       clearCheckout: vi.fn(),
     });
 

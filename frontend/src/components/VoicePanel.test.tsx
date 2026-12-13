@@ -21,6 +21,8 @@ function renderVoicePanel(overrides?: Partial<VoiceSessionContextValue>) {
     chatError: null,
     sendMessage: vi.fn().mockResolvedValue(true),
     retryMessage: vi.fn().mockResolvedValue(true),
+    cancelOrderRedirect: vi.fn(),
+    registerOrderRedirectHandler: vi.fn(() => () => {}),
     ...overrides,
   };
   return render(
@@ -111,6 +113,8 @@ describe("VoicePanel", () => {
           chatError: null,
           sendMessage,
           retryMessage,
+          cancelOrderRedirect: vi.fn(),
+          registerOrderRedirectHandler: vi.fn(() => () => {}),
         }}
       >
         <VoicePanel onReviewOrder={vi.fn()} />
@@ -169,6 +173,8 @@ describe("VoicePanel", () => {
           chatError: "Message could not be sent. Try again.",
           sendMessage,
           retryMessage,
+          cancelOrderRedirect: vi.fn(),
+          registerOrderRedirectHandler: vi.fn(() => () => {}),
         }}
       >
         <VoicePanel onReviewOrder={vi.fn()} />
@@ -213,6 +219,8 @@ describe("VoicePanel", () => {
           chatError: null,
           sendMessage,
           retryMessage,
+          cancelOrderRedirect: vi.fn(),
+          registerOrderRedirectHandler: vi.fn(() => () => {}),
         }}
       >
         <VoicePanel onReviewOrder={vi.fn()} />
@@ -252,6 +260,8 @@ describe("VoicePanel", () => {
           chatError: null,
           sendMessage: vi.fn().mockResolvedValue(true),
           retryMessage: vi.fn().mockResolvedValue(true),
+          cancelOrderRedirect: vi.fn(),
+          registerOrderRedirectHandler: vi.fn(() => () => {}),
         }}
       >
         <VoicePanel onReviewOrder={onReviewOrder} />
