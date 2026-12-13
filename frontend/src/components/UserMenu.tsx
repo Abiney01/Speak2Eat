@@ -6,6 +6,8 @@ interface UserMenuProps {
   email: string;
   operatorLabel?: string;
   isPracticeMode?: boolean;
+  onProfile?: () => void;
+  onHistory?: () => void;
   onSwitchOperator: () => void;
   onLogout: () => void;
   onDeleteAccount: (password: string) => Promise<void>;
@@ -17,6 +19,8 @@ export function UserMenu({
   email,
   operatorLabel,
   isPracticeMode = false,
+  onProfile,
+  onHistory,
   onSwitchOperator,
   onLogout,
   onDeleteAccount,
@@ -153,6 +157,32 @@ export function UserMenu({
                 Food app: {operatorLabel}
                 {isPracticeMode ? " (practice)" : ""}
               </div>
+            )}
+            {onProfile && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onProfile();
+                }}
+                className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              >
+                Taste profile
+              </button>
+            )}
+            {onHistory && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onHistory();
+                }}
+                className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              >
+                History
+              </button>
             )}
             <button
               type="button"

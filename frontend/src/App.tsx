@@ -113,6 +113,8 @@ function HomeSessionView({
         isPracticeMode={
           orderingMode === "simulated" || selectedOperator.mode === "mock"
         }
+        onProfile={() => navigate("/profile")}
+        onHistory={() => navigate("/history")}
         onSwitchOperator={onSwitchOperator}
         onLogout={() => void handleLogout()}
         onDeleteAccount={handleDeleteAccount}
@@ -197,7 +199,11 @@ function HomeSessionView({
         <VoicePanel onReviewOrder={handleCheckoutClick} />
         <aside className="hidden flex-col gap-6 md:flex">
           <CartPanel cart={cart} onCheckout={handleCheckoutClick} />
-          <OrderHistoryList compact onViewAll={() => navigate("/history")} />
+          <OrderHistoryList
+            compact
+            onViewAll={() => navigate("/history")}
+            onNavigateHome={() => navigate("/")}
+          />
         </aside>
       </div>
       <MobileCartBar cart={cart} onCheckout={handleCheckoutClick} />

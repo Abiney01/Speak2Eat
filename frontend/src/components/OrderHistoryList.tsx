@@ -1,16 +1,24 @@
-import { useState, type MouseEvent } from "react";
+import { useRef } from "react";
+import { useCurrentUser } from "../hooks/useAuth";
 import { useOrders } from "../hooks/useOrders";
 import { OrderRow } from "./OrderRow";
 import { Banner, Button, ClockIcon, EmptyState, Icon, Panel, Skeleton } from "./ui";
 
-const INITIAL_VISIBLE_ORDERS = 10;
+import { type MouseEvent } from "react";
 const COMPACT_LIMIT = 3;
+
+function navigateHome() {
+  window.history.pushState({}, "", "/");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
 
 interface OrderHistoryListProps {
   compact?: boolean;
   hideHeader?: boolean;
   onViewAll?: () => void;
   className?: string;
+  onNavigateHome?: () => void;
+  showHeading?: boolean;
 }
 
 export function OrderHistoryList({
@@ -18,21 +26,33 @@ export function OrderHistoryList({
   hideHeader = false,
   onViewAll,
   className,
+  onNavigateHome,
 }: OrderHistoryListProps) {
-  const [limit, setLimit] = useState(
-    compact ? COMPACT_LIMIT : INITIAL_VISIBLE_ORDERS,
-  );
-  const { data, isLoading, isError, refetch } = useOrders(limit, 0);
+  const { data: user, isLoading: isUserLoading } = useCurrentUser();
+  const {
+    data,
+    isLoading: isOrdersLoading,
+    isError,
+    isFetchingNextPage,
+    hasNextPage,
+    fetchNextPage,
+    refetch,
+  } = useOrders(user?.user_id ?? null, !isUserLoading);
+  const isLoading = isUserLoading || isOrdersLoading;
+  const loadMoreRef = useRef<HTMLButtonElement>(null);
 
-  const orders = data?.items ?? [];
-  const totalCount = data?.total ?? 0;
-  const visibleOrders = orders.slice(0, limit);
-  const hasMore = !compact && totalCount > visibleOrders.length;
+  const allOrders = data?.pages.flatMap((page) => page.items) ?? [];
+  const orders = compact ? allOrders.slice(0, COMPACT_LIMIT) : allOrders;
 
   const handleViewAllClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!onViewAll) return;
     event.preventDefault();
     onViewAll();
+  };
+
+  const handleLoadMore = async () => {
+    await fetchNextPage();
+    loadMoreRef.current?.focus();
   };
 
   const content = (
@@ -84,6 +104,7 @@ export function OrderHistoryList({
               variant="secondary"
               size="sm"
               onClick={() => void refetch()}
+              className="min-h-11"
             >
               Retry
             </Button>
@@ -93,25 +114,44 @@ export function OrderHistoryList({
         </Banner>
       )}
 
-      {!isLoading && !isError && visibleOrders.length === 0 && (
-        <EmptyState title="No orders yet" />
-      )}
-
-      {!isLoading && !isError && visibleOrders.length > 0 && (
-        <>
-          <ul className="divide-y divide-line">
-            {visibleOrders.map((order) => (
-              <OrderRow key={order.id} order={order} />
-            ))}
-          </ul>
-          {hasMore && (
+      {!isLoading && !isError && orders.length === 0 && (
+        <EmptyState
+          title="No orders yet. Your first one will show up here."
+          action={
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => setLimit((prev) => prev + INITIAL_VISIBLE_ORDERS)}
-              className="self-start"
+              onClick={() => (onNavigateHome ? onNavigateHome() : navigateHome())}
+              className="min-h-11"
             >
-              Load more
+              Back to home
+            </Button>
+          }
+        />
+      )}
+
+      {!isLoading && orders.length > 0 && (
+        <>
+          <p className="sr-only" aria-live="polite">
+            {isFetchingNextPage
+              ? "Loading more orders."
+              : `Showing ${orders.length} ${orders.length === 1 ? "order" : "orders"}.`}
+          </p>
+          <ul className="divide-y divide-line">
+            {orders.map((order) => (
+              <OrderRow key={order.id} order={order} />
+            ))}
+          </ul>
+          {!compact && hasNextPage && (
+            <Button
+              ref={loadMoreRef}
+              variant="secondary"
+              size="sm"
+              disabled={isFetchingNextPage}
+              onClick={() => void handleLoadMore()}
+              className="min-h-11 self-start"
+            >
+              {isFetchingNextPage ? "Loading" : "Load more"}
             </Button>
           )}
         </>

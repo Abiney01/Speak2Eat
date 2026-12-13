@@ -64,6 +64,8 @@ class Cart(TypedDict):
     """Canonical cart representation with all monetary fields in integer paise."""
 
     provider: str
+    restaurant_id: str
+    restaurant_name: str
     items: list[CartItem]
     subtotal_paise: int
     fees_paise: int
@@ -318,8 +320,19 @@ class MockFoodProvider:
             )
 
         fees_paise = DELIVERY_FEE_PAISE if items else 0
+        restaurant_id = ""
+        restaurant_name = ""
+        if self._cart_quantities:
+            first_id = next(iter(self._cart_quantities))
+            restaurant_id = _DISHES_BY_ID[first_id].restaurant_id
+            restaurant_name = next(
+                (r.name for r in _RESTAURANTS if r.id == restaurant_id),
+                "",
+            )
         return {
             "provider": self.provider_name,
+            "restaurant_id": restaurant_id,
+            "restaurant_name": restaurant_name,
             "items": items,
             "subtotal_paise": subtotal_paise,
             "fees_paise": fees_paise,

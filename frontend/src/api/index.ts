@@ -30,12 +30,24 @@ export {
 } from "./profile";
 export {
   fetchOrders,
+  parseOrderListResponse,
+  type OrderItemRecord,
   type OrderListResponse,
   type OrderRecord,
 } from "./orders";
 export {
+  deleteFavoriteDish,
+  deleteFavoriteRestaurant,
+  deleteTasteData,
+  fetchFavoriteDishes,
+  fetchFavoriteRestaurants,
   fetchPreferences,
   updatePreferences,
-  type PreferenceRecord,
+  type AllergyType,
+  type DietType,
+  type FavoriteDish,
+  type FavoriteRestaurant,
+  type PreferenceData,
   type PreferenceUpdatePayload,
+  type SpiceLevel,
 } from "./preferences";

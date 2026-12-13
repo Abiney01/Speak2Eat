@@ -1,11 +1,22 @@
 import { formatInr } from "../../utils/format";
 
+const inrPaiseFormatter = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 export interface MoneyProps {
-  amount: number;
+  amount?: number;
+  paise?: number;
   className?: string;
 }
 
-export function Money({ amount, className }: MoneyProps) {
+export function Money({ amount, paise, className }: MoneyProps) {
   const classes = ["tabular-nums", className].filter(Boolean).join(" ");
-  return <span className={classes}>{formatInr(amount)}</span>;
+  if (paise !== undefined) {
+    return <span className={classes}>{inrPaiseFormatter.format(paise / 100)}</span>;
+  }
+  return <span className={classes}>{formatInr(amount ?? 0)}</span>;
 }

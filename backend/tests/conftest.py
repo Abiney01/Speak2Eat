@@ -6,10 +6,12 @@ import pytest
 
 from app.db.account_repositories import (
     InMemoryAddressRepository,
+    InMemoryFavoriteRepository,
     InMemoryOrderRepository,
     InMemoryPreferenceRepository,
     InMemoryProviderConnectionRepository,
     set_address_repository,
+    set_favorite_repository,
     set_order_repository,
     set_preference_repository,
     set_provider_connection_repository,
@@ -65,11 +67,13 @@ def _reset_test_state() -> Iterator[None]:
     connection_repo = InMemoryProviderConnectionRepository()
     order_repo = InMemoryOrderRepository()
     preference_repo = InMemoryPreferenceRepository()
+    favorite_repo = InMemoryFavoriteRepository()
     set_user_repository(user_repo)
     set_address_repository(address_repo)
     set_provider_connection_repository(connection_repo)
     set_order_repository(order_repo)
     set_preference_repository(preference_repo)
+    set_favorite_repository(favorite_repo)
     rate_limiter.reset()
     session_store.reset()
     daily_budget_store.reset()
@@ -79,6 +83,7 @@ def _reset_test_state() -> Iterator[None]:
     connection_repo.reset()
     order_repo.reset()
     preference_repo.reset()
+    favorite_repo.reset()
     rate_limiter.reset()
     session_store.reset()
     daily_budget_store.reset()

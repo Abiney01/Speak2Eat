@@ -9,9 +9,10 @@ function makeOrderWithDate(placed_at: string): OrderRecord {
   return {
     id: 1,
     provider: "SWIGGY",
-    provider_order_ref: "ORD-1",
-    items: [{ id: 1, name: "Idli", quantity: 2, price: 100 }],
-    total: 200,
+    restaurant_id: "r1",
+    restaurant_name: "Kitchen 1",
+    items: [{ id: 1, item_id: "i1", name: "Idli", quantity: 2, price_paise: 10000 }],
+    total_paise: 20000,
     status: "PLACED",
     placed_at,
   };

@@ -153,3 +153,34 @@ def provider_label_for(app_env: AppEnv, ordering_mode: OrderingMode) -> str:
     if app_env == "production":
         return "swiggy" if ordering_mode == "live" else "disabled"
     return "mock"
+
+
+MIN_SECRET_LENGTH = 32
+_PLACEHOLDER_EXACT = frozenset({"change-me", "changeme", "replace-me", "placeholder", "secret"})
+_PLACEHOLDER_PREFIXES = ("change-me-", "changeme-", "replace-me-", "placeholder-", "your-")
+
+
+def is_placeholder_secret(value: str) -> bool:
+    """Return True if value matches a known placeholder (whole/prefix) or has low entropy."""
+    lowered = value.strip().lower()
+    if not lowered:
+        return True
+    if lowered in _PLACEHOLDER_EXACT or any(lowered.startswith(p) for p in _PLACEHOLDER_PREFIXES):
+        return True
+    return len(set(lowered)) < 8
+
+
+def agent_internal_secret_failures(agent_secret: str, livekit_secret: str) -> list[str]:
+    """Return validation failure names for AGENT_INTERNAL_SECRET (names only, no values)."""
+    failures: list[str] = []
+    cleaned = agent_secret.strip()
+    if not cleaned:
+        failures.append("empty")
+        return failures
+    if is_placeholder_secret(cleaned):
+        failures.append("placeholder")
+    if len(cleaned) < MIN_SECRET_LENGTH:
+        failures.append("too_short")
+    if livekit_secret.strip() and cleaned == livekit_secret.strip():
+        failures.append("matches_livekit_secret")
+    return failures

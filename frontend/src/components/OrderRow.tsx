@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { OrderRecord } from "../api";
-import { formatRelativeOrderDate } from "../utils/format";
+import { formatRelativeOrderDate, paiseToRupees } from "../utils/format";
 import { Badge, CartIcon, ChevronDownIcon, Icon, Money, PriceRow } from "./ui";
 
 function formatProvider(provider: string): string {
@@ -12,7 +12,10 @@ function formatProvider(provider: string): string {
 }
 
 function formatStatus(status: string): string {
-  if (!status) return "Unknown";
+  const upper = status.trim().toUpperCase();
+  if (!upper) return "Unknown";
+  if (upper === "SIMULATED" || upper === "PLACED") return "Placed";
+  if (upper === "FAILED") return "Failed";
   const cleaned = status.replace(/_/g, " ").trim().toLowerCase();
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
@@ -25,12 +28,9 @@ export function OrderRow({ order }: OrderRowProps) {
   const [expanded, setExpanded] = useState(false);
   const itemSummary =
     order.items.length > 0
-      ? order.items.map((item) => `${item.quantity} ${item.name}`).join(", ")
+      ? order.items.map((item) => `${item.quantity} × ${item.name}`).join(", ")
       : "No items recorded";
 
-  const orderNumber = order.provider_order_ref
-    ? `#${order.provider_order_ref}`
-    : `Order #${order.id}`;
   const isSimulated = order.status.toUpperCase() === "SIMULATED";
 
   return (
@@ -48,24 +48,25 @@ export function OrderRow({ order }: OrderRowProps) {
 
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="truncate text-sm font-semibold text-ink tabular-nums">
-                {orderNumber}
+              <span className="truncate text-sm font-semibold text-ink">
+                {order.restaurant_name}
               </span>
               {isSimulated && <Badge variant="tint">Practice</Badge>}
             </div>
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-ink-soft">
               <span>{formatRelativeOrderDate(order.placed_at)}</span>
-              <span className="truncate">
-                · {formatProvider(order.provider)} · {itemSummary}
-              </span>
-              <span className="font-medium">· {formatStatus(order.status)}</span>
+              <span>·</span>
+              <span>{formatProvider(order.provider)}</span>
+              <span>·</span>
+              <span className="truncate">{itemSummary}</span>
+              <Badge variant="neutral">{formatStatus(order.status)}</Badge>
             </div>
           </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
           <Money
-            amount={Number(order.total)}
+            paise={order.total_paise}
             className="text-base font-semibold text-ink"
           />
           <Icon
@@ -90,9 +91,9 @@ export function OrderRow({ order }: OrderRowProps) {
                   className="flex items-baseline justify-between gap-3"
                 >
                   <span>
-                    {item.name} ×{item.quantity}
+                    {item.quantity} × {item.name}
                   </span>
-                  <Money amount={Number(item.price) * item.quantity} />
+                  <Money paise={item.price_paise * item.quantity} />
                 </li>
               ))}
             </ul>
@@ -100,7 +101,7 @@ export function OrderRow({ order }: OrderRowProps) {
             <p className="text-ink-soft">No items recorded.</p>
           )}
           <div className="mt-2 border-t border-tint-strong pt-2">
-            <PriceRow label="Total" amount={Number(order.total)} emphasis />
+            <PriceRow label="Total" amount={paiseToRupees(order.total_paise)} emphasis />
           </div>
         </div>
       )}

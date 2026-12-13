@@ -5,10 +5,18 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from difflib import SequenceMatcher
 from typing import Any
 
 from gate import CheckoutState, render_cart_summary
+from recommender import (
+    FavoriteDishRef,
+    FavoriteRestaurantRef,
+    TasteProfile,
+    recommend_dishes,
+)
 from settings import get_agent_settings
 from tools.provider import FoodProvider, OrderingDisabledError
 from tools.schemas import (
@@ -20,7 +28,10 @@ from tools.schemas import (
     CartItemRemoveArgs,
     CartItemSetArgs,
     GetMenuArgs,
+    GetRecommendationsArgs,
+    SaveFavoriteArgs,
     SearchRestaurantsArgs,
+    SetPreferenceArgs,
 )
 from untrusted import PLACEHOLDER, sanitize_untrusted_text, wrap_untrusted_text
 
@@ -133,13 +144,61 @@ def _resolve_from_candidates(
 class ToolDispatcher:
     """Enforces tool allowlist, per-turn call cap, strict schemas, and result wrapping."""
 
-    def __init__(self, provider: FoodProvider, checkout_state: CheckoutState) -> None:
+    def __init__(
+        self,
+        provider: FoodProvider,
+        checkout_state: CheckoutState,
+        *,
+        taste_profile: TasteProfile | None = None,
+        on_save_favorite: Callable[[str, dict[str, Any]], Awaitable[bool]] | None = None,
+        on_save_preference: Callable[[str, str], Awaitable[bool]] | None = None,
+        on_mood_selected: Callable[[str], None] | None = None,
+    ) -> None:
         self._provider = provider
         self._checkout_state = checkout_state
+        self._taste_profile: TasteProfile = taste_profile or TasteProfile()
+        self._on_save_favorite = on_save_favorite
+        self._on_save_preference = on_save_preference
+        self._on_mood_selected = on_mood_selected
         self._calls_this_turn = 0
         self._all_restaurants: list[dict[str, Any]] | None = None
+        self._last_searched_restaurants: list[dict[str, Any]] = []
         self._current_menu_restaurant_id: str | None = None
         self._current_menu_items: list[dict[str, Any]] = []
+        self._last_order_restaurant: dict[str, Any] | None = None
+        self._last_order_items: list[dict[str, Any]] = []
+
+    @property
+    def taste_profile(self) -> TasteProfile:
+        """Return the current session-cached TasteProfile."""
+        return self._taste_profile
+
+    def set_taste_profile(self, profile: TasteProfile) -> None:
+        """Update the session-cached TasteProfile."""
+        self._taste_profile = profile
+
+    def record_order_context(self, cart: dict[str, Any]) -> None:
+        """Record the latest verified order's restaurant and items for save_favorite."""
+        rest_id = str(cart.get("restaurant_id") or "")
+        rest_name = str(cart.get("restaurant_name") or "")
+        if rest_id:
+            self._last_order_restaurant = {
+                "id": rest_id,
+                "name": rest_name,
+                "provider": str(cart.get("provider") or "SWIGGY"),
+            }
+        items = cart.get("items")
+        if isinstance(items, list):
+            self._last_order_items = [
+                {
+                    "id": str(i.get("id") or ""),
+                    "restaurant_id": rest_id,
+                    "name": str(i.get("name") or ""),
+                    "price_paise": int(i.get("price_paise", 0)),
+                }
+                for i in items
+                if isinstance(i, dict) and i.get("id")
+            ]
 
     def reset_turn(self) -> None:
         """Reset per-turn tool call counter."""
@@ -232,6 +291,7 @@ class ToolDispatcher:
         if tool_name == "search_restaurants":
             assert isinstance(args, SearchRestaurantsArgs)
             rows = await self._provider.search_restaurants(args.query, args.cuisine)
+            self._last_searched_restaurants = list(rows)
             formatted = []
             for r in rows[:5]:
                 raw_cuisines = r.get("cuisines") if r.get("cuisines") is not None else r.get("cuisine", "")
@@ -317,7 +377,132 @@ class ToolDispatcher:
             cart = await self._provider.get_cart()
             return _format_cart_result(cart)
 
+        if tool_name == "get_recommendations":
+            assert isinstance(args, GetRecommendationsArgs)
+            if args.mood is not None and self._on_mood_selected is not None:
+                self._on_mood_selected(args.mood)
+            candidates = list(self._current_menu_items)
+            if not candidates:
+                restaurants = (
+                    list(self._last_searched_restaurants)
+                    if self._last_searched_restaurants
+                    else await self._provider.search_restaurants("", None)
+                )
+                for r in restaurants[:3]:
+                    rid = str(r.get("id") or "")
+                    if rid:
+                        candidates.extend(await self._provider.get_menu(rid))
+            recs = recommend_dishes(candidates, self._taste_profile, mood=args.mood, limit=2)
+            if not recs:
+                return "No matching dishes found within your dietary preferences and budget."
+            formatted_recs = [
+                f"{wrap_untrusted_text(rec.name, field='dish_name')} "
+                f"(id={rec.item_id}, restaurant_id={rec.restaurant_id}, "
+                f"price={_format_paise_rupees(rec.price_paise)}, reason={rec.reason_code})"
+                for rec in recs
+            ]
+            return "; ".join(formatted_recs)
+
+        if tool_name == "save_favorite":
+            assert isinstance(args, SaveFavoriteArgs)
+            if args.kind == "dish":
+                pool = [*self._current_menu_items, *self._last_order_items]
+                match = next((i for i in pool if str(i.get("id") or "") == args.id), None)
+                if match is None:
+                    return (
+                        f"Tool error: dish id '{_clean_ref(args.id)}' is not in the last fetched menu or order."
+                    )
+                rest_id = str(match.get("restaurant_id") or self._current_menu_restaurant_id or "")
+                name = str(match.get("name") or "")
+                price_paise = int(match.get("price_paise", 0))
+                if not any(d.item_id == args.id for d in self._taste_profile.favorite_dishes):
+                    new_fav = FavoriteDishRef(
+                        provider="SWIGGY",
+                        restaurant_id=rest_id,
+                        item_id=args.id,
+                        name=name,
+                        price_paise=price_paise,
+                        order_count=0,
+                    )
+                    self._taste_profile = replace(
+                        self._taste_profile,
+                        favorite_dishes=(*self._taste_profile.favorite_dishes, new_fav),
+                    )
+                if self._on_save_favorite is not None:
+                    await self._on_save_favorite(
+                        "dish",
+                        {
+                            "restaurant_id": rest_id,
+                            "item_id": args.id,
+                            "name": name,
+                            "price_paise": price_paise,
+                        },
+                    )
+                return f"Saved {wrap_untrusted_text(name, field='dish_name')} as a favorite dish."
+
+            # kind == "restaurant"
+            rest_pool: list[dict[str, Any]] = list(self._last_searched_restaurants)
+            if self._all_restaurants:
+                rest_pool.extend(self._all_restaurants)
+            if self._last_order_restaurant is not None:
+                rest_pool.append(self._last_order_restaurant)
+            match_rest = next((r for r in rest_pool if str(r.get("id") or "") == args.id), None)
+            if match_rest is None and self._current_menu_restaurant_id == args.id:
+                match_rest = {"id": args.id, "name": args.id}
+            if match_rest is None:
+                return (
+                    f"Tool error: restaurant id '{_clean_ref(args.id)}' is not in the last fetched menu or order."
+                )
+            rest_name = str(match_rest.get("name") or args.id)
+            if not any(r.restaurant_id == args.id for r in self._taste_profile.favorite_restaurants):
+                new_rest = FavoriteRestaurantRef(
+                    provider="SWIGGY",
+                    restaurant_id=args.id,
+                    name=rest_name,
+                )
+                self._taste_profile = replace(
+                    self._taste_profile,
+                    favorite_restaurants=(*self._taste_profile.favorite_restaurants, new_rest),
+                )
+            if self._on_save_favorite is not None:
+                await self._on_save_favorite(
+                    "restaurant",
+                    {"restaurant_id": args.id, "name": rest_name},
+                )
+            return f"Saved {wrap_untrusted_text(rest_name, field='restaurant_name')} as a favorite restaurant."
+
+        if tool_name == "set_preference":
+            assert isinstance(args, SetPreferenceArgs)
+            if not args.confirmed:
+                return (
+                    f"Read-back required before saving: ask the user to confirm setting "
+                    f"{args.field} to {args.value}, then call set_preference with confirmed=True."
+                )
+            self._apply_preference_to_profile(args.field, args.value)
+            if self._on_save_preference is not None:
+                ok = await self._on_save_preference(args.field, args.value)
+                if not ok:
+                    return "Preference noted for this session, but could not be saved right now."
+            return f"Saved {args.field}={args.value}."
+
         # request_checkout: summary only, never places an order
         cart = await self._provider.get_cart()
         self._checkout_state.issue_confirm_token(cart)
         return f"{render_cart_summary(cart)} Tap Confirm in the app to place the order."
+
+    def _apply_preference_to_profile(self, field: str, value: str) -> None:
+        if field == "diet":
+            self._taste_profile = replace(self._taste_profile, diet=value)
+        elif field == "spice_level":
+            self._taste_profile = replace(self._taste_profile, spice_level=value)
+        elif field == "allergies":
+            parts = tuple(p.strip() for p in value.split(",") if p.strip())
+            self._taste_profile = replace(self._taste_profile, allergies=parts)
+        elif field == "cuisines":
+            parts = tuple(p.strip() for p in value.split(",") if p.strip())
+            self._taste_profile = replace(self._taste_profile, cuisines=parts)
+        elif field == "budget_max_inr":
+            self._taste_profile = replace(self._taste_profile, budget_max_paise=int(value) * 100)
+        elif field == "dislikes":
+            parts = tuple(p.strip() for p in value.split(",") if p.strip())
+            self._taste_profile = replace(self._taste_profile, dislikes=parts)

@@ -75,7 +75,7 @@ def test_authenticated_token_is_hardened_and_scoped() -> None:
     assert body1["url"] == settings.livekit_url
 
     claims = TokenVerifier(
-        settings.livekit_api_key, settings.livekit_api_secret
+        settings.livekit_api_key, settings.livekit_api_secret.get_secret_value()
     ).verify(body1["token"])
     assert claims.identity == auth_body["user_id"]
     assert claims.video.room_join is True
@@ -87,7 +87,7 @@ def test_authenticated_token_is_hardened_and_scoped() -> None:
 
     raw_claims = jwt.decode(
         body1["token"],
-        settings.livekit_api_secret,
+        settings.livekit_api_secret.get_secret_value(),
         algorithms=["HS256"],
     )
     assert raw_claims["exp"] - raw_claims["nbf"] <= settings.livekit_token_ttl_seconds

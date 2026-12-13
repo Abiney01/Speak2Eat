@@ -2,7 +2,7 @@
 
 A voice food ordering agent that remembers what you like, recommends what to eat, and places the order through the Swiggy MCP servers after an explicit confirmation.
 
-**Status:** Scaffolded & booting. Core infrastructure, database schema, FastAPI health endpoint, LiveKit voice agent session wiring, and Vite + Tailwind frontend are in place; business logic, Swiggy MCP tool wrappers, recommender, and confirmation gate are stubbed with `TODO`s.
+**Status:** Simulated end-to-end voice ordering, confirmation gate, order history (`/history`), taste profile & favorites (`/profile`), two-stage recommender, and S3/P1/D1 hardening are implemented and tested against `MockFoodProvider`. Real Swiggy MCP OAuth + `SwiggyProvider` (`ORDERING_MODE=live`) are not yet wired (M5).
 
 ---
 
@@ -87,8 +87,7 @@ PostgreSQL + pgvector (Prisma)     Redis (sessions, short caches)
 speak2eat/
 ├── README.md
 ├── docker-compose.yml              # Postgres+pgvector, Redis, Kokoro, LiveKit
-├── .env.example                    # Full environment template (reference)
-├── .env.development.example        # Development profile template (copied by init scripts)
+├── .env.example                    # Development environment template (copied by init scripts)
 ├── .env.production.example         # Production profile template (replace change-me values)
 ├── .gitignore
 ├── scripts/
@@ -155,9 +154,11 @@ Defined in `backend/prisma/schema.prisma` (`postgresqlExtensions` with `vector`)
 | --- | --- | --- |
 | `users` | `User` | `id`, `email`, `name`, `phone`, `created_at` |
 | `addresses` | `Address` | `id`, `user_id`, `label`, `line1`, `line2`, `city`, `pincode`, `is_default`, `created_at` |
-| `preferences` | `Preference` | `user_id`, `cuisines`, `spice_level`, `diet`, `budget`, `dislikes` |
-| `orders` | `Order` | `id`, `user_id`, `provider`, `provider_order_ref`, `status`, `total`, `placed_at` |
-| `order_items` | `OrderItem` | `id`, `order_id`, `name`, `quantity`, `price` |
+| `preferences` | `Preference` | `user_id`, `diet`, `allergies`, `spice_level`, `cuisines`, `budget_min_paise`, `budget_max_paise`, `dislikes`, `updated_at` |
+| `favorite_restaurants` | `FavoriteRestaurant` | `id`, `user_id`, `provider`, `restaurant_id`, `name`, `pinned`, `order_count`, `last_ordered_at` |
+| `favorite_dishes` | `FavoriteDish` | `id`, `user_id`, `provider`, `restaurant_id`, `restaurant_name`, `dish_id`, `name`, `price_paise`, `pinned`, `order_count`, `last_ordered_at` |
+| `orders` | `Order` | `id`, `user_id`, `provider`, `provider_order_ref`, `idempotency_key`, `status`, `total_paise`, `restaurant_id`, `restaurant_name`, `mood_tag`, `placed_at` |
+| `order_items` | `OrderItem` | `id`, `order_id`, `item_id`, `name`, `quantity`, `price_paise` |
 | `provider_connections` | `ProviderConnection` | `id`, `user_id`, `provider`, `encrypted_token`, `expires_at`, `status`, `created_at` |
 | `dish_embeddings` | `DishEmbedding` | `id`, `user_id`, `dish_name`, `embedding` (`vector(512)`) |
 
@@ -176,7 +177,23 @@ All `/api/me/*`, `/api/operators/*`, and `/api/orders` routes require an authent
 | `GET /api/operators` | List supported providers (`SWIGGY`, `ZOMATO`) with `connected` status and `mode: "mock"` |
 | `POST /api/operators/{provider}/connect` | Store an encrypted mock credential (`status: "CONNECTED"`; real OAuth TODO) |
 | `DELETE /api/operators/{provider}/connect` | Disconnect the provider for the current user |
-| `GET /api/orders` | List current user's orders newest-first with `items` and `limit`/`offset` pagination |
+| `GET /api/orders` | List current user's orders newest-first with `items` and `(placedAt, id)` cursor pagination (`next_cursor`, `has_more`) |
+| `GET /api/orders/{id}` | Return a single owned order with `items` (returns `404` for missing or other user's order) |
+| `GET /api/preferences` | Get current user's structured taste preferences (`diet`, `allergies`, `spice_level`, `cuisines`, budget, `dislikes`) |
+| `PUT /api/preferences` | Replace/update current user's structured taste preferences |
+| `GET /api/favorites/restaurants` | List current user's favorite restaurants |
+| `POST /api/favorites/restaurants` | Add a restaurant to favorites |
+| `PATCH /api/favorites/restaurants/{id}` | Pin/unpin an owned favorite restaurant |
+| `DELETE /api/favorites/restaurants/{id}` | Remove an owned favorite restaurant |
+| `GET /api/favorites/dishes` | List current user's favorite dishes |
+| `POST /api/favorites/dishes` | Add a dish to favorites |
+| `PATCH /api/favorites/dishes/{id}` | Pin/unpin an owned favorite dish |
+| `DELETE /api/favorites/dishes/{id}` | Remove an owned favorite dish |
+| `DELETE /api/me/taste-data` | Wipe current user's preferences, favorites, and order mood tags |
+| `POST /api/internal/orders` | Agent-internal (`X-Agent-Secret`) idempotent order persistence (`SIMULATED` / `FAILED`) |
+| `GET /api/internal/users/{user_id}/taste-profile` | Agent-internal (`X-Agent-Secret`) compact taste profile + favorites fetch |
+| `PUT /api/internal/users/{user_id}/taste-profile` | Agent-internal (`X-Agent-Secret`) post-order preference update |
+| `POST /api/internal/favorites/from-order` | Agent-internal (`X-Agent-Secret`) derive favorite dishes/restaurants from a verified order |
 
 ### LiveKit data topics
 
@@ -189,10 +206,12 @@ All data messages use `reliable=True` and `destination_identities` scoped to the
 | `s2e.checkout` | Agent → User | `{confirm_token, session_id, expires_at, summary_hash, summary_text}` | Sent after `request_checkout`; `expires_at` is Unix epoch ms |
 | `s2e.confirm` | User → Agent | `{type:"confirm", confirm_token, session_id}` | Validated against sender identity, cart hash, expiry, and single-use |
 | `s2e.cancel` | User → Agent | `{type:"cancel", session_id}` | Clears active `CheckoutState` |
-| `s2e.order_result` | Agent → User | `{status, message, order_ref}` | `status` is `ordering_disabled`, `rejected`, `cancelled`, or `placed` |
+| `s2e.order_result` | Agent → User | `{status, message, order_ref, history_saved?}` | `status` is `ordering_disabled`, `rejected`, `cancelled`, or `placed` |
 | `s2e.chat` | User → Agent | `{type:"chat", session_id, message_id, text}` | Trimmed 1–500 chars, control chars stripped, domain-guarded, one in-flight turn per session |
 | `s2e.chat_reply` | Agent → User | `{session_id, in_reply_to, message_id, text, final}` | Verified against provider cart; `final:true` ends the turn |
 | `s2e.mode` | User → Agent | `{type:"mode", session_id, mode:"voice"\|"chat"}` | Toggles TTS, transcription, and mic input; agent defaults to `chat` until received |
+| `s2e.scenario` | User → Agent | `{scenario}` | Dev-only mock scenario switch (`APP_ENV=development`) |
+| `s2e.request_checkout` | User → Agent | `{type:"request_checkout"}` | Requests checkout summary from the active cart |
 
 ### Frontend screens & routes
 
@@ -202,6 +221,8 @@ All data messages use `reliable=True` and `destination_identities` scoped to the
 | Operator | `OperatorPage` | Select and connect food app (`Swiggy` / `Zomato` mock) |
 | Home | `/` (`App.tsx`) | Desktop 55/45 (`VoicePanel` + `CartPanel` + `OrderHistoryList`) with `"Review order"` CTA; mobile `VoicePanel` (with `md:hidden` in-chat `"Review order"`) + sticky bottom bar opening `Cart` / `History` `Sheet` |
 | Checkout | `/checkout` (`CheckoutPage.tsx`) | `CheckoutSummary`, `ConfirmBar` (56px `Confirm order`, `Cancel`, expiry countdown), `CartChangedAlert`, and practice/order result; redirects to `/` only if `orderResult` is absent and cart or checkout payload is missing |
+| History | `/history` (`HistoryPage.tsx`) | Dedicated order history page reusing `OrderHistoryList` with auth + operator guards, linked from `UserMenu` and `CartPanel` |
+| Profile | `/profile` (`ProfilePage.tsx`) | Structured taste preferences, favorite restaurants/dishes management, and `Wipe taste data` confirmation sheet |
 | UI Kit | `/_kit` (`KitPage.tsx`, dev only) | Quiet Kitchen primitive gallery |
 
 HNSW index for cosine similarity search on `dish_embeddings`:
@@ -237,16 +258,16 @@ CREATE INDEX IF NOT EXISTS ix_dish_embeddings_embedding_hnsw
   powershell -ExecutionPolicy Bypass -File .\scripts\init.ps1
   ```
 
-Both scripts copy `.env.development.example` to `.env` (if missing), start Docker Compose, enable `pgvector`, sync `backend` and `agent` dependencies, push the Prisma schema + HNSW index, and install `frontend` packages.
+Both scripts copy `.env.example` to `.env` (if missing), start Docker Compose, enable `pgvector`, sync `backend` and `agent` dependencies, push the Prisma schema + HNSW index, and install `frontend` packages.
 
 ### Manual setup
 
 1. **Configure environment variables**
 
-   Copy `.env.development.example` (for local development) or `.env.production.example` (for production) to `.env` (never commit `.env`):
+   Copy `.env.example` (for local development) or `.env.production.example` (for production) to `.env` (never commit `.env`):
 
    ```bash
-   cp .env.development.example .env
+   cp .env.example .env
    ```
 
    Validate your `.env` against the active profile (prints rule pass/fail only, never values):
@@ -434,6 +455,18 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
 
 ---
 
+## Environments
+
+| Profile | Template | Allowed `ORDERING_MODE` | Redis on error | Notes |
+| --- | --- | --- | --- | --- |
+| `development` | `.env.example` | `disabled`, `simulated` | In-memory fallback | Allows `MOCK_SCENARIO`, `LOG_TOOL_RESULTS`, `s2e.scenario`, and `/_kit` |
+| `production` | `.env.production.example` | `disabled` (or `live` with full gate) | Fails closed (`503`) | Refuses `simulated`, `MOCK_SCENARIO`, `LOG_TOOL_RESULTS=true`, and placeholder/weak secrets |
+
+- Validate any `.env` before boot with `./scripts/check-env.sh --profile <development|production>` (or `.\scripts\check-env.ps1` on Windows).
+- `ORDERING_MODE=live` requires `APP_ENV=production`, `SWIGGY_LIVE_ENABLED=true`, `SWIGGY_OAUTH_CLIENT_ID`, and a public `https://` `SWIGGY_MCP_FOOD_URL`; `SwiggyProvider` itself is not implemented yet (`NotImplementedError`), so live ordering remains unreachable.
+
+---
+
 ## Security
 
 - **Login & password hashing (`backend/app/api/auth.py`):** Minimal email + password authentication (`POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`). Emails are normalized to lowercase and passwords (10–128 chars) are hashed with Argon2id (`argon2-cffi`, parameters in `settings.py`). Unknown-email logins run a dummy Argon2id verify for uniform timing, errors never reveal whether an email exists, and hashes are upgraded automatically if parameters change.
@@ -444,10 +477,10 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
   - Frontend keeps the LiveKit token in memory only (no `localStorage`, `sessionStorage`, or `dangerouslySetInnerHTML`), renders transcript/menu text as plain text, and sets a strict CSP (`script-src 'self'`, no inline scripts, `connect-src` limited to API and LiveKit URLs) in `vite.config.ts` and `index.html`.
 - **Abuse limits & budgets (`backend/app/security.py`, `agent/limits.py`):**
   - Sliding-window rate limiters (per-IP & per-email login brute-force protection, registration, and LiveKit token requests returning `429` + `Retry-After`), concurrent session store (global `20`, per-user `2`), and per-user daily token budgets are backed by Redis. In `APP_ENV=development`, Redis errors fall back to in-memory; in `production`, login, registration, and session creation **fail closed** (`503`).
-  - LiveKit token creation (`/api/livekit/token`) enforces `20/min` per IP (`LIVEKIT_IP_RATE_LIMIT`), `10/min` per user (`LIVEKIT_TOKEN_RATE_LIMIT`), a per-user concurrent session cap (`2`, `MAX_CONCURRENT_SESSIONS_PER_USER`), and the per-user daily token budget (`100000`, `MAX_USER_DAILY_TOKENS`).
+  - LiveKit token creation (`/api/livekit/token`) enforces `40/min` per IP (`LIVEKIT_IP_RATE_LIMIT`), `20/min` per user (`LIVEKIT_TOKEN_RATE_LIMIT`), a per-user concurrent session cap (`2`, `MAX_CONCURRENT_SESSIONS_PER_USER`), and the per-user daily token budget (`100000`, `MAX_USER_DAILY_TOKENS`).
   - Concurrent slots are released on disconnect (`/api/livekit/release`, `/api/livekit/internal/release`) and expire by TTL (`livekit_token_ttl_seconds + max_session_duration_seconds`).
   - The voice agent enforces max session duration (`900s`, `MAX_SESSION_DURATION_SECONDS`), idle timeout (`120s`, `SESSION_IDLE_TIMEOUT_SECONDS`), voice turns-per-minute (`12`, `MAX_TURNS_PER_MINUTE`), chat turns-per-minute (`20`, `MAX_CHAT_TURNS_PER_MINUTE`), per-turn history (`12` turns, `MAX_HISTORY_TURNS`) and `max_completion_tokens` (`300`, `LLM_MAX_OUTPUT_TOKENS`), per-session token budget (`16000`, `MAX_SESSION_TOKENS`), and per-user daily token budget (`100000`, `MAX_USER_DAILY_TOKENS`), speaking a pre-written closing line and disconnecting cleanly on limit hit without retrying daily-limit `429`s (chat rate-limit excess returns `"Please wait a moment."` without an LLM call).
-- **Key rotation (`backend/app/swiggy_auth/token_store.py`):** `TOKEN_ENCRYPTION_KEYS` configures `MultiFernet` (first key encrypts, all keys decrypt), with `reencrypt_stored_provider_tokens` to rotate stored `provider_connections` rows. Non-dev startup fails closed if `SESSION_SECRETS`, `TOKEN_ENCRYPTION_KEYS`, or default Postgres/LiveKit credentials are missing or unsafe.
+- **Key rotation (`backend/app/swiggy_auth/token_store.py`):** `TOKEN_ENCRYPTION_KEYS` configures `MultiFernet` (first key encrypts, all keys decrypt), with `reencrypt_stored_provider_tokens` to rotate stored `provider_connections` rows. Non-dev startup fails closed if `SESSION_SECRETS`, `TOKEN_ENCRYPTION_KEYS`, `AGENT_INTERNAL_SECRET`, or default Postgres/LiveKit credentials are missing or unsafe. `AGENT_INTERNAL_SECRET` is a dedicated shared secret (>= 32 chars, distinct from `LIVEKIT_API_SECRET`) sent via `X-Agent-Secret` for agent-to-backend internal calls.
 - **Logging, retention & privacy (`backend/app/logging_config.py`, `agent/latency.py`):** A `RedactingFilter` masks phone numbers, emails, long digit strings, address-like fragments, passwords, tokens, and cookies; `httpx` stays at `WARNING`; latency logs record timings only. Transcripts are not stored by default (`TRANSCRIPT_RETENTION_DAYS=0`). The frontend shows a privacy & consent notice before starting the microphone.
 - **Delete my data (`DELETE /api/auth/me`):** Password-verified endpoint that deletes the user's rows across `users`, `addresses`, `preferences`, `orders`, `order_items`, `provider_connections`, and `dish_embeddings`, clears their Redis keys, and clears the session cookie.
 - **Docker hardening (`docker-compose.yml`, `.env.example`):** All published ports bind to `127.0.0.1`, images are pinned by digest (no `:latest`), Postgres and LiveKit credentials are read from `.env`, and Redis is password-protected (`--requirepass`). Replace all `.env.example` dev credentials before any real deployment.
@@ -457,8 +490,17 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
   - Email verification, password reset, MFA, OAuth login, and account lockout notifications.
   - Data export endpoint.
   - Full privacy policy and DPDP Act review.
-  - Real MCP tool-description pinning and taste/order storage design.
+  - Real MCP tool-description pinning (`SwiggyProvider` in M5).
   - Deployment hardening, monitoring, and alerts in M6.
+
+### Hardening status
+
+| Track | Scope | Status | Notes |
+| --- | --- | --- | --- |
+| **S3** | Auth, session rotation, CSRF/CSP/XSS, Redis rate limits & budgets, MultiFernet key rotation, `RedactingFilter`, `DELETE /api/auth/me`, Docker hardening | **Partial** | Core controls implemented & tested; email verification, password reset, MFA, data export, and DPDP review remain open |
+| **P1** | Untrusted-data sanitization/delimiting, structured memory, tool allowlist/caps, spoken reply verification | **Partial** | `untrusted.py`, `memory.py`, `ToolDispatcher`, and `guard.py` implemented; live MCP tool-description pinning awaits M5 |
+| **P2** | Structured taste preferences, `favorite_restaurants` / `favorite_dishes`, `/profile` UI, two-stage recommender & post-order memory | **Done (simulated)** | End-to-end with `MockFoodProvider` and in-memory/pgvector path; live Swiggy catalog & production embedding pipeline await M5 |
+| **D1** | `Order`/`OrderItem` paise schema, `OrderStatus` enum, `scripts/db_constraints.sql` CHECKs + HNSW, cursor pagination, `/history` UI | **Done** | Deprecated `orders.total` / `order_items.price` scheduled for drop not before `2027-01-06` |
 
 ### Prompt injection defenses
 
@@ -469,7 +511,7 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
 - **Deployment checklist:** Always set `APP_ENV=production` explicitly in production compose/deploy files (an unset `APP_ENV` defaults to `development`) and run `scripts/check-env --profile production` before starting services.
 - **Still open:**
   - **Real MCP tool-description pinning** (hash/allowlist verification against live Swiggy MCP servers once wired).
-  - **Storage & persistence design** for taste profiles, combo derivation, and order history.
+  - **Storage & persistence design** for taste profiles and combo derivation (order history implemented).
 
 ---
 
@@ -538,6 +580,9 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 | `401` from Swiggy | Token expired. Re-run the login flow |
 | Browser cannot connect to LiveKit in Docker | UDP port mapping or ICE IP. Check `--node-ip 127.0.0.1` and ports `7881` and `7882/udp`, or use LiveKit Cloud |
 | Agent says a total that does not match the cart | Reply check is missing. Replace with the deterministic summary |
+| Orders not saved in dev | Run `./scripts/init.sh --ensure-secrets` (or `.\scripts\init.ps1 -EnsureSecrets`), then restart backend and agent |
+| `placed_at is too far in the future` (422) | Sync system clocks between the agent and backend hosts (max 5-minute future skew) |
+| Practice orders not saved | Check that the agent and backend `ORDERING_MODE` agree (both `simulated`) |
 
 ---
 

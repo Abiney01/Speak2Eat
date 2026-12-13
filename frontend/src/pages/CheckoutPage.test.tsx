@@ -145,6 +145,7 @@ describe("CheckoutPage", () => {
             status: "placed",
             message: "Order placed",
             order_ref: "SWG-9988",
+            history_saved: true,
           }}
           isSending={false}
           onConfirm={vi.fn().mockResolvedValue(true)}
@@ -197,6 +198,7 @@ describe("CheckoutPage", () => {
         status: "placed",
         message: "Practice order placed (sim-0001).",
         order_ref: "sim-0001",
+        history_saved: true,
       },
       onBackToVoice,
     });
@@ -211,5 +213,62 @@ describe("CheckoutPage", () => {
     expect(backButtons.length).toBeGreaterThanOrEqual(1);
     await user.click(backButtons[backButtons.length - 1]);
     expect(onBackToVoice).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders historyStatusLine cleanly for true, false, and unknown history_saved", () => {
+    const { rerender } = renderCheckout({
+      orderResult: {
+        status: "placed",
+        message: "Practice order placed (sim-1).",
+        order_ref: "sim-1",
+        history_saved: true,
+      },
+    });
+    expect(screen.getByText("Order reference: sim-1. Saved to your history.")).toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <CheckoutPage
+          cart={CART}
+          checkout={CHECKOUT}
+          orderResult={{
+            status: "placed",
+            message: "Practice order placed (sim-2).",
+            order_ref: "sim-2",
+            history_saved: false,
+          }}
+          isSending={false}
+          onConfirm={vi.fn().mockResolvedValue(true)}
+          onCancel={vi.fn().mockResolvedValue(true)}
+          onBackToVoice={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByText("Order reference: sim-2. Could not be saved to your history."),
+    ).toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <CheckoutPage
+          cart={CART}
+          checkout={CHECKOUT}
+          orderResult={{
+            status: "placed",
+            message: "Practice order placed (sim-3).",
+            order_ref: "sim-3",
+          }}
+          isSending={false}
+          onConfirm={vi.fn().mockResolvedValue(true)}
+          onCancel={vi.fn().mockResolvedValue(true)}
+          onBackToVoice={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("Order reference: sim-3.")).toBeInTheDocument();
   });
 });

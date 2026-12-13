@@ -31,7 +31,7 @@ export function HistoryPage({ right, onBack }: HistoryPageProps) {
             </div>
 
             <Panel>
-              <OrderHistoryList hideHeader />
+              <OrderHistoryList hideHeader onNavigateHome={onBack} />
             </Panel>
           </main>
         </div>

@@ -17,6 +17,7 @@ from app.services.addresses import (
     list_addresses,
     update_address,
 )
+from app.services.favorites import wipe_user_taste_data
 from app.services.validation import strip_control_chars
 
 router = APIRouter(prefix="/api/me", tags=["me"])
@@ -285,4 +286,16 @@ async def remove_address(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Address not found",
         )
+    return {"status": "deleted"}
+
+
+@router.delete(
+    "/taste-data",
+    dependencies=[Depends(require_csrf_protection)],
+)
+async def delete_my_taste_data(
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> dict[str, str]:
+    """Wipe all saved preferences, favorites, and order mood tags for the current user."""
+    await wipe_user_taste_data(user.numeric_user_id)
     return {"status": "deleted"}

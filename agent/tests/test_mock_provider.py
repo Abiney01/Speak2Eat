@@ -348,8 +348,14 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
 
     import agent as agent_module
     import backend_client
+    from data_handler import SessionPersistState
     from prompts import SYSTEM_PROMPT
     from publishing import TOPIC_CONFIRM, TOPIC_ORDER_RESULT, RoomDataPublisher
+    from settings import get_agent_settings
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", "mock-provider-test-secret-0123456789")
+    get_agent_settings.cache_clear()
 
     saved_requests: list[dict] = []
 
@@ -370,7 +376,8 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
             saved_requests.append({"url": url, "json": json, "headers": headers})
             return _FakeResp()
 
-    monkeypatch.setattr(backend_client.httpx, "AsyncClient", _FakeAsyncClient)
+    fake_client = _FakeAsyncClient()
+    monkeypatch.setattr(backend_client, "get_shared_http_client", lambda: fake_client)
 
     class _FakeLocalParticipant:
         def __init__(self) -> None:
@@ -381,8 +388,9 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
             self.published.append({"topic": topic, "payload": json.loads(raw)})
 
     room = SimpleNamespace(local_participant=_FakeLocalParticipant())
-    provider = MockFoodProvider(scenario="ok")
+    provider = MockFoodProvider(provider_name="SWIGGY", scenario="ok")
     state = CheckoutState(user_id="42", session_id="sess-e2e")
+    persist_state = SessionPersistState()
     publisher = RoomDataPublisher(room, target_identity="42")
 
     bot = agent_module.Speak2EatAgent(
@@ -414,6 +422,7 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
         provider=provider,
         checkout_state=state,
         publisher=publisher,
+        persist_state=persist_state,
         ordering_mode="simulated",
     )
     assert status1 == "placed"
@@ -429,6 +438,7 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
         provider=provider,
         checkout_state=state,
         publisher=publisher,
+        persist_state=persist_state,
         ordering_mode="simulated",
     )
     assert status2 == "rejected"
@@ -436,3 +446,58 @@ async def test_full_simulated_flow_search_to_saved_order(monkeypatch: pytest.Mon
     assert len(saved_requests) == 1
     assert room.local_participant.published[-1]["topic"] == TOPIC_ORDER_RESULT
     assert room.local_participant.published[-1]["payload"]["status"] == "rejected"
+
+
+@pytest.mark.asyncio
+async def test_persist_placed_order_accepts_prefixed_user_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    import backend_client
+    from tools.mock_provider import MockFoodProvider
+
+    monkeypatch.setenv("AGENT_INTERNAL_SECRET", "test-internal-secret")
+    monkeypatch.setenv("BACKEND_URL", "http://backend.local:8000")
+
+    assert backend_client.parse_numeric_user_id("42") == 42
+    assert backend_client.parse_numeric_user_id("user-1") == 1
+    assert backend_client.parse_numeric_user_id("user-0") is None
+    assert backend_client.parse_numeric_user_id("user-") is None
+    assert backend_client.parse_numeric_user_id("") is None
+    assert backend_client.parse_numeric_user_id("abc") is None
+
+    saved_requests: list[dict] = []
+
+    class _FakeResp:
+        status_code = 201
+        headers: dict[str, str] = {}
+
+    class _FakeClient:
+        async def post(self, url: str, json: dict, headers: dict):
+            saved_requests.append({"url": url, "json": json, "headers": headers})
+            return _FakeResp()
+
+    provider = MockFoodProvider(provider_name="SWIGGY", scenario="ok")
+    await provider.add_to_cart("butter-chicken", 1)
+    cart = await provider.get_cart()
+    order_res = await provider.place_order(cart, "idem-prefixed-1")
+
+    gate_result = SimpleNamespace(
+        status="placed",
+        message="Order placed.",
+        order_ref=order_res.provider_order_ref,
+        total_paise=order_res.total_paise,
+        placed_at=order_res.placed_at,
+        placed_cart=cart,
+    )
+
+    ok = await backend_client._persist_placed_order(
+        user_id="user-1",
+        ordering_mode="simulated",
+        idempotency_key="idem-prefixed-1",
+        gate_result=gate_result,
+        http_client=_FakeClient(),  # type: ignore[arg-type]
+    )
+    assert ok is True
+    assert len(saved_requests) == 1
+    assert saved_requests[0]["url"].endswith("/api/internal/orders")
+    assert saved_requests[0]["json"]["user_id"] == 1

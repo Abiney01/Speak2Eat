@@ -1,10 +1,18 @@
 """LiveKit data-channel packet validation and dispatch metadata parsing."""
 
+import asyncio
 import copy
 import json
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
 
-from backend_client import _persist_placed_order
+from backend_client import (
+    ORDER_PERSIST_FAILED_SPEECH,
+    _persist_placed_order,
+    derive_post_order_favorites,
+)
 from gate import CheckoutState, render_cart_summary
 from gate import place_order as gate_place_order
 from publishing import (
@@ -17,9 +25,19 @@ from publishing import (
     RoomDataPublisher,
     is_dev_build,
 )
-from tools import FoodProvider, OrderingDisabledError
+from tools import DisabledFoodProvider, FoodProvider, OrderingDisabledError
 
 logger = logging.getLogger("speak2eat.agent")
+
+
+@dataclass
+class SessionPersistState:
+    """Per-session order persistence deduplication state (outside gate.py)."""
+
+    persisted_keys: set[str] = field(default_factory=set)
+    memory_updated_keys: set[str] = field(default_factory=set)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    mood_tag: str | None = None
 
 
 def _parse_dispatch_metadata(raw: str) -> tuple[str, str, str]:
@@ -56,11 +74,15 @@ async def handle_user_data_packet(
     provider: FoodProvider,
     checkout_state: CheckoutState,
     publisher: RoomDataPublisher,
+    persist_state: SessionPersistState | None = None,
     ordering_mode: str = "disabled",
     chat_controller: object | None = None,
     agent: object | None = None,
+    speak_fn: Callable[[str], Any] | None = None,
 ) -> str | None:
     """Validate sender and process s2e.confirm / s2e.cancel / s2e.chat / s2e.mode / dev s2e.scenario data packets."""
+    if persist_state is None:
+        persist_state = SessionPersistState()
     participant = getattr(packet, "participant", None)
     sender_identity = getattr(participant, "identity", None)
     if not should_accept_data_message(sender_identity, checkout_state.user_id):
@@ -152,26 +174,56 @@ async def handle_user_data_packet(
             )
             return "cart_changed"
 
-        if gate_result.status == "placed":
+        history_saved: bool | None = None
+        persisted_order_ids: list[int] = []
+        if (
+            gate_result.status == "placed"
+            and ordering_mode == "simulated"
+            and not isinstance(provider, DisabledFoodProvider)
+        ):
             verified_order_snapshot = (
                 copy.deepcopy(gate_result.placed_cart)
                 if gate_result.placed_cart is not None
                 else None
             )
-            await _persist_placed_order(
-                user_id=checkout_state.user_id,
-                ordering_mode=ordering_mode,
-                idempotency_key=idem_key,
-                gate_result=gate_result,
-                placed_cart_snapshot=verified_order_snapshot,
-            )
+            async with persist_state.lock:
+                if idem_key in persist_state.persisted_keys:
+                    history_saved = True
+                else:
+                    try:
+                        history_saved = await _persist_placed_order(
+                            user_id=checkout_state.user_id,
+                            ordering_mode=ordering_mode,
+                            idempotency_key=idem_key,
+                            gate_result=gate_result,
+                            placed_cart_snapshot=verified_order_snapshot,
+                            mood_tag=persist_state.mood_tag,
+                            out_order_id=persisted_order_ids,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "Order persist unexpected_error=%s order_ref=%s",
+                            type(exc).__name__,
+                            gate_result.order_ref,
+                        )
+                        history_saved = False
+                    if history_saved:
+                        persist_state.persisted_keys.add(idem_key)
+                        if persisted_order_ids and idem_key not in persist_state.memory_updated_keys:
+                            persist_state.memory_updated_keys.add(idem_key)
+                            asyncio.create_task(
+                                derive_post_order_favorites(
+                                    user_id=checkout_state.user_id,
+                                    order_id=persisted_order_ids[0],
+                                )
+                            )
 
         await publisher.publish_order_result(
             status=gate_result.status,
             message=gate_result.message,
             order_ref=gate_result.order_ref,
+            history_saved=history_saved,
         )
-
         if gate_result.status == "placed":
             try:
                 checkout_state.active_token = None
@@ -196,7 +248,15 @@ async def handle_user_data_packet(
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Post-order reset failed: %s", type(exc).__name__)
-
+        if gate_result.status == "placed" and history_saved is False and speak_fn is not None:
+            try:
+                speak_fn(ORDER_PERSIST_FAILED_SPEECH)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Order persist failure speech failed=%s order_ref=%s",
+                    type(exc).__name__,
+                    gate_result.order_ref,
+                )
         return gate_result.status
 
     if topic == TOPIC_REQUEST_CHECKOUT:
