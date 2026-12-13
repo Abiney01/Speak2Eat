@@ -87,13 +87,13 @@ export function PlateIndicator({ state }: PlateIndicatorProps) {
 
         <div
           aria-hidden="true"
-          className={`relative flex h-42 w-42 items-center justify-center rounded-pill border transition-colors duration-200 ease-out sm:h-56 sm:w-56 ${outerRingClass}`}
+          className={`relative flex h-42 w-42 items-center justify-center rounded-pill border transition-colors duration-(--dur-base) ease-out motion-reduce:transition-none sm:h-56 sm:w-56 ${outerRingClass}`}
         >
           <div
-            className={`flex h-34 w-34 items-center justify-center rounded-pill border transition-colors duration-200 ease-out sm:h-46 sm:w-46 ${middleRingClass}`}
+            className={`flex h-34 w-34 items-center justify-center rounded-pill border transition-colors duration-(--dur-base) ease-out motion-reduce:transition-none sm:h-46 sm:w-46 ${middleRingClass}`}
           >
             <div
-              className={`relative flex h-26 w-26 items-center justify-center rounded-pill transition-all duration-200 ease-out sm:h-34 sm:w-34 ${discClass}`}
+              className={`relative flex h-26 w-26 items-center justify-center rounded-pill transition-all duration-(--dur-base) ease-out motion-reduce:transition-none sm:h-34 sm:w-34 ${discClass}`}
             >
               {(isConnecting || isThinking) && (
                 <span

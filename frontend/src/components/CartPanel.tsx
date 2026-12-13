@@ -1,13 +1,10 @@
-import {
-  formatInr,
-  paiseToRupees,
-  type CartItem,
-  type CartState,
-} from "../hooks/useCart";
+import { type CartItem, type CartState } from "../hooks/useCart";
+import { formatInr, paiseToRupees } from "../utils/format";
 import {
   Badge,
   Banner,
   Button,
+  CartIcon,
   EmptyState,
   Icon,
   Money,
@@ -96,17 +93,7 @@ export function CartPanel({ cart, onCheckout, className }: CartPanelProps) {
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Icon size="md" className="text-ink-soft">
-            <svg viewBox="0 0 20 20" fill="none">
-              <path
-                d="M3 3.5h2l1.6 8.2a1 1 0 0 0 1 .8h7.3a1 1 0 0 0 1-.8l1.1-5.2H6.1"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="8" cy="15.75" r="1.25" fill="currentColor" />
-              <circle cx="14.5" cy="15.75" r="1.25" fill="currentColor" />
-            </svg>
+            <CartIcon />
           </Icon>
           <h2 className="text-xl font-semibold text-ink">Your cart</h2>
         </div>

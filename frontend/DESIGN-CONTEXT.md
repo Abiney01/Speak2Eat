@@ -35,7 +35,7 @@
 - No near-black background with acid-green/neon accent.
 - No glowing gradient orb, sparkle icon, or avatar/face for the AI.
 - No decorative gradients, no leaf art or decorative blobs, no pure `#000`.
-- No identical rounded cards with drop shadows for every block (lists and transcript sit on `--bg`; only panels/sheets use `--surface`).
+- No identical rounded cards with drop shadows for every block (lists and transcript sit on `--bg`; only panels/sheets use `--surface`). `shadow-card` is allowed only on cards, panels, sheets, the secondary button, the switch thumb, and the tab indicator; no shadows elsewhere (beyond `shadow-glow` on the active Plate).
 - No spaced em-dash labels, middle-dot meta strings (where avoidable), arrows appended to button text, or numbered `01 / 02 / 03` markers.
 - No emoji as food art, stock photos of food, or decorative blobs.
 - No scroll-triggered fade-ins, hover lift on cards, or looping decorative animations.
@@ -375,7 +375,7 @@
   - `Switch`: Toggles on `Space` and `Enter` (native `<button>`).
   - `ProfilePage` dislike input: `Enter` adds dislike without submitting the form.
 - **Reduced motion**: `PlateIndicator` uses `motion-safe:animate-spin` and `motion-safe:scale-*`; `Switch` uses `motion-reduce:transition-none`; `Skeleton` and `Spinner` use `motion-reduce:animate-none`.
-- **Dark mode**: Automatic via `@media (prefers-color-scheme: dark)` on `:root`, plus explicit `[data-theme="light"]` and `[data-theme="dark"]` selectors in `index.css` (used on `/_kit`).
+- **Dark mode**: Automatic via `@media (prefers-color-scheme: dark)` on `:root`, plus explicit `[data-theme="light"]` and `[data-theme="dark"]` selectors in `index.css` (used on `/_kit`). (Known gap: dark mode tokens are not implemented in `index.css`.)
 - **Contrast**: Body text uses `--ink` (`#221F1B` on `#F6F1E7` light; `#F3F4F5` on `#0F1113` dark) and `--ink-soft`; `--live-ink` is paired on `--live`; `--accent-ink`/`--go-ink` on `--accent`/`--go`; `--alert` on `--alert-soft`.
 
 ---

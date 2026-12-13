@@ -6,6 +6,7 @@ import {
   Banner,
   Button,
   Icon,
+  InfoCircleIcon,
   PageHeader,
   Skeleton,
   useToast,
@@ -201,21 +202,7 @@ export function OperatorPage({ onContinue, onBack }: OperatorPageProps) {
                 title="Practice mode"
                 icon={
                   <Icon size="sm">
-                    <svg viewBox="0 0 20 20" fill="none">
-                      <circle
-                        cx="10"
-                        cy="10"
-                        r="7"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                      />
-                      <path
-                        d="M10 9v4.5M10 6.75h.01"
-                        stroke="currentColor"
-                        strokeWidth="1.75"
-                        strokeLinecap="round"
-                      />
-                    </svg>
+                    <InfoCircleIcon />
                   </Icon>
                 }
               >

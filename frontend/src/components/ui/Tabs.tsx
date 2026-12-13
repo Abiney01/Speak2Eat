@@ -87,7 +87,7 @@ export function Tabs({
           aria-hidden="true"
           className={[
             "pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-pill bg-accent shadow-card",
-            "transition-transform duration-200 ease-out motion-reduce:transition-none",
+            "transition-transform duration-(--dur-base) ease-out motion-reduce:transition-none",
             selectedIndex === 1 ? "translate-x-full" : "translate-x-0",
           ].join(" ")}
         />
@@ -109,8 +109,8 @@ export function Tabs({
             onKeyDown={(e) => handleKeyDown(e, index)}
             className={[
               fullWidth && !useSlidingPill ? "flex-1" : "",
-              "relative z-10 inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-pill text-sm font-medium",
-              "transition-colors duration-200 ease-out motion-reduce:transition-none cursor-pointer",
+              "relative z-(--z-tab) inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-pill text-sm font-medium",
+              "transition-colors duration-(--dur-base) ease-out motion-reduce:transition-none cursor-pointer",
               "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
               "disabled:opacity-50 disabled:cursor-not-allowed",
               selected

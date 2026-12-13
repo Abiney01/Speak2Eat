@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { CloseIcon } from "./icons";
 import { IconButton } from "./IconButton";
 
 export interface SheetProps {
@@ -146,19 +147,7 @@ export function Sheet({
             size="md"
             onClick={onClose}
           >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 20 20"
-              fill="none"
-              className="h-5 w-5"
-            >
-              <path
-                d="M5 5l10 10M15 5L5 15"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-              />
-            </svg>
+            <CloseIcon className="h-5 w-5" />
           </IconButton>
         </div>
         <div className="pt-4">{children}</div>

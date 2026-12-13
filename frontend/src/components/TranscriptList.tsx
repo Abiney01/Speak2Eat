@@ -3,8 +3,6 @@ import type { ConversationEntry } from "../hooks/conversationStore";
 import type { SessionMode } from "../hooks/livekitData";
 import { Banner, Button } from "./ui";
 
-export type TranscriptEntry = ConversationEntry;
-
 interface TranscriptListProps {
   entries: ConversationEntry[];
   mode?: SessionMode;

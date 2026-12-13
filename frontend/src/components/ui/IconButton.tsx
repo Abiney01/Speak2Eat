@@ -39,7 +39,7 @@ export function IconButton({
   const isDisabled = disabled || loading;
 
   const classes = [
-    "inline-flex items-center justify-center rounded-pill transition-opacity duration-150 ease-out cursor-pointer shrink-0",
+    "inline-flex items-center justify-center rounded-pill transition-opacity duration-(--dur-fast) ease-out motion-reduce:transition-none cursor-pointer shrink-0",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
     "disabled:opacity-50 disabled:cursor-not-allowed",
     VARIANT_CLASSES[variant],

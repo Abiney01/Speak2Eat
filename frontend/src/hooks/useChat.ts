@@ -23,7 +23,7 @@ function createMessageId(): string {
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export interface UseChatOptions {
+interface UseChatOptions {
   room: Room | null;
   sessionId: string | null;
   entries: ConversationEntry[];
@@ -31,7 +31,7 @@ export interface UseChatOptions {
   updateEntryStatus: (id: string, status: MessageDeliveryStatus) => void;
 }
 
-export interface UseChatResult {
+interface UseChatResult {
   isSending: boolean;
   isThinking: boolean;
   failedMessageId: string | null;

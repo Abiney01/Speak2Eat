@@ -1,18 +1,26 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { PracticeBanner } from "../components/PracticeBanner";
 import {
+  AlertTriangleIcon,
+  BanCircleIcon,
   Banner,
+  BowlIcon,
   Button,
   Chip,
   Field,
+  FlameIcon,
+  HeartIcon,
   Icon,
   IconTile,
+  LeafIcon,
   PageHeader,
   Panel,
+  RupeeCircleIcon,
   Select,
   Skeleton,
   Tabs,
   TextInput,
+  TrashIcon,
   useToast,
 } from "../components/ui";
 import { usePreferences, useUpdatePreferences } from "../hooks/usePreferences";
@@ -37,6 +45,63 @@ const CUISINE_OPTIONS = [
 
 function formatLabel(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+type TagAddResult =
+  | { status: "empty" }
+  | { status: "duplicate" }
+  | { status: "error"; message: string }
+  | { status: "added"; next: string[] };
+
+function addTagValue(
+  raw: string,
+  existing: string[],
+  max: number,
+  noun: string,
+): TagAddResult {
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return { status: "empty" };
+  if (!DISLIKE_RE.test(normalized)) {
+    return {
+      status: "error",
+      message: "Use 1–30 lowercase letters, numbers, spaces, or hyphens.",
+    };
+  }
+  if (existing.includes(normalized)) {
+    return { status: "duplicate" };
+  }
+  if (existing.length >= max) {
+    return { status: "error", message: `You can add up to ${max} ${noun}.` };
+  }
+  return { status: "added", next: [...existing, normalized] };
+}
+
+function PreferenceCard({
+  title,
+  icon,
+  iconVariant = "tint",
+  className,
+  children,
+}: {
+  title: string;
+  icon: ReactNode;
+  iconVariant?: "tint" | "alert";
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Panel
+      className={["flex flex-col gap-3", className].filter(Boolean).join(" ")}
+    >
+      <div className="flex items-center gap-3">
+        <IconTile variant={iconVariant}>
+          <Icon size="sm">{icon}</Icon>
+        </IconTile>
+        <span className="text-base font-semibold text-ink">{title}</span>
+      </div>
+      {children}
+    </Panel>
+  );
 }
 
 interface ProfilePageProps {
@@ -87,49 +152,39 @@ export function ProfilePage({
   };
 
   const handleAddDislike = () => {
-    const normalized = dislikeInput.trim().toLowerCase();
     setDislikeError(null);
-    if (!normalized) return;
-    if (!DISLIKE_RE.test(normalized)) {
-      setDislikeError(
-        "Use 1–30 lowercase letters, numbers, spaces, or hyphens.",
-      );
+    const result = addTagValue(dislikeInput, activeDislikes, MAX_DISLIKES, "dislikes");
+    if (result.status === "error") {
+      setDislikeError(result.message);
       return;
     }
-    if (activeDislikes.includes(normalized)) {
+    if (result.status === "duplicate") {
       setDislikeInput("");
       return;
     }
-    if (activeDislikes.length >= MAX_DISLIKES) {
-      setDislikeError(`You can add up to ${MAX_DISLIKES} dislikes.`);
-      return;
+    if (result.status === "added") {
+      setDislikes(result.next);
+      setDislikeInput("");
+      setSaveMessage(null);
     }
-    setDislikes([...activeDislikes, normalized]);
-    setDislikeInput("");
-    setSaveMessage(null);
   };
 
   const handleAddFavourite = () => {
-    const normalized = favouriteInput.trim().toLowerCase();
     setFavouriteError(null);
-    if (!normalized) return;
-    if (!DISLIKE_RE.test(normalized)) {
-      setFavouriteError(
-        "Use 1–30 lowercase letters, numbers, spaces, or hyphens.",
-      );
+    const result = addTagValue(favouriteInput, favourites, MAX_FAVOURITES, "favourites");
+    if (result.status === "error") {
+      setFavouriteError(result.message);
       return;
     }
-    if (favourites.includes(normalized)) {
+    if (result.status === "duplicate") {
       setFavouriteInput("");
       return;
     }
-    if (favourites.length >= MAX_FAVOURITES) {
-      setFavouriteError(`You can add up to ${MAX_FAVOURITES} favourites.`);
-      return;
+    if (result.status === "added") {
+      setFavourites(result.next);
+      setFavouriteInput("");
+      setSaveMessage(null);
     }
-    setFavourites([...favourites, normalized]);
-    setFavouriteInput("");
-    setSaveMessage(null);
   };
 
   const handleSave = async (event: FormEvent<HTMLFormElement>) => {
@@ -221,7 +276,7 @@ export function ProfilePage({
                       e.preventDefault();
                       onNavigateHistory();
                     }}
-                    className="flex min-h-11 items-center rounded-field px-3.5 text-sm font-medium text-ink-soft transition-colors hover:bg-tint/50 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                    className="flex min-h-11 items-center rounded-field px-3.5 text-sm font-medium text-ink-soft transition-colors motion-reduce:transition-none hover:bg-tint/50 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                   >
                     Order history
                   </a>
@@ -274,24 +329,10 @@ export function ProfilePage({
                   className="flex flex-col gap-6"
                 >
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <Panel className="flex flex-col gap-3">
-                      <div className="flex items-center gap-3">
-                        <IconTile variant="tint">
-                          <Icon size="sm">
-                            <svg viewBox="0 0 20 20" fill="none">
-                              <path
-                                d="M16 4C10.5 4 6.5 7.5 6.5 13c0 1.2.2 2.2.7 3.2 1 .4 2 .7 3.2.7 5.5 0 9.6-4.2 9.6-9.7 0-1.1-.3-2.2-.7-3.2Z"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinejoin="round"
-                              />
-                            </svg>
-                          </Icon>
-                        </IconTile>
-                        <span className="text-base font-semibold text-ink">
-                          Diet
-                        </span>
-                      </div>
+                    <PreferenceCard
+                      title="Diet"
+                      icon={<LeafIcon />}
+                    >
                       <Field label="Dietary preference">
                         <Select
                           value={activeDiet}
@@ -308,32 +349,12 @@ export function ProfilePage({
                           <option value="jain">Jain</option>
                         </Select>
                       </Field>
-                    </Panel>
+                    </PreferenceCard>
 
-                    <Panel className="flex flex-col gap-3">
-                      <div className="flex items-center gap-3">
-                        <IconTile variant="tint">
-                          <Icon size="sm">
-                            <svg viewBox="0 0 20 20" fill="none">
-                              <path
-                                d="M10 3.5 17 16H3L10 3.5Z"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinejoin="round"
-                              />
-                              <path
-                                d="M10 8.5v3.5M10 14h.01"
-                                stroke="currentColor"
-                                strokeWidth="1.6"
-                                strokeLinecap="round"
-                              />
-                            </svg>
-                          </Icon>
-                        </IconTile>
-                        <span className="text-base font-semibold text-ink">
-                          Allergies
-                        </span>
-                      </div>
+                    <PreferenceCard
+                      title="Allergies"
+                      icon={<AlertTriangleIcon />}
+                    >
                       <Field label="Allergy note">
                         <Select
                           value={allergy}
@@ -349,26 +370,12 @@ export function ProfilePage({
                           <option value="shellfish">Shellfish</option>
                         </Select>
                       </Field>
-                    </Panel>
+                    </PreferenceCard>
 
-                    <Panel className="flex flex-col gap-3">
-                      <div className="flex items-center gap-3">
-                        <IconTile variant="tint">
-                          <Icon size="sm">
-                            <svg viewBox="0 0 20 20" fill="none">
-                              <path
-                                d="M10 3c2 3 4.5 5 4.5 8.5a4.5 4.5 0 1 1-9 0C5.5 9 7 7 8 5.5c.5 1.5 1.5 2 2 2.5 0-2 0-3.5 0-5Z"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinejoin="round"
-                              />
-                            </svg>
-                          </Icon>
-                        </IconTile>
-                        <span className="text-base font-semibold text-ink">
-                          Spice level
-                        </span>
-                      </div>
+                    <PreferenceCard
+                      title="Spice level"
+                      icon={<FlameIcon />}
+                    >
                       <Field label="Preferred spice">
                         <Select
                           value={activeSpice}
@@ -384,33 +391,12 @@ export function ProfilePage({
                           <option value="extra_spicy">Extra spicy</option>
                         </Select>
                       </Field>
-                    </Panel>
+                    </PreferenceCard>
 
-                    <Panel className="flex flex-col gap-3">
-                      <div className="flex items-center gap-3">
-                        <IconTile variant="tint">
-                          <Icon size="sm">
-                            <svg viewBox="0 0 20 20" fill="none">
-                              <circle
-                                cx="10"
-                                cy="10"
-                                r="7"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                              />
-                              <path
-                                d="M10 6v8M7.5 8.5c0-1 1.1-1.5 2.5-1.5s2.5.5 2.5 1.5-1.1 1.5-2.5 1.5-2.5.5-2.5 1.5 1.1 1.5 2.5 1.5 2.5-.5 2.5-1.5"
-                                stroke="currentColor"
-                                strokeWidth="1.4"
-                                strokeLinecap="round"
-                              />
-                            </svg>
-                          </Icon>
-                        </IconTile>
-                        <span className="text-base font-semibold text-ink">
-                          Budget per meal
-                        </span>
-                      </div>
+                    <PreferenceCard
+                      title="Budget per meal"
+                      icon={<RupeeCircleIcon />}
+                    >
                       <Field label="Target budget">
                         <Select
                           value={activeBudget}
@@ -426,26 +412,12 @@ export function ProfilePage({
                           <option value="1000">Under ₹1,000</option>
                         </Select>
                       </Field>
-                    </Panel>
+                    </PreferenceCard>
 
-                    <Panel className="flex flex-col gap-3">
-                      <div className="flex items-center gap-3">
-                        <IconTile variant="tint">
-                          <Icon size="sm">
-                            <svg viewBox="0 0 20 20" fill="none">
-                              <path
-                                d="M4 11h12a6 6 0 0 1-12 0ZM3 11h14"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinecap="round"
-                              />
-                            </svg>
-                          </Icon>
-                        </IconTile>
-                        <span className="text-base font-semibold text-ink">
-                          Preferred cuisines
-                        </span>
-                      </div>
+                    <PreferenceCard
+                      title="Preferred cuisines"
+                      icon={<BowlIcon />}
+                    >
                       <Field
                         label="Add cuisine"
                         hint={`Up to ${MAX_CUISINES} cuisines`}
@@ -482,33 +454,13 @@ export function ProfilePage({
                           ))}
                         </div>
                       )}
-                    </Panel>
+                    </PreferenceCard>
 
-                    <Panel className="flex flex-col gap-3">
-                      <div className="flex items-center gap-3">
-                        <IconTile variant="alert">
-                          <Icon size="sm">
-                            <svg viewBox="0 0 20 20" fill="none">
-                              <circle
-                                cx="10"
-                                cy="10"
-                                r="7"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                              />
-                              <path
-                                d="m6.5 6.5 7 7"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinecap="round"
-                              />
-                            </svg>
-                          </Icon>
-                        </IconTile>
-                        <span className="text-base font-semibold text-ink">
-                          Dislikes
-                        </span>
-                      </div>
+                    <PreferenceCard
+                      title="Dislikes"
+                      iconVariant="alert"
+                      icon={<BanCircleIcon />}
+                    >
                       <Field
                         label="Add dislike"
                         hint={`Up to ${MAX_DISLIKES} items`}
@@ -552,26 +504,13 @@ export function ProfilePage({
                           ))}
                         </div>
                       )}
-                    </Panel>
+                    </PreferenceCard>
 
-                    <Panel className="flex flex-col gap-3 md:col-span-2">
-                      <div className="flex items-center gap-3">
-                        <IconTile variant="tint">
-                          <Icon size="sm">
-                            <svg viewBox="0 0 20 20" fill="none">
-                              <path
-                                d="M10 16.5s-6-3.7-6-8a3.5 3.5 0 0 1 6-2.4A3.5 3.5 0 0 1 16 8.5c0 4.3-6 8-6 8Z"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinejoin="round"
-                              />
-                            </svg>
-                          </Icon>
-                        </IconTile>
-                        <span className="text-base font-semibold text-ink">
-                          Favourites
-                        </span>
-                      </div>
+                    <PreferenceCard
+                      title="Favourites"
+                      className="md:col-span-2"
+                      icon={<HeartIcon />}
+                    >
                       <Field
                         label="Add favourite dish"
                         hint={`Up to ${MAX_FAVOURITES} dishes`}
@@ -615,7 +554,7 @@ export function ProfilePage({
                           ))}
                         </div>
                       )}
-                    </Panel>
+                    </PreferenceCard>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
@@ -627,15 +566,7 @@ export function ProfilePage({
                       onClick={() => void handleDeleteTasteData()}
                     >
                       <Icon size="sm">
-                        <svg viewBox="0 0 20 20" fill="none">
-                          <path
-                            d="M4.5 6h11M8 6V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V6m-6 0 .8 9.5a1 1 0 0 0 1 .9h4.4a1 1 0 0 0 1-.9L14 6"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
+                        <TrashIcon />
                       </Icon>
                       Delete my taste data
                     </Button>

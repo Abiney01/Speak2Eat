@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ChevronLeftIcon } from "./icons";
 import { BrandMark, type BrandMarkSize } from "./BrandMark";
 import { IconButton } from "./IconButton";
 
@@ -31,20 +32,7 @@ export function PageHeader({
             size="md"
             onClick={onBack}
           >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 20 20"
-              fill="none"
-              className="h-5 w-5"
-            >
-              <path
-                d="M12.5 5l-5 5 5 5"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <ChevronLeftIcon />
           </IconButton>
         )}
         <BrandMark size={brandSize} />

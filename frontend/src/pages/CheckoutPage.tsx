@@ -5,14 +5,19 @@ import { PracticeBanner } from "../components/PracticeBanner";
 import {
   Badge,
   Banner,
+  BoltIcon,
   Button,
+  CardIcon,
+  ClockIcon,
   Icon,
+  MapPinOutlineIcon,
   Money,
   PageHeader,
   Panel,
   PriceRow,
 } from "../components/ui";
-import { formatInr, paiseToRupees, type CartState } from "../hooks/useCart";
+import { type CartState } from "../hooks/useCart";
+import { formatInr, paiseToRupees } from "../utils/format";
 import { useAgentStatus } from "../hooks/useAgentStatus";
 import type { CheckoutPayload, OrderResultPayload } from "../hooks/useCheckout";
 import { useOperator } from "../hooks/useOperators";
@@ -42,22 +47,7 @@ function ExpiryPill({
       ].join(" ")}
     >
       <Icon size="sm">
-        <svg viewBox="0 0 20 20" fill="none">
-          <circle
-            cx="10"
-            cy="10"
-            r="7"
-            stroke="currentColor"
-            strokeWidth="1.6"
-          />
-          <path
-            d="M10 6.25V10l2.5 1.5"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <ClockIcon />
       </Icon>
       <span>
         {isExpired
@@ -132,21 +122,7 @@ function DeliverToPanel({
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Icon size="sm" className="text-ink-soft">
-            <svg viewBox="0 0 20 20" fill="none">
-              <path
-                d="M10 17.5s5-4.5 5-8.75a5 5 0 1 0-10 0C5 13 10 17.5 10 17.5Z"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-              />
-              <circle
-                cx="10"
-                cy="8.75"
-                r="1.75"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              />
-            </svg>
+            <MapPinOutlineIcon />
           </Icon>
           <h2 className="text-base font-semibold text-ink">Deliver to</h2>
         </div>
@@ -179,22 +155,7 @@ function PaymentPanel({ method }: { method: string }) {
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Icon size="sm" className="text-ink-soft">
-            <svg viewBox="0 0 20 20" fill="none">
-              <rect
-                x="2.5"
-                y="4.5"
-                width="15"
-                height="11"
-                rx="2"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              />
-              <path
-                d="M2.5 8.5h15"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              />
-            </svg>
+            <CardIcon />
           </Icon>
           <h2 className="text-base font-semibold text-ink">Payment</h2>
         </div>
@@ -211,14 +172,7 @@ function PaymentPanel({ method }: { method: string }) {
       <div className="flex items-center gap-2 text-sm font-medium text-ink">
         {isUpi && (
           <Icon size="sm" className="text-ink">
-            <svg viewBox="0 0 20 20" fill="none">
-              <path
-                d="M11.5 3 5.5 11h4l-1 6 6-8h-4l1-6Z"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <BoltIcon />
           </Icon>
         )}
         <span>{method}</span>

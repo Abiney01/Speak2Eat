@@ -29,7 +29,7 @@ export function TextInput({
     "w-full min-h-12 py-2.5 rounded-field bg-surface text-ink text-base",
     leadingIcon ? "pl-10" : "pl-3.5",
     trailing ? "pr-12" : "pr-3.5",
-    "placeholder:text-ink-soft border transition-colors duration-150 ease-out motion-reduce:transition-none",
+    "placeholder:text-ink-soft border transition-colors duration-(--dur-fast) ease-out motion-reduce:transition-none",
     isInvalid ? "border-alert" : "border-line-strong",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
     "disabled:opacity-50 disabled:cursor-not-allowed",

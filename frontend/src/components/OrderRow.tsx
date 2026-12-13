@@ -1,33 +1,7 @@
 import { useState } from "react";
 import type { OrderRecord } from "../api";
-import { Badge, Icon, Money, PriceRow } from "./ui";
-
-const dateFormatter = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
-
-function formatRelativeOrderDate(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfOrder = new Date(
-    parsed.getFullYear(),
-    parsed.getMonth(),
-    parsed.getDate(),
-  );
-  const diffDays = Math.round(
-    (startOfToday.getTime() - startOfOrder.getTime()) / (1000 * 60 * 60 * 24),
-  );
-
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Yesterday";
-  if (diffDays > 1 && diffDays < 7) return `${diffDays} days ago`;
-  return dateFormatter.format(parsed);
-}
+import { formatRelativeOrderDate } from "../utils/format";
+import { Badge, CartIcon, ChevronDownIcon, Icon, Money, PriceRow } from "./ui";
 
 function formatProvider(provider: string): string {
   const upper = provider.toUpperCase();
@@ -43,7 +17,7 @@ function formatStatus(status: string): string {
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
-export interface OrderRowProps {
+interface OrderRowProps {
   order: OrderRecord;
 }
 
@@ -65,21 +39,11 @@ export function OrderRow({ order }: OrderRowProps) {
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
-        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-field px-2 py-2 text-left transition-colors duration-150 ease-out hover:bg-tint/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-field px-2 py-2 text-left transition-colors duration-(--dur-fast) ease-out motion-reduce:transition-none hover:bg-tint/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
       >
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <Icon size="sm" className="mt-0.5 shrink-0 text-ink-soft">
-            <svg viewBox="0 0 20 20" fill="none">
-              <path
-                d="M3 3.5h2l1.6 8.2a1 1 0 0 0 1 .8h7.3a1 1 0 0 0 1-.8l1.1-5.2H6.1"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="8" cy="15.75" r="1.25" fill="currentColor" />
-              <circle cx="14.5" cy="15.75" r="1.25" fill="currentColor" />
-            </svg>
+            <CartIcon />
           </Icon>
 
           <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -107,19 +71,11 @@ export function OrderRow({ order }: OrderRowProps) {
           <Icon
             size="sm"
             className={[
-              "text-ink-soft transition-transform duration-150 ease-out motion-reduce:transition-none",
+              "text-ink-soft transition-transform duration-(--dur-fast) ease-out motion-reduce:transition-none",
               expanded ? "rotate-180" : "",
             ].join(" ")}
           >
-            <svg viewBox="0 0 20 20" fill="none">
-              <path
-                d="m5.5 7.75 4.5 4.5 4.5-4.5"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <ChevronDownIcon strokeWidth="1.6" className="" />
           </Icon>
         </div>
       </button>

@@ -161,7 +161,7 @@ export function UserMenu({
                 setOpen(false);
                 onSwitchOperator();
               }}
-              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors motion-reduce:transition-none hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               Switch operator
             </button>
@@ -172,7 +172,7 @@ export function UserMenu({
                 setOpen(false);
                 onLogout();
               }}
-              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors motion-reduce:transition-none hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               Sign out
             </button>
@@ -180,7 +180,7 @@ export function UserMenu({
               type="button"
               role="menuitem"
               onClick={handleOpenDeleteDialog}
-              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-alert transition-colors hover:bg-alert-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-alert transition-colors motion-reduce:transition-none hover:bg-alert-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               Delete my data
             </button>

@@ -34,8 +34,9 @@ export function QtyStepper({
     .join(" ");
 
   const btnClasses = [
-    "inline-flex items-center justify-center h-9 w-9 rounded-pill text-ink",
-    "transition-colors duration-150 ease-out motion-reduce:transition-none",
+    "relative inline-flex items-center justify-center h-9 w-9 rounded-pill text-ink",
+    "before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-11 before:-translate-1/2 before:content-['']",
+    "transition-colors duration-(--dur-fast) ease-out motion-reduce:transition-none",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
     "hover:bg-tint disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer",
   ].join(" ");

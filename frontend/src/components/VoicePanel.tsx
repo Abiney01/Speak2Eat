@@ -3,7 +3,7 @@ import { useVoiceSession } from "../hooks/useVoiceSession";
 import { ChatComposer } from "./ChatComposer";
 import { PlateIndicator } from "./PlateIndicator";
 import { TranscriptList } from "./TranscriptList";
-import { Banner, Button, Icon, Switch } from "./ui";
+import { Banner, Button, ChatBubbleIcon, Icon, StopSquareIcon, Switch } from "./ui";
 
 const TRANSCRIPT_STORAGE_KEY = "s2e.transcript";
 
@@ -106,14 +106,7 @@ export function VoicePanel({ footer, onReviewOrder }: VoicePanelProps) {
                 className="w-full sm:w-auto sm:min-w-52"
               >
                 <Icon size="sm">
-                  <svg viewBox="0 0 24 24" fill="none">
-                    <path
-                      d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7A2.5 2.5 0 0 1 17.5 16H9l-4 3.5V16.5A2.5 2.5 0 0 1 4 14V6.5Z"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+                  <ChatBubbleIcon />
                 </Icon>
                 {isConnecting && mode === "chat"
                   ? "Connecting"
@@ -138,9 +131,7 @@ export function VoicePanel({ footer, onReviewOrder }: VoicePanelProps) {
                 onClick={disconnect}
               >
                 <Icon size="sm" className="text-alert">
-                  <svg viewBox="0 0 16 16" fill="currentColor">
-                    <rect x="3" y="3" width="10" height="10" rx="2" />
-                  </svg>
+                  <StopSquareIcon />
                 </Icon>
                 End session
               </Button>

@@ -6,20 +6,6 @@ import { VoiceSessionContext } from "./useVoiceSession";
 
 export const TOPIC_CART = "s2e.cart";
 
-const inrFormatter = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
-  maximumFractionDigits: 0,
-});
-
-export function formatInr(rupees: number): string {
-  return inrFormatter.format(rupees);
-}
-
-export function paiseToRupees(paise: number): number {
-  return Math.round(paise / 100);
-}
-
 export interface CartItem {
   id: string;
   name: string;

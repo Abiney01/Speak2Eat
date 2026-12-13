@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Avatar,
   Badge,
@@ -23,6 +23,7 @@ import {
   Switch,
   Tabs,
   TextInput,
+  useToast,
 } from "../components/ui";
 
 function MicIcon() {
@@ -82,6 +83,15 @@ function KitShowcase({ themeLabel }: { themeLabel: string }) {
   const [selectedChip, setSelectedChip] = useState(true);
   const [chips, setChips] = useState(["No onion", "Extra spicy"]);
   const [qty, setQty] = useState(2);
+  const { showToast } = useToast();
+  const seededToastRef = useRef(false);
+
+  useEffect(() => {
+    if (import.meta.env.DEV && !seededToastRef.current) {
+      seededToastRef.current = true;
+      showToast("Sample notification.");
+    }
+  }, [showToast]);
 
   return (
     <section className="bg-bg text-ink p-4 sm:p-8 rounded-panel border border-line space-y-8">
@@ -151,6 +161,15 @@ function KitShowcase({ themeLabel }: { themeLabel: string }) {
                 {label}
               </Chip>
             ))}
+            {import.meta.env.DEV && (
+              <Chip
+                selected={selectedChip}
+                onSelect={() => setSelectedChip((prev) => !prev)}
+                onRemove={() => {}}
+              >
+                Hyderabadi
+              </Chip>
+            )}
           </div>
         </div>
 

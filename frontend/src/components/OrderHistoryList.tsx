@@ -1,7 +1,7 @@
 import { useState, type MouseEvent } from "react";
 import { useOrders } from "../hooks/useOrders";
 import { OrderRow } from "./OrderRow";
-import { Banner, Button, EmptyState, Icon, Panel, Skeleton } from "./ui";
+import { Banner, Button, ClockIcon, EmptyState, Icon, Panel, Skeleton } from "./ui";
 
 const INITIAL_VISIBLE_ORDERS = 10;
 const COMPACT_LIMIT = 3;
@@ -42,22 +42,7 @@ export function OrderHistoryList({
           <div className="flex items-center gap-2">
             {compact && (
               <Icon size="md" className="text-ink-soft">
-                <svg viewBox="0 0 20 20" fill="none">
-                  <circle
-                    cx="10"
-                    cy="10"
-                    r="7"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                  />
-                  <path
-                    d="M10 6.25V10l2.5 1.5"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+                <ClockIcon />
               </Icon>
             )}
             <h2
@@ -75,7 +60,7 @@ export function OrderHistoryList({
             <a
               href="/history"
               onClick={handleViewAllClick}
-              className="inline-flex min-h-11 items-center rounded-field px-2 text-sm font-medium text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="inline-flex min-h-11 items-center rounded-field px-2 text-sm font-medium text-ink-soft transition-colors motion-reduce:transition-none hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               View all
             </a>

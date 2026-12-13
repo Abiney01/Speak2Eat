@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export interface Greeting {
+interface Greeting {
   title: string;
   subtitle: string;
 }

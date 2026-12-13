@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { CloseIcon } from "./icons";
 
 export interface ChipProps {
   children: ReactNode;
@@ -36,7 +37,7 @@ export function Chip({
         onClick={onSelect}
         className={[
           "inline-flex items-center gap-1.5 min-h-11 px-4 rounded-pill border text-sm font-medium",
-          "transition-colors duration-150 ease-out motion-reduce:transition-none cursor-pointer",
+          "transition-colors duration-(--dur-fast) ease-out motion-reduce:transition-none cursor-pointer",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
           "disabled:opacity-50 disabled:cursor-not-allowed",
           selected ? baseSurface : `${baseSurface} hover:bg-tint-strong`,
@@ -63,12 +64,13 @@ export function Chip({
         .join(" ")}
     >
       {onSelect ? (
+        // 44px (2.75rem) minus 2px outer border keeps the chip 44px tall; ::before provides the 44px hit area.
         <button
           type="button"
           aria-pressed={selected}
           disabled={disabled}
           onClick={onSelect}
-          className="inline-flex items-center min-h-9 px-3 rounded-pill cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed"
+          className="relative inline-flex items-center min-h-[calc(2.75rem-2px)] px-3 rounded-pill cursor-pointer before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-full before:-translate-1/2 before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed"
         >
           {children}
         </button>
@@ -82,26 +84,15 @@ export function Chip({
           disabled={disabled}
           onClick={onRemove}
           className={[
-            "inline-flex items-center justify-center h-9 w-9 rounded-pill cursor-pointer",
-            "transition-colors duration-150 ease-out motion-reduce:transition-none",
+            "relative inline-flex items-center justify-center h-9 w-9 rounded-pill cursor-pointer",
+            "before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-9 before:-translate-1/2 before:content-['']",
+            "transition-colors duration-(--dur-fast) ease-out motion-reduce:transition-none",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
             "disabled:cursor-not-allowed",
             selected ? "hover:bg-bg/20" : "hover:bg-tint-strong",
           ].join(" ")}
         >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 16 16"
-            fill="none"
-            className="h-3.5 w-3.5"
-          >
-            <path
-              d="M4 4l8 8M12 4L4 12"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-            />
-          </svg>
+          <CloseIcon />
         </button>
       )}
     </span>

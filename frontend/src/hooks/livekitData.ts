@@ -15,7 +15,7 @@ export interface ChatOutgoingPayload {
   text: string;
 }
 
-export interface ChatReplyPayload {
+interface ChatReplyPayload {
   session_id: string;
   in_reply_to: string;
   message_id: string;
@@ -67,7 +67,7 @@ export function encodeJsonPayload(payload: unknown): Uint8Array<ArrayBuffer> {
   return encoder.encode(JSON.stringify(payload)) as Uint8Array<ArrayBuffer>;
 }
 
-export function stripControlChars(text: string): string {
+function stripControlChars(text: string): string {
   let out = "";
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);

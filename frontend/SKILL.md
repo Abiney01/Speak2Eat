@@ -182,7 +182,7 @@ Rules:
 - Use whitespace instead of borders to group. Use a hairline (`border-line`) only where it carries meaning, for example separating line items from the total.
 - Not everything is a card. Panels (cart, gate sheet) are surfaces; lists and transcript are plain text on the page background.
 - Radius is a hierarchy, not one value: field 10px, panel 20px, pill 999px. Do not apply one radius to everything.
-- Shadows: use `--shadow-card` (`shadow-card`) for cards, panels, and sheets.
+- Shadows: use `--shadow-card` (`shadow-card`) only on cards, panels, sheets, the secondary button, the switch thumb, and the tab indicator; no shadows elsewhere (beyond `--shadow-glow` on the active Plate).
 
 ### Main screen (the session)
 
@@ -339,7 +339,7 @@ Voice of the product: plain, warm, short. Sentence case. Active verbs. Name thin
 - Hit areas 44px minimum; Confirm and mic 56px.
 - State is never colour-only: Plate label, cart-changed text, and error text always accompany colour.
 - Screen readers: transcript `aria-live="polite"`; the confirmation sheet is `role="dialog"` with `aria-modal="true"`, a title, and the summary read in order; price and total use real text, not images.
-- Support light and dark via `prefers-color-scheme`. Test both.
+- Support light and dark via `prefers-color-scheme`. Test both. (Known gap: dark mode tokens are not implemented in `index.css`.)
 - Works at 360px wide with no horizontal scroll. Test with browser zoom at 200%.
 - Safe-area insets for the bottom controls on phones (`env(safe-area-inset-bottom)`).
 - Voice-first does not mean voice-only. Anything the user must verify is visible as text.

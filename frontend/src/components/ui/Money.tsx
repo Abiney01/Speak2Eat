@@ -1,8 +1,4 @@
-const inrFormatter = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
-  maximumFractionDigits: 0,
-});
+import { formatInr } from "../../utils/format";
 
 export interface MoneyProps {
   amount: number;
@@ -11,5 +7,5 @@ export interface MoneyProps {
 
 export function Money({ amount, className }: MoneyProps) {
   const classes = ["tabular-nums", className].filter(Boolean).join(" ");
-  return <span className={classes}>{inrFormatter.format(amount)}</span>;
+  return <span className={classes}>{formatInr(amount)}</span>;
 }

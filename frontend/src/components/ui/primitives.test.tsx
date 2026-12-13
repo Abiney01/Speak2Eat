@@ -297,7 +297,7 @@ describe("BrandMark", () => {
         el.classList.contains("font-semibold") &&
         el.textContent === "Speak2Eat",
     );
-    expect(wordmark).not.toHaveClass("motion-safe:animate-bob");
+    expect(wordmark).not.toHaveClass("motion-safe:animate-dance");
     expect(screen.getByText("Eat")).toHaveClass("text-accent");
   });
 
@@ -315,9 +315,7 @@ describe("BrandMark", () => {
     expect(svg).toHaveAttribute("aria-hidden", "true");
     expect(svg).toHaveClass("motion-safe:animate-dance", "origin-bottom");
 
-    expect(wordmark).not.toHaveClass("motion-safe:animate-dance");
-    expect(wordmark).not.toHaveClass("animate-dance");
-    expect(wordmark).toHaveClass("motion-safe:animate-bob");
+    expect(wordmark).toHaveClass("motion-safe:animate-dance");
   });
 });
 
@@ -346,5 +344,68 @@ describe("ToastProvider", () => {
     await waitFor(() => {
       expect(screen.queryByRole("status")).not.toBeInTheDocument();
     });
+  });
+
+  it("gives the dismiss button a 44px hit-area pseudo-element while staying visually 32px", async () => {
+    const user = userEvent.setup();
+    function Trigger() {
+      const { showToast } = useToast();
+      return (
+        <button type="button" onClick={() => showToast("Saved.")}>
+          Notify
+        </button>
+      );
+    }
+
+    render(
+      <ToastProvider>
+        <Trigger />
+      </ToastProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Notify" }));
+    const dismiss = screen.getByRole("button", { name: "Dismiss notification" });
+    expect(dismiss).toHaveClass(
+      "relative",
+      "h-8",
+      "w-8",
+      "before:h-11",
+      "before:w-11",
+    );
+  });
+});
+
+describe("Hit-area 44px primitives", () => {
+  it("gives Chip remove button a 44px hit area while keeping 36px visual size", () => {
+    render(
+      <Chip onSelect={() => {}} onRemove={() => {}}>
+        South Indian
+      </Chip>,
+    );
+    const selectBtn = screen.getByRole("button", { name: "South Indian" });
+    const removeBtn = screen.getByRole("button", { name: "Remove South Indian" });
+    expect(selectBtn).toHaveClass("min-h-[calc(2.75rem-2px)]", "before:h-11");
+    expect(removeBtn).toHaveClass(
+      "relative",
+      "h-9",
+      "w-9",
+      "before:h-11",
+      "before:w-9",
+    );
+  });
+
+  it("gives QtyStepper buttons a 44px hit area while keeping 36px visual size", () => {
+    render(<QtyStepper qty={2} itemName="Idli" onChangeQty={() => {}} />);
+    const dec = screen.getByRole("button", { name: "Decrease Idli quantity" });
+    const inc = screen.getByRole("button", { name: "Increase Idli quantity" });
+    for (const btn of [dec, inc]) {
+      expect(btn).toHaveClass(
+        "relative",
+        "h-9",
+        "w-9",
+        "before:h-11",
+        "before:w-11",
+      );
+    }
   });
 });

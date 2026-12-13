@@ -34,6 +34,7 @@ Show a diff and wait for explicit approval before saving changes to:
 - Frontend (use `npm.cmd` on Windows): `cd frontend && npm.cmd run build && npm.cmd run lint && npm.cmd test`
 - Backend: `cd backend && uv run pytest`
 - Agent: `cd agent && uv run pytest`
+- Optional before a release: run `npx knip` in frontend to find unused files and exports (not part of CI).
 
 ## Known unrelated failures
 - 5 agent tests fail when `.env` `FILLER_STYLE` leaks into them; fix with `monkeypatch.delenv`.

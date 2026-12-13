@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { paiseToRupees, type CartState } from "../hooks/useCart";
+import { type CartState } from "../hooks/useCart";
+import { paiseToRupees } from "../utils/format";
 import { CartPanel } from "./CartPanel";
 import { OrderHistoryList } from "./OrderHistoryList";
 import { Badge, Money, Sheet, Tabs } from "./ui";
@@ -33,7 +34,7 @@ export function MobileCartBar({ cart, onCheckout }: MobileCartBarProps) {
           type="button"
           onClick={handleOpen}
           className={[
-            "flex min-h-12 w-full items-center justify-between gap-3 rounded-pill px-5 py-2.5 text-base font-semibold transition-opacity duration-150 ease-out cursor-pointer",
+            "flex min-h-12 w-full items-center justify-between gap-3 rounded-pill px-5 py-2.5 text-base font-semibold transition-opacity duration-(--dur-fast) ease-out motion-reduce:transition-none cursor-pointer",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
             hasItems
               ? "bg-go text-go-ink hover:opacity-90"

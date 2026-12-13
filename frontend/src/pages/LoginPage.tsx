@@ -4,8 +4,12 @@ import {
   Banner,
   BrandMark,
   Button,
+  EyeIcon,
+  EyeOffIcon,
   Field,
   Icon,
+  LockIcon,
+  MailIcon,
   Panel,
   Tabs,
   TextInput,
@@ -177,24 +181,7 @@ export function LoginPage() {
                 className="border-line hover:border-line-strong/70 focus:border-line-strong focus-visible:outline-line-strong"
                 leadingIcon={
                   <Icon size="sm">
-                    <svg viewBox="0 0 20 20" fill="none">
-                      <rect
-                        x="2.5"
-                        y="4.5"
-                        width="15"
-                        height="11"
-                        rx="2"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                      />
-                      <path
-                        d="m3.5 6 6.5 4.5L16.5 6"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
+                    <MailIcon />
                   </Icon>
                 }
               />
@@ -220,23 +207,7 @@ export function LoginPage() {
                 className="border-line hover:border-line-strong/70 focus:border-line-strong focus-visible:outline-line-strong"
                 leadingIcon={
                   <Icon size="sm">
-                    <svg viewBox="0 0 20 20" fill="none">
-                      <rect
-                        x="4"
-                        y="9"
-                        width="12"
-                        height="8"
-                        rx="2"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                      />
-                      <path
-                        d="M6.5 9V6.5a3.5 3.5 0 1 1 7 0V9"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                      />
-                    </svg>
+                    <LockIcon />
                   </Icon>
                 }
                 trailing={
@@ -245,35 +216,10 @@ export function LoginPage() {
                     aria-label={showPassword ? "Hide password" : "Show password"}
                     aria-pressed={showPassword}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-field text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-strong"
+                    className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-field text-ink-soft transition-colors motion-reduce:transition-none hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-strong"
                   >
                     <Icon size="sm">
-                      {showPassword ? (
-                        <svg viewBox="0 0 20 20" fill="none">
-                          <path
-                            d="M3 3l14 14M8.5 8.6a2 2 0 0 0 2.9 2.9M6.2 6.3C4.4 7.4 3.2 9 2.5 10c1.4 2.4 4.2 5 7.5 5 1.3 0 2.6-.4 3.7-1M10 5c3.3 0 6.1 2.6 7.5 5-.5.9-1.2 1.8-2 2.5"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      ) : (
-                        <svg viewBox="0 0 20 20" fill="none">
-                          <path
-                            d="M2.5 10c1.4-2.6 4.2-5 7.5-5s6.1 2.4 7.5 5c-1.4 2.6-4.2 5-7.5 5s-6.1-2.4-7.5-5Z"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                          />
-                          <circle
-                            cx="10"
-                            cy="10"
-                            r="2.2"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                          />
-                        </svg>
-                      )}
+                      {showPassword ? <EyeOffIcon /> : <EyeIcon />}
                     </Icon>
                   </button>
                 }

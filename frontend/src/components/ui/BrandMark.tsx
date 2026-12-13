@@ -68,7 +68,7 @@ export function BrandMark({
           className={[
             "font-semibold tracking-tight text-ink",
             TEXT_SIZES[size],
-            animated ? "motion-safe:animate-bob" : "",
+            animated ? "motion-safe:animate-dance" : "",
           ]
             .filter(Boolean)
             .join(" ")}

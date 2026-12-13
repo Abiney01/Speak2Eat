@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 
-export type ConversationSource = "voice" | "chat";
+type ConversationSource = "voice" | "chat";
 export type MessageDeliveryStatus = "sending" | "sent" | "failed";
 
 export interface ConversationEntry {
@@ -14,7 +14,7 @@ export interface ConversationEntry {
   checkoutReady?: boolean;
 }
 
-export interface ConversationStore {
+interface ConversationStore {
   entries: ConversationEntry[];
   upsertEntry: (entry: ConversationEntry) => void;
   updateEntryStatus: (id: string, status: MessageDeliveryStatus) => void;
@@ -22,7 +22,7 @@ export interface ConversationStore {
   clear: () => void;
 }
 
-export function upsertConversationEntry(
+function upsertConversationEntry(
   prev: ConversationEntry[],
   entry: ConversationEntry,
 ): ConversationEntry[] {

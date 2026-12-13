@@ -52,7 +52,7 @@ export function OperatorCard({
         onKeyDown?.(event);
       }}
       className={[
-        "relative flex cursor-pointer flex-col gap-4 rounded-panel border p-5 shadow-card transition-colors duration-150 ease-out",
+        "relative flex cursor-pointer flex-col gap-4 rounded-panel border p-5 shadow-card transition-colors duration-(--dur-fast) ease-out motion-reduce:transition-none",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
         isSelected
           ? "border-go bg-tint-strong"
@@ -93,7 +93,7 @@ export function OperatorCard({
         <span
           aria-hidden="true"
           className={[
-            "mt-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-pill border-2 transition-colors duration-150 ease-out",
+            "mt-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-pill border-2 transition-colors duration-(--dur-fast) ease-out motion-reduce:transition-none",
             isSelected ? "border-go bg-go" : "border-ink-soft bg-surface",
           ].join(" ")}
         >

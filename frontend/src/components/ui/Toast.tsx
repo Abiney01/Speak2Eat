@@ -1,39 +1,16 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-
-export type ToastVariant = "info" | "alert";
-
-export interface ToastItem {
-  id: number;
-  message: string;
-  variant: ToastVariant;
-  exiting?: boolean;
-}
-
-interface ToastContextValue {
-  showToast: (message: string, variant?: ToastVariant) => void;
-}
-
-const ToastContext = createContext<ToastContextValue | null>(null);
+import { ToastContext, type ToastItem, type ToastVariant } from "./toastContext";
+import { AlertCircleIcon, CheckIcon, CloseIcon } from "./icons";
 
 const AUTO_DISMISS_MS = 3500;
 const EXIT_ANIMATION_MS = 220;
-
-export function useToast(): ToastContextValue {
-  const ctx = useContext(ToastContext);
-  if (!ctx) {
-    return { showToast: () => {} };
-  }
-  return ctx;
-}
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -121,25 +98,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 ].join(" ")}
               >
                 {toast.variant === "alert" ? (
-                  <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5">
-                    <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
-                    <path
-                      d="M8 5v3.5M8 11h.01"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      strokeLinecap="round"
-                    />
-                  </svg>
+                  <AlertCircleIcon />
                 ) : (
-                  <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5">
-                    <path
-                      d="m3.5 8.5 3 3 6-6.5"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+                  <CheckIcon />
                 )}
               </span>
               <span className="flex-1">{toast.message}</span>
@@ -147,16 +108,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => dismissToast(toast.id)}
                 aria-label="Dismiss notification"
-                className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-pill text-ink-soft transition-colors hover:bg-tint/60 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-strong"
+                className="relative inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-pill text-ink-soft transition-colors motion-reduce:transition-none before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-11 before:-translate-1/2 before:content-[''] hover:bg-tint/60 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-line-strong"
               >
-                <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5">
-                  <path
-                    d="M4 4l8 8M12 4l-8 8"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                <CloseIcon strokeWidth="1.6" />
               </button>
             </div>
           ))}

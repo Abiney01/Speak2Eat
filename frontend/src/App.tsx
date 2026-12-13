@@ -239,5 +239,3 @@ export function App() {
     </VoiceSessionProvider>
   );
 }
-
-export default App;
