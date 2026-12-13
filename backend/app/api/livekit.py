@@ -40,6 +40,7 @@ class TokenResponse(BaseModel):
     url: str
     room: str
     identity: str
+    session_id: str
 
 
 class ReleaseSessionRequest(BaseModel):
@@ -161,6 +162,7 @@ def create_livekit_token(
         url=settings.livekit_url,
         room=room,
         identity=user.user_id,
+        session_id=user.session_id,
     )
 
 

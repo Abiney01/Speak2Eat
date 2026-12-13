@@ -1,5 +1,6 @@
 """LiveKit data-channel packet validation and dispatch metadata parsing."""
 
+import copy
 import json
 import logging
 
@@ -8,7 +9,9 @@ from gate import CheckoutState, render_cart_summary
 from gate import place_order as gate_place_order
 from publishing import (
     TOPIC_CANCEL,
+    TOPIC_CHAT,
     TOPIC_CONFIRM,
+    TOPIC_MODE,
     TOPIC_REQUEST_CHECKOUT,
     TOPIC_SCENARIO,
     RoomDataPublisher,
@@ -54,8 +57,10 @@ async def handle_user_data_packet(
     checkout_state: CheckoutState,
     publisher: RoomDataPublisher,
     ordering_mode: str = "disabled",
+    chat_controller: object | None = None,
+    agent: object | None = None,
 ) -> str | None:
-    """Validate sender and process s2e.confirm / s2e.cancel / dev s2e.scenario data packets."""
+    """Validate sender and process s2e.confirm / s2e.cancel / s2e.chat / s2e.mode / dev s2e.scenario data packets."""
     participant = getattr(packet, "participant", None)
     sender_identity = getattr(participant, "identity", None)
     if not should_accept_data_message(sender_identity, checkout_state.user_id):
@@ -66,7 +71,14 @@ async def handle_user_data_packet(
         return None
 
     topic = getattr(packet, "topic", "")
-    if topic not in (TOPIC_CONFIRM, TOPIC_CANCEL, TOPIC_SCENARIO, TOPIC_REQUEST_CHECKOUT):
+    if topic not in (
+        TOPIC_CONFIRM,
+        TOPIC_CANCEL,
+        TOPIC_SCENARIO,
+        TOPIC_REQUEST_CHECKOUT,
+        TOPIC_CHAT,
+        TOPIC_MODE,
+    ):
         return None
 
     raw_data = getattr(packet, "data", b"")
@@ -141,11 +153,17 @@ async def handle_user_data_packet(
             return "cart_changed"
 
         if gate_result.status == "placed":
+            verified_order_snapshot = (
+                copy.deepcopy(gate_result.placed_cart)
+                if gate_result.placed_cart is not None
+                else None
+            )
             await _persist_placed_order(
                 user_id=checkout_state.user_id,
                 ordering_mode=ordering_mode,
                 idempotency_key=idem_key,
                 gate_result=gate_result,
+                placed_cart_snapshot=verified_order_snapshot,
             )
 
         await publisher.publish_order_result(
@@ -153,6 +171,32 @@ async def handle_user_data_packet(
             message=gate_result.message,
             order_ref=gate_result.order_ref,
         )
+
+        if gate_result.status == "placed":
+            try:
+                checkout_state.active_token = None
+                checkout_state.awaiting_confirm = False
+                checkout_state.last_heard_summary_hash = None
+                if chat_controller is not None and hasattr(chat_controller, "reset_after_order"):
+                    await chat_controller.reset_after_order()  # type: ignore[attr-defined]
+                elif agent is not None and hasattr(agent, "reset_after_order"):
+                    await agent.reset_after_order()  # type: ignore[attr-defined]
+                else:
+                    fresh_cart = await provider.get_cart()
+                    await publisher.publish_cart(
+                        fresh_cart,
+                        last_heard_summary_hash=checkout_state.last_heard_summary_hash,
+                    )
+                if getattr(chat_controller, "mode", None) == "chat":
+                    await publisher.publish_chat_reply(
+                        session_id=checkout_state.session_id,
+                        in_reply_to=gate_result.order_ref or "order_placed",
+                        text=gate_result.message,
+                        final=True,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Post-order reset failed: %s", type(exc).__name__)
+
         return gate_result.status
 
     if topic == TOPIC_REQUEST_CHECKOUT:
@@ -175,6 +219,16 @@ async def handle_user_data_packet(
                 summary_text=render_cart_summary(cart),
             )
         return "checkout_requested"
+
+    if topic == TOPIC_MODE:
+        if chat_controller is not None and hasattr(chat_controller, "handle_mode"):
+            return await chat_controller.handle_mode(payload)  # type: ignore[no-any-return]
+        return None
+
+    if topic == TOPIC_CHAT:
+        if chat_controller is not None and hasattr(chat_controller, "handle_chat"):
+            return await chat_controller.handle_chat(payload)  # type: ignore[no-any-return]
+        return None
 
     # TOPIC_CANCEL
     if payload.get("type") != "cancel":

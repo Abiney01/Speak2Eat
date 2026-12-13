@@ -334,23 +334,27 @@ export function CheckoutPage({
   }, [expiresAt]);
 
   useEffect(() => {
-    if (!cart || cart.items.length === 0 || !checkout) {
+    if (!orderResult && (!cart || cart.items.length === 0 || !checkout)) {
       onBackToVoice();
     }
-  }, [cart, checkout, onBackToVoice]);
+  }, [cart, checkout, onBackToVoice, orderResult]);
 
-  if (!cart || cart.items.length === 0 || !checkout) {
+  if (!orderResult && (!cart || cart.items.length === 0 || !checkout)) {
     return null;
   }
 
+  const hasActiveCheckout = Boolean(cart && cart.items.length > 0 && checkout);
   const defaultAddress =
     addresses?.find((a) => a.is_default) ?? addresses?.[0] ?? null;
   const operatorLabel = selectedOperator?.label ?? "Swiggy";
-  const remainingMs = Math.max(0, checkout.expires_at - nowMs);
+  const remainingMs = checkout ? Math.max(0, checkout.expires_at - nowMs) : 0;
   const isExpired = remainingMs <= 0;
-  const cartChanged =
-    cart.changed_since_heard || cart.summary_hash !== checkout.summary_hash;
-  const paymentMethod = checkout.payment_method?.trim() || "Pay on delivery";
+  const cartChanged = Boolean(
+    cart &&
+      checkout &&
+      (cart.changed_since_heard || cart.summary_hash !== checkout.summary_hash),
+  );
+  const paymentMethod = checkout?.payment_method?.trim() || "Pay on delivery";
 
   const handleCancel = async () => {
     await onCancel();
@@ -366,7 +370,9 @@ export function CheckoutPage({
             onBack={onBackToVoice}
             backLabel="Back to voice"
             right={
-              <ExpiryPill isExpired={isExpired} remainingMs={remainingMs} />
+              checkout ? (
+                <ExpiryPill isExpired={isExpired} remainingMs={remainingMs} />
+              ) : undefined
             }
           />
 
@@ -411,6 +417,13 @@ export function CheckoutPage({
                       ? "Practice mode: nothing was ordered."
                       : orderResult.message}
                 </span>
+                {orderResult.status === "placed" && (
+                  <div>
+                    <Button variant="secondary" onClick={onBackToVoice}>
+                      Back to voice
+                    </Button>
+                  </div>
+                )}
                 {(orderResult.status === "rejected" ||
                   orderResult.status === "timeout" ||
                   orderResult.status === "failed") && (
@@ -424,34 +437,36 @@ export function CheckoutPage({
             </Banner>
           )}
 
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:items-start">
-            <OrderSummaryPanel cart={cart} />
+          {hasActiveCheckout && cart && (
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:items-start">
+              <OrderSummaryPanel cart={cart} />
 
-            <div className="flex flex-col gap-4">
-              <DeliverToPanel
-                address={defaultAddress}
-                onChangeClick={() => setAddressSheetOpen(true)}
-              />
+              <div className="flex flex-col gap-4">
+                <DeliverToPanel
+                  address={defaultAddress}
+                  onChangeClick={() => setAddressSheetOpen(true)}
+                />
 
-              <PaymentPanel method={paymentMethod} />
+                <PaymentPanel method={paymentMethod} />
 
-              {orderingMode === "simulated" && (
-                <Banner variant="info">
-                  This order will be placed on {operatorLabel} (Practice).
-                </Banner>
-              )}
+                {orderingMode === "simulated" && (
+                  <Banner variant="info">
+                    This order will be placed on {operatorLabel} (Practice).
+                  </Banner>
+                )}
 
-              <ConfirmBar
-                totalPaise={cart.total}
-                isExpired={isExpired}
-                cartChanged={cartChanged}
-                isSending={isSending}
-                hasResult={Boolean(orderResult)}
-                onConfirm={() => void onConfirm()}
-                onCancel={() => void handleCancel()}
-              />
+                <ConfirmBar
+                  totalPaise={cart.total}
+                  isExpired={isExpired}
+                  cartChanged={cartChanged}
+                  isSending={isSending}
+                  hasResult={Boolean(orderResult)}
+                  onConfirm={() => void onConfirm()}
+                  onCancel={() => void handleCancel()}
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
       <AddressSheet

@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { RoomEvent, type Participant, type Room } from "livekit-client";
 import { decodeJsonPayload, isAgentParticipant } from "./livekitData";
+import { isValidOrderResult, TOPIC_ORDER_RESULT } from "./useCheckout";
 import { VoiceSessionContext } from "./useVoiceSession";
 
 export const TOPIC_CART = "s2e.cart";
@@ -71,10 +72,17 @@ export function useCart(roomOverride?: Room | null): CartState | null {
       _kind?: unknown,
       topic?: string,
     ) => {
-      if (topic !== TOPIC_CART) return;
       if (!isAgentParticipant(participant, room.localParticipant?.identity)) {
         return;
       }
+      if (topic === TOPIC_ORDER_RESULT) {
+        const parsed = decodeJsonPayload(payload);
+        if (isValidOrderResult(parsed) && parsed.status === "placed") {
+          setCart(null);
+        }
+        return;
+      }
+      if (topic !== TOPIC_CART) return;
       const parsed = decodeJsonPayload(payload);
       if (!isValidCartPayload(parsed)) return;
       if (parsed.version <= latestVersionRef.current) return;

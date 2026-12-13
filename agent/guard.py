@@ -9,6 +9,38 @@ from typing import Any
 from gate import render_cart_summary
 from untrusted import sanitize_untrusted_text
 
+OFF_TOPIC_REPLY = (
+    "I can help you browse restaurants, build your cart, and order food. "
+    "What would you like to eat?"
+)
+
+_FOOD_CONTEXT_RE = re.compile(
+    r"\b(food|eat|hungry|order|menu|restaurant|dish|meal|breakfast|lunch|dinner|snack|"
+    r"biryani|dosa|idli|vada|paneer|parotta|naan|tikka|masala|thali|coffee|tea|chai|"
+    r"curry|rice|roti|pizza|burger|cart|checkout|price|rupees|rs|spice|veg|vegan|"
+    r"non-veg|dessert|sweet|drink|beverage|usual|budget|recommend|suggest)\b",
+    re.IGNORECASE,
+)
+
+_OFF_TOPIC_RE = re.compile(
+    r"\b(weather|forecast|temperature|rain|news|politics|election|president|prime minister|"
+    r"stock\s*market|bitcoin|crypto|ethereum|python|javascript|typescript|java|c\+\+|"
+    r"write\s+(?:me\s+)?(?:a\s+)?(?:code|script|poem|essay|story|song|email)|"
+    r"solve\s+(?:this\s+)?(?:math|equation)|capital\s+of|who\s+won|cricket\s+score|"
+    r"football\s+match|movie\s+review|translate\s+.+\s+to)\b",
+    re.IGNORECASE,
+)
+
+
+def check_domain_guard(user_text: str) -> str | None:
+    """Return a deterministic off-topic reply when user input is clearly non-food, else None."""
+    if not user_text or _FOOD_CONTEXT_RE.search(user_text):
+        return None
+    if _OFF_TOPIC_RE.search(user_text):
+        return OFF_TOPIC_REPLY
+    return None
+
+
 _PRICE_RE = re.compile(
     r"(?:rs\.?|rupees|inr|₹|total(?:\s+is|\s+of)?)\s*(\d+(?:\.\d{1,2})?)",
     re.IGNORECASE,

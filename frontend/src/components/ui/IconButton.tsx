@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Spinner } from "./Spinner";
 
-export type IconButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+export type IconButtonVariant = "primary" | "secondary" | "ghost" | "go" | "danger";
 export type IconButtonSize = "md" | "lg";
 
 export interface IconButtonProps
@@ -17,6 +17,7 @@ const VARIANT_CLASSES: Record<IconButtonVariant, string> = {
   primary: "bg-accent text-accent-ink hover:bg-accent-hover",
   secondary: "bg-surface text-ink border border-line-strong hover:bg-bg",
   ghost: "bg-transparent text-ink hover:bg-tint/60",
+  go: "bg-go text-go-ink hover:bg-accent-hover",
   danger: "bg-alert-soft text-alert border border-alert hover:opacity-90",
 };
 

@@ -21,6 +21,9 @@ TOPIC_CANCEL = "s2e.cancel"
 TOPIC_ORDER_RESULT = "s2e.order_result"
 TOPIC_SCENARIO = "s2e.scenario"
 TOPIC_REQUEST_CHECKOUT = "s2e.request_checkout"
+TOPIC_CHAT = "s2e.chat"
+TOPIC_CHAT_REPLY = "s2e.chat_reply"
+TOPIC_MODE = "s2e.mode"
 
 
 def get_ordering_mode() -> OrderingMode:
@@ -138,6 +141,24 @@ def build_order_result_payload(
     }
 
 
+def build_chat_reply_payload(
+    *,
+    session_id: str,
+    in_reply_to: str,
+    message_id: str,
+    text: str,
+    final: bool,
+) -> dict[str, Any]:
+    """Build an s2e.chat_reply payload."""
+    return {
+        "session_id": session_id,
+        "in_reply_to": in_reply_to,
+        "message_id": message_id,
+        "text": text,
+        "final": bool(final),
+    }
+
+
 class RoomDataPublisher:
     """Publishes reliable LiveKit data messages to the authenticated user participant only."""
 
@@ -210,6 +231,29 @@ class RoomDataPublisher:
             order_ref=order_ref,
         )
         sent = await self._publish(TOPIC_ORDER_RESULT, payload)
+        return payload if sent else None
+
+    async def publish_chat_reply(
+        self,
+        *,
+        session_id: str,
+        in_reply_to: str,
+        text: str,
+        final: bool = True,
+        message_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Publish s2e.chat_reply reliably to the authenticated user participant only."""
+        import uuid
+
+        reply_id = message_id or str(uuid.uuid4())
+        payload = build_chat_reply_payload(
+            session_id=session_id,
+            in_reply_to=in_reply_to,
+            message_id=reply_id,
+            text=text,
+            final=final,
+        )
+        sent = await self._publish(TOPIC_CHAT_REPLY, payload)
         return payload if sent else None
 
     async def _publish(self, topic: str, payload: dict[str, Any]) -> bool:

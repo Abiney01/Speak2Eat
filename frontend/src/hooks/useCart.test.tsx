@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { ParticipantKind, RoomEvent, type Room } from "livekit-client";
 import { describe, expect, it } from "vitest";
 import { TOPIC_CART, useCart, type CartState } from "./useCart";
+import { TOPIC_ORDER_RESULT } from "./useCheckout";
 
 type DataListener = (...args: unknown[]) => void;
 
@@ -135,6 +136,49 @@ describe("useCart", () => {
       });
     });
 
+    expect(result.current).toBeNull();
+  });
+
+  it("clears cart on placed s2e.order_result and keeps it on failed or timeout", () => {
+    const room = new FakeRoom();
+    const { result } = renderHook(() => useCart(room as unknown as Room));
+
+    act(() => {
+      room.emitData(SAMPLE_CART_V1, {
+        topic: TOPIC_CART,
+        identity: "speak2eat-agent",
+        isAgent: true,
+        kind: ParticipantKind.AGENT,
+      });
+    });
+    expect(result.current).toEqual(SAMPLE_CART_V1);
+
+    for (const status of ["failed", "timeout", "ordering_disabled"] as const) {
+      act(() => {
+        room.emitData(
+          { status, message: `Order ${status}.`, order_ref: null },
+          {
+            topic: TOPIC_ORDER_RESULT,
+            identity: "speak2eat-agent",
+            isAgent: true,
+            kind: ParticipantKind.AGENT,
+          },
+        );
+      });
+      expect(result.current).toEqual(SAMPLE_CART_V1);
+    }
+
+    act(() => {
+      room.emitData(
+        { status: "placed", message: "Practice order placed.", order_ref: "sim-1" },
+        {
+          topic: TOPIC_ORDER_RESULT,
+          identity: "speak2eat-agent",
+          isAgent: true,
+          kind: ParticipantKind.AGENT,
+        },
+      );
+    });
     expect(result.current).toBeNull();
   });
 });

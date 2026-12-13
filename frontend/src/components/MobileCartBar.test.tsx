@@ -42,7 +42,7 @@ describe("MobileCartBar", () => {
 
     const barButton = screen.getByRole("button", { name: /2 items/i });
     expect(barButton).toHaveTextContent("₹480");
-    expect(barButton).toHaveTextContent("Checkout");
+    expect(barButton).toHaveTextContent("2 items · ₹480 · Review order");
 
     await user.click(barButton);
     expect(
@@ -52,5 +52,11 @@ describe("MobileCartBar", () => {
 
     await user.click(screen.getByRole("tab", { name: "History" }));
     expect(await screen.findByText("No orders yet")).toBeInTheDocument();
+  });
+
+  it("shows Cart when empty", () => {
+    renderMobileCartBar(null);
+    const barButton = screen.getByRole("button", { name: /Cart/i });
+    expect(barButton).toHaveTextContent("Cart");
   });
 });

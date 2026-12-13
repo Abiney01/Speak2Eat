@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -291,13 +291,25 @@ describe("BrandMark", () => {
     expect(svg).toHaveAttribute("aria-hidden", "true");
     expect(svg).not.toHaveClass("motion-safe:animate-dance");
     expect(svg).not.toHaveClass("animate-dance");
-    expect(screen.getByText("Speak2Eat")).not.toHaveClass("motion-safe:animate-bob");
+    const wordmark = screen.getByText(
+      (_, el) =>
+        el?.tagName === "SPAN" &&
+        el.classList.contains("font-semibold") &&
+        el.textContent === "Speak2Eat",
+    );
+    expect(wordmark).not.toHaveClass("motion-safe:animate-bob");
+    expect(screen.getByText("Eat")).toHaveClass("text-accent");
   });
 
   it("animates the aria-hidden SVG and wordmark when animated is true", () => {
     const { container } = render(<BrandMark animated />);
     const svg = container.querySelector("svg");
-    const wordmark = screen.getByText("Speak2Eat");
+    const wordmark = screen.getByText(
+      (_, el) =>
+        el?.tagName === "SPAN" &&
+        el.classList.contains("font-semibold") &&
+        el.textContent === "Speak2Eat",
+    );
 
     expect(svg).toBeInTheDocument();
     expect(svg).toHaveAttribute("aria-hidden", "true");
@@ -331,6 +343,8 @@ describe("ToastProvider", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Order confirmed.");
 
     await user.click(screen.getByRole("button", { name: "Dismiss notification" }));
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
   });
 });

@@ -44,6 +44,7 @@ class AgentLimitsConfig:
     max_session_duration_seconds: int = 900
     session_idle_timeout_seconds: int = 120
     max_turns_per_minute: int = 12
+    max_chat_turns_per_minute: int = 20
     max_history_turns: int = 12
     llm_max_output_tokens: int = 300
     max_session_tokens: int = 16000
@@ -59,6 +60,7 @@ class AgentLimitsConfig:
             max_session_duration_seconds=cfg.max_session_duration_seconds,
             session_idle_timeout_seconds=cfg.session_idle_timeout_seconds,
             max_turns_per_minute=cfg.max_turns_per_minute,
+            max_chat_turns_per_minute=cfg.max_chat_turns_per_minute,
             max_history_turns=cfg.max_history_turns,
             llm_max_output_tokens=cfg.llm_max_output_tokens,
             max_session_tokens=cfg.max_session_tokens,
@@ -106,6 +108,7 @@ class SessionLimitsController:
         self.started_at = now
         self.last_activity_at = now
         self.turn_timestamps: deque[float] = deque()
+        self.chat_turn_timestamps: deque[float] = deque()
         self.session_tokens = 0
         self.ended = False
 
@@ -143,6 +146,24 @@ class SessionLimitsController:
             return CLOSING_LINE_TURN_RATE
         self.turn_timestamps.append(now)
         return None
+
+    def record_chat_turn(self) -> bool:
+        """Record a chat turn and return False if chat turns-per-minute is exceeded."""
+        now = self._now()
+        self.last_activity_at = now
+        cutoff = now - 60.0
+        while self.chat_turn_timestamps and self.chat_turn_timestamps[0] <= cutoff:
+            self.chat_turn_timestamps.popleft()
+        if len(self.chat_turn_timestamps) >= self.config.max_chat_turns_per_minute:
+            logger.info(
+                "BUDGET_EVENT reason=chat_turns_per_minute user_id=%s session_id=%s count=%d",
+                self.user_id,
+                self.session_id,
+                len(self.chat_turn_timestamps),
+            )
+            return False
+        self.chat_turn_timestamps.append(now)
+        return True
 
     def record_llm_tokens(self, tokens: int) -> str | None:
         """Accumulate session tokens and return a closing line if per-session budget is exceeded."""

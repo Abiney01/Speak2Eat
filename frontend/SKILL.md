@@ -189,7 +189,8 @@ Rules:
 Mobile:
 ```text
 +-------------------------+
-|  Speak2Eat       [menu] |
+| [Speak2Eat      •  BI ] |
+| [pin Delivering to.. v] |
 |                         |
 |         ( Plate )       |
 |        Listening        |
@@ -205,7 +206,7 @@ Mobile:
 Desktop:
 ```text
 +-----------------------------------------------+
-| Speak2Eat                        history  you |
+| Speak2Eat | sun Greeting | [Delivering] | • |BI|
 |                                               |
 |   ( Plate )        |  Cart                    |
 |   Listening        |  items, total, payment   |
@@ -216,6 +217,10 @@ Desktop:
 ```
 
 Left column about 55%, cart column about 45%. The cart column is empty-state friendly (see section 8).
+- **Entry state (no session):** Plate ("Tap to start") + `"Start voice session"` (`go`, `lg`) and `"Continue with chat"` (`secondary`, `lg`, chat icon), stacked full-width on mobile and inline on desktop when space allows.
+- **Voice mode:** Plate + `"End session"` (`secondary`, `md`) + `"Switch to chat"` (`ghost`, `sm`). The `"Conversation"` header sits above the log with the `"Show transcript"` `Switch` (`s2e.transcript`, default `false`) on the right.
+- **Chat mode:** No Plate rendered. `"Conversation"` header has `"Switch to voice"` (`ghost`, `sm`) and `"End chat"` (`secondary`, `sm`) on the right with a hairline below; log is always visible (single `"Speak2Eat:"` typing indicator with three bouncing dots, static at three opacities for reduced motion), static suggestion chips (`"Something light"`, `"My usual"`, `"Under 300 rupees"`) when empty, and a 500-char auto-growing textarea composer with a 56px `go` send `IconButton`.
+- **Header/log rules:** Hide the `"Conversation"` header when there is no session. Switching voice/chat keeps one LiveKit session and conversation log; switching to chat mutes/unpublishes the mic, and switching to voice requests mic permission only then.
 
 ---
 
@@ -256,7 +261,8 @@ Details:
 - Source of truth is the backend cart. Show a quiet skeleton ("Updating cart") between a voice change and the re-fetched cart. Never edit the cart locally.
 - Each line: dish name, quantity, price (tabular numbers). Total on its own line, slightly larger. Payment method on the line below.
 - No quantity steppers unless they send a command through the agent and wait for the re-fetched cart.
-- Empty state: "Your cart is empty. Say what you feel like eating." Plain text only.
+- Empty state: "Your cart is empty. Say what you'd like." with hint "Add items to review your order."
+- Primary action: **Review order** (`variant="go" size="lg"`), which opens `/checkout` (and never triggers `Confirm order` automatically).
 
 **Confirmation gate (bottom sheet on mobile, cart panel footer on desktop)**
 Sequence the UI must support:
@@ -269,6 +275,13 @@ Sequence the UI must support:
 Move keyboard focus into the sheet when it opens and return it to the mic button when it closes. Trap focus while open.
 
 **Practice-mode banner (`ORDERING_MODE=simulated`)**: a slim bar at the top of the session in tint tokens (`bg-tint`, `text-ink`, `border-tint-strong`) with a flask icon and title `"Practice mode"`: "You're ordering in a simulated environment. No real order will be placed." Derived from `s2e.status` `ordering_mode === "simulated"` only. Remove nothing else when it shows; the full flow stays usable.
+
+**TopBar (header)**
+- Floating bar (`bg-surface rounded-panel border border-line shadow-card`, `px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:px-8` inside `max-w-page`), light theme only.
+- `>= 1024px`: single row (~80px, `lg:min-h-20`): `BrandMark` (`Speak2` in `text-ink`, `Eat` in `text-accent`) + `onLogoClick`, divider, inline SVG sun + time-based greeting (`Good morning/afternoon/evening[, FirstName]!` + `Craving something delicious today?`), divider, `AddressChip` (`bg-tint border-tint-strong rounded-pill`, `text-accent` filled map-pin, `"Delivering to"` + truncated `"<Label> · <Line1>, <City>"`, round `bg-surface` chevron), live connection status (`useOnlineStatus`: `Online` in `--online`, `Reconnecting`, `Offline`, `aria-live="polite"`), divider, and 48px `bg-tint` `Avatar` button (`aria-haspopup="menu"`, `aria-label="Account menu for <displayName>"`).
+- `640–1023px`: single row hiding the first divider and greeting subtitle.
+- `< 640px`: Row 1 has `BrandMark` left and status dot (no text) + `Avatar` right; Row 2 has full-width `AddressChip`; greeting hidden.
+- `UserMenu` menu header shows `displayName` + `email`, then `"Food app: <Operator> (practice)"` above `"Switch operator"`, `"Sign out"`, and `"Delete my data"`. Approved header-only overrides: `shadow-card` on the floating bar, `bg-tint` on `AddressChip`/`Avatar`, `text-accent` on `"Eat"`, and `--online` green status dot/text. No `--live` or `--alert` in the header.
 
 **Transcript**
 - Plain text on the page background. User lines right-aligned or marked "You", agent lines left-aligned or marked "Speak2Eat". Pick one convention and keep it.

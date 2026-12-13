@@ -73,16 +73,6 @@ function HomeSessionView({
     }
   }, [pendingCheckoutNav, checkout, navigate]);
 
-  useEffect(() => {
-    if (pathname === "/checkout" && orderResult?.status === "placed") {
-      showToast(
-        orderingMode === "live" ? "Order confirmed." : "Practice order placed.",
-      );
-      clearCheckout();
-      navigate("/history");
-    }
-  }, [clearCheckout, navigate, orderResult, orderingMode, pathname, showToast]);
-
   const handleCheckoutClick = useCallback(() => {
     if (checkout) {
       navigate("/checkout");
@@ -107,11 +97,22 @@ function HomeSessionView({
     [deleteAccountMutation, disconnect, showToast],
   );
 
+  const operatorLabel =
+    selectedOperator?.provider === "ZOMATO"
+      ? "Zomato"
+      : selectedOperator?.provider === "SWIGGY"
+        ? "Swiggy"
+        : undefined;
+
   const headerRight =
     user && selectedOperator ? (
       <UserMenu
         displayName={profile?.name ?? user.email}
         email={user.email}
+        operatorLabel={operatorLabel}
+        isPracticeMode={
+          orderingMode === "simulated" || selectedOperator.mode === "mock"
+        }
         onSwitchOperator={onSwitchOperator}
         onLogout={() => void handleLogout()}
         onDeleteAccount={handleDeleteAccount}
@@ -166,31 +167,34 @@ function HomeSessionView({
       banner={<PracticeBanner />}
       center={user ? <AddressChip /> : undefined}
       right={headerRight}
+      userName={profile?.name}
+      onLogoClick={() => navigate("/")}
+      footer={
+        <div className="flex justify-center border-t border-line pt-4 pb-20 md:pb-0">
+          <div className="flex max-w-2xl items-start gap-2 text-left text-sm text-ink-soft">
+            <Icon size="sm" className="mt-0.5 shrink-0 text-ink-soft">
+              <svg viewBox="0 0 20 20" fill="none">
+                <path
+                  d="M10 2.5 4 5v4.5c0 4 2.6 7.3 6 8.5 3.4-1.2 6-4.5 6-8.5V5l-6-2.5Z"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </Icon>
+            <p>
+              Privacy notice: hosted speech-to-text sends your voice to OpenAI
+              during a session. Speak2Eat stores your account email,
+              preferences, and orders until you delete them (transcripts are not
+              stored by default). Use &ldquo;Delete my data&rdquo; above to
+              erase all stored data at any time.
+            </p>
+          </div>
+        </div>
+      }
     >
-      <div className="grid grid-cols-1 gap-8 pb-20 md:grid-cols-[55fr_45fr] md:items-start md:pb-0">
-        <VoicePanel
-          footer={
-            <div className="flex max-w-md items-start justify-center gap-2 text-left text-sm text-ink-soft">
-              <Icon size="sm" className="mt-0.5 shrink-0 text-ink-soft">
-                <svg viewBox="0 0 20 20" fill="none">
-                  <path
-                    d="M10 2.5 4 5v4.5c0 4 2.6 7.3 6 8.5 3.4-1.2 6-4.5 6-8.5V5l-6-2.5Z"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </Icon>
-              <p>
-                Privacy notice: hosted speech-to-text sends your voice to OpenAI
-                during a session. Speak2Eat stores your account email,
-                preferences, and orders until you delete them (transcripts are
-                not stored by default). Use &ldquo;Delete my data&rdquo; above
-                to erase all stored data at any time.
-              </p>
-            </div>
-          }
-        />
+      <div className="my-6 grid grid-cols-1 gap-8 sm:my-10 md:my-auto md:grid-cols-[55fr_45fr] md:items-center">
+        <VoicePanel onReviewOrder={handleCheckoutClick} />
         <aside className="hidden flex-col gap-6 md:flex">
           <CartPanel cart={cart} onCheckout={handleCheckoutClick} />
           <OrderHistoryList compact onViewAll={() => navigate("/history")} />

@@ -101,4 +101,41 @@ describe("useCheckout", () => {
     });
     expect(result.current.checkout).toBeNull();
   });
+
+  it("clears stored checkout on placed, and keeps it on failed or timeout", () => {
+    const room = new FakeRoom();
+    const { result } = renderHook(() => useCheckout(room as unknown as Room));
+
+    act(() => {
+      room.emitAgentData(TOPIC_CHECKOUT, {
+        confirm_token: "tok-2",
+        session_id: "sess-1",
+        expires_at: Date.now() + 120_000,
+        summary_hash: "hash-2",
+        summary_text: "Your cart has 1 Idli, total rupees 90.",
+      });
+    });
+    expect(result.current.checkout?.confirm_token).toBe("tok-2");
+
+    for (const status of ["failed", "timeout"] as const) {
+      act(() => {
+        room.emitAgentData(TOPIC_ORDER_RESULT, {
+          status,
+          message: `Order ${status}.`,
+          order_ref: null,
+        });
+      });
+      expect(result.current.checkout?.confirm_token).toBe("tok-2");
+    }
+
+    act(() => {
+      room.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Practice order placed (sim-1).",
+        order_ref: "sim-1",
+      });
+    });
+    expect(result.current.checkout).toBeNull();
+    expect(result.current.orderResult?.status).toBe("placed");
+  });
 });

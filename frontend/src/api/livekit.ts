@@ -12,6 +12,7 @@ interface LiveKitTokenResponse {
   url: string;
   room: string;
   identity: string;
+  session_id?: string;
 }
 
 export async function fetchLiveKitToken(): Promise<LiveKitTokenResponse> {

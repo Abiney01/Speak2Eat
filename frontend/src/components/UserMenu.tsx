@@ -4,6 +4,8 @@ import { Avatar, Banner, Button, Field, Sheet, TextInput } from "./ui";
 interface UserMenuProps {
   displayName: string;
   email: string;
+  operatorLabel?: string;
+  isPracticeMode?: boolean;
   onSwitchOperator: () => void;
   onLogout: () => void;
   onDeleteAccount: (password: string) => Promise<void>;
@@ -13,6 +15,8 @@ interface UserMenuProps {
 export function UserMenu({
   displayName,
   email,
+  operatorLabel,
+  isPracticeMode = false,
   onSwitchOperator,
   onLogout,
   onDeleteAccount,
@@ -118,12 +122,12 @@ export function UserMenu({
         <button
           ref={triggerRef}
           type="button"
-          aria-label={displayName || email}
+          aria-label={`Account menu for ${displayName || email}`}
           aria-expanded={open}
           aria-controls={menuId}
           aria-haspopup="menu"
           onClick={() => setOpen((prev) => !prev)}
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-pill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          className="inline-flex min-h-12 min-w-12 cursor-pointer items-center justify-center rounded-pill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           <Avatar name={displayName} email={email} />
         </button>
@@ -136,9 +140,20 @@ export function UserMenu({
             onKeyDown={handleMenuKeyDown}
             className="absolute right-0 z-[var(--z-menu)] mt-2 flex w-60 flex-col gap-1 rounded-panel border border-line bg-surface p-2"
           >
-            <div className="border-b border-line px-3 py-2 text-xs text-ink-soft truncate">
-              {email}
+            <div className="border-b border-line px-3 py-2">
+              {displayName && displayName !== email && (
+                <div className="truncate text-sm font-medium text-ink">
+                  {displayName}
+                </div>
+              )}
+              <div className="truncate text-xs text-ink-soft">{email}</div>
             </div>
+            {operatorLabel && (
+              <div className="border-b border-line px-3 py-2 text-xs text-ink-soft">
+                Food app: {operatorLabel}
+                {isPracticeMode ? " (practice)" : ""}
+              </div>
+            )}
             <button
               type="button"
               role="menuitem"

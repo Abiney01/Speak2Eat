@@ -186,4 +186,30 @@ describe("CheckoutPage", () => {
     expect(screen.getByText("Order timed out")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
+
+  it("keeps placed banner visible with Back to voice when cart and checkout are cleared", async () => {
+    const user = userEvent.setup();
+    const onBackToVoice = vi.fn();
+    renderCheckout({
+      cart: { ...CART, items: [], subtotal: 0, fees: 0, total: 0 },
+      checkout: null,
+      orderResult: {
+        status: "placed",
+        message: "Practice order placed (sim-0001).",
+        order_ref: "sim-0001",
+      },
+      onBackToVoice,
+    });
+
+    expect(onBackToVoice).not.toHaveBeenCalled();
+    expect(screen.getByText("Practice order placed")).toBeInTheDocument();
+    expect(
+      screen.getByText("Order reference: sim-0001. Saved to your history."),
+    ).toBeInTheDocument();
+
+    const backButtons = screen.getAllByRole("button", { name: /Back to voice/i });
+    expect(backButtons.length).toBeGreaterThanOrEqual(1);
+    await user.click(backButtons[backButtons.length - 1]);
+    expect(onBackToVoice).toHaveBeenCalledTimes(1);
+  });
 });

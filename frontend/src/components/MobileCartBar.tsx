@@ -41,8 +41,13 @@ export function MobileCartBar({ cart, onCheckout }: MobileCartBarProps) {
           ].join(" ")}
         >
           <span className="tabular-nums">
-            {countLabel} · <Money amount={totalRupees} /> ·{" "}
-            {hasItems ? "Checkout" : "Cart"}
+            {hasItems ? (
+              <>
+                {countLabel} · <Money amount={totalRupees} /> · Review order
+              </>
+            ) : (
+              "Cart"
+            )}
           </span>
           <span className="text-sm font-medium">Open</span>
         </button>

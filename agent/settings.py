@@ -62,6 +62,7 @@ class AgentSettings:
     max_session_duration_seconds: int
     session_idle_timeout_seconds: int
     max_turns_per_minute: int
+    max_chat_turns_per_minute: int
     max_history_turns: int
     llm_max_output_tokens: int
     max_session_tokens: int
@@ -110,6 +111,7 @@ class AgentSettings:
             max_session_duration_seconds=_env_int("MAX_SESSION_DURATION_SECONDS", 900),
             session_idle_timeout_seconds=_env_int("SESSION_IDLE_TIMEOUT_SECONDS", 120),
             max_turns_per_minute=_env_int("MAX_TURNS_PER_MINUTE", 12),
+            max_chat_turns_per_minute=_env_int("MAX_CHAT_TURNS_PER_MINUTE", 20),
             max_history_turns=_env_int("MAX_HISTORY_TURNS", 12),
             llm_max_output_tokens=_env_int("LLM_MAX_OUTPUT_TOKENS", 300),
             max_session_tokens=_env_int("MAX_SESSION_TOKENS", 16000),

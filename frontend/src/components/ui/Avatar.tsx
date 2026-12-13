@@ -9,7 +9,7 @@ function getInitials(name?: string | null, email?: string | null): string {
   if (trimmed) {
     const parts = trimmed.split(/\s+/).filter(Boolean);
     if (parts.length >= 2) {
-      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
     }
     return parts[0].slice(0, 2).toUpperCase();
   }
@@ -21,8 +21,8 @@ export function Avatar({ name, email, className }: AvatarProps) {
   const initials = getInitials(name, email);
 
   const classes = [
-    "inline-flex items-center justify-center h-11 w-11 min-h-11 min-w-11 rounded-pill",
-    "bg-tint text-ink border border-tint-strong text-sm font-semibold select-none shrink-0",
+    "inline-flex items-center justify-center h-12 w-12 min-h-12 min-w-12 rounded-pill",
+    "bg-tint text-ink border border-tint-strong text-sm font-medium select-none shrink-0",
     className,
   ]
     .filter(Boolean)

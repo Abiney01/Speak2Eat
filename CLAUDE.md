@@ -26,6 +26,10 @@ Show a diff and wait for explicit approval before saving changes to:
 - Swiggy orange (`#FF5200`), Gilroy, and the Swiggy logo must never be used outside the operator picker.
 - Exception: Token VALUES may change during the approved orange retheme; token NAMES must not be renamed, and removed decorative tokens (`page-wash`, `leaf-*`) are intentional.
 
+## LiveKit data topics
+- `s2e.cart`, `s2e.status`, `s2e.checkout`, `s2e.confirm`, `s2e.cancel`, `s2e.order_result`
+- `s2e.chat` (user → agent: `{type:"chat", session_id, message_id, text}`), `s2e.chat_reply` (agent → user: `{session_id, in_reply_to, message_id, text, final}`), `s2e.mode` (user → agent: `{type:"mode", session_id, mode:"voice"|"chat"}`)
+
 ## Check commands
 - Frontend (use `npm.cmd` on Windows): `cd frontend && npm.cmd run build && npm.cmd run lint && npm.cmd test`
 - Backend: `cd backend && uv run pytest`

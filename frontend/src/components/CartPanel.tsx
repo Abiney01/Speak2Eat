@@ -142,17 +142,18 @@ export function CartPanel({ cart, onCheckout, className }: CartPanelProps) {
       <div className="flex flex-col gap-2 pt-1">
         {!hasItems && (
           <p className="text-sm text-ink-soft">
-            Add items by voice to check out.
+            Add items to review your order.
           </p>
         )}
         <Button
-          variant="primary"
+          variant="go"
           size="lg"
           disabled={!hasItems}
           onClick={handleCheckout}
+          aria-label="Review order from cart"
           className="w-full"
         >
-          Go to checkout
+          Review order
         </Button>
       </div>
     </Panel>

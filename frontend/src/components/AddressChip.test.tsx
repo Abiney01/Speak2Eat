@@ -101,7 +101,7 @@ describe("AddressChip", () => {
     });
   });
 
-  it("shows label and default address on one truncating line", async () => {
+  it("shows label, line1, and city on one truncating line without shadow", async () => {
     vi.spyOn(api, "fetchProfile").mockResolvedValue({
       user_id: "u1",
       email: "a@example.com",
@@ -111,21 +111,28 @@ describe("AddressChip", () => {
     vi.spyOn(api, "fetchAddresses").mockResolvedValue([
       {
         ...ONE_ADDRESS,
-        line2:
-          "1200 Very Long Apartment Complex Name Opposite Metro Station Phase 2",
+        line1:
+          "22B Very Long Bakers Street Apartment Complex Opposite Metro Station",
+        city: "Chennai",
       },
     ]);
 
     renderAddressChip();
 
     const trigger = await screen.findByRole("button", {
-      name: /Delivery address: Home · 1200 Very Long Apartment Complex Name/,
+      name: /Delivery address: Home, 22B Very Long Bakers Street/,
     });
-    expect(trigger).toHaveClass("max-w-full", "min-w-0");
-    const span = within(trigger).getByText(
-      "Home · 1200 Very Long Apartment Complex Name Opposite Metro Station Phase 2, Bengaluru",
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveClass("bg-tint", "rounded-pill", "max-w-full", "min-w-0");
+    expect(within(trigger).getByText("Delivering to")).toHaveClass(
+      "text-xs",
+      "text-ink-soft",
     );
-    expect(span).toHaveClass("truncate");
+    const span = within(trigger).getByText(
+      "Home · 22B Very Long Bakers Street Apartment Complex Opposite Metro Station, Chennai",
+    );
+    expect(span).toHaveClass("truncate", "text-sm", "font-semibold");
   });
 
   it("lists many addresses, switches default with Use this, and opens Add address form", async () => {
@@ -144,9 +151,10 @@ describe("AddressChip", () => {
     renderAddressChip();
 
     const trigger = await screen.findByRole("button", {
-      name: /Delivery address: Home · Indiranagar, Bengaluru/,
+      name: "Delivery address: Home, 12 MG Road, Bengaluru. Change",
     });
     await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
 
     const dialog = await screen.findByRole("dialog", {
       name: "Delivery addresses",

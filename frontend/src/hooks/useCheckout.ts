@@ -47,7 +47,7 @@ function isValidCheckoutPayload(value: unknown): value is CheckoutPayload {
   );
 }
 
-function isValidOrderResult(value: unknown): value is OrderResultPayload {
+export function isValidOrderResult(value: unknown): value is OrderResultPayload {
   if (typeof value !== "object" || value === null) return false;
   const r = value as Record<string, unknown>;
   return (
@@ -121,8 +121,11 @@ export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
         if (!isValidOrderResult(parsed)) return;
         setOrderResult(parsed);
         setIsSending(false);
-        if (parsed.status === "placed" && queryClient) {
-          void queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY });
+        if (parsed.status === "placed") {
+          setCheckout(null);
+          if (queryClient) {
+            void queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY });
+          }
         }
       }
     };

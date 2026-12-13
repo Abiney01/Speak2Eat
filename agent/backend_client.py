@@ -17,11 +17,12 @@ async def _persist_placed_order(
     ordering_mode: str,
     idempotency_key: str,
     gate_result: Any,
+    placed_cart_snapshot: dict[str, Any] | None = None,
 ) -> None:
     """Persist a placed/simulated order to POST /api/internal/orders (never logs secrets)."""
     if not user_id.isdigit():
         return
-    cart = gate_result.placed_cart or {}
+    cart = placed_cart_snapshot if placed_cart_snapshot is not None else (gate_result.placed_cart or {})
     items = [
         {
             "name": str(item.get("name", "")),

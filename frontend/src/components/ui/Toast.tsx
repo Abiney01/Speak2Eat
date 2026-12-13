@@ -15,6 +15,7 @@ export interface ToastItem {
   id: number;
   message: string;
   variant: ToastVariant;
+  exiting?: boolean;
 }
 
 interface ToastContextValue {
@@ -24,6 +25,7 @@ interface ToastContextValue {
 const ToastContext = createContext<ToastContextValue | null>(null);
 
 const AUTO_DISMISS_MS = 3500;
+const EXIT_ANIMATION_MS = 220;
 
 export function useToast(): ToastContextValue {
   const ctx = useContext(ToastContext);
@@ -38,7 +40,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const nextIdRef = useRef(1);
   const timersRef = useRef<Map<number, number>>(new Map());
 
-  const dismissToast = useCallback((id: number) => {
+  const removeToast = useCallback((id: number) => {
     const timer = timersRef.current.get(id);
     if (timer !== undefined) {
       window.clearTimeout(timer);
@@ -47,17 +49,33 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
+  const dismissToast = useCallback(
+    (id: number) => {
+      const timer = timersRef.current.get(id);
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+      setToasts((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, exiting: true } : item)),
+      );
+      const exitTimer = window.setTimeout(() => {
+        removeToast(id);
+      }, EXIT_ANIMATION_MS);
+      timersRef.current.set(id, exitTimer);
+    },
+    [removeToast],
+  );
+
   const showToast = useCallback(
     (message: string, variant: ToastVariant = "info") => {
       const id = nextIdRef.current++;
       setToasts((prev) => [...prev.slice(-2), { id, message, variant }]);
       const timer = window.setTimeout(() => {
-        timersRef.current.delete(id);
-        setToasts((prev) => prev.filter((item) => item.id !== id));
+        dismissToast(id);
       }, AUTO_DISMISS_MS);
       timersRef.current.set(id, timer);
     },
-    [],
+    [dismissToast],
   );
 
   useEffect(() => {
@@ -86,14 +104,45 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               key={toast.id}
               role={toast.variant === "alert" ? "alert" : "status"}
               className={[
-                "pointer-events-auto flex items-center justify-between gap-3 rounded-panel border px-4 py-3 text-sm font-medium shadow-card",
-                "transition-opacity duration-150 ease-out motion-reduce:transition-none",
+                "pointer-events-auto flex items-center gap-3 rounded-panel border px-3.5 py-2.5 text-sm font-medium shadow-card",
+                toast.exiting ? "motion-safe:animate-toast-out" : "motion-safe:animate-toast-in",
                 toast.variant === "alert"
                   ? "border-alert bg-alert-soft text-alert"
-                  : "border-line bg-surface text-ink",
+                  : "border-tint-strong bg-surface text-ink",
               ].join(" ")}
             >
-              <span>{toast.message}</span>
+              <span
+                aria-hidden="true"
+                className={[
+                  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-pill",
+                  toast.variant === "alert"
+                    ? "bg-alert/10 text-alert"
+                    : "bg-tint text-accent",
+                ].join(" ")}
+              >
+                {toast.variant === "alert" ? (
+                  <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5">
+                    <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
+                    <path
+                      d="M8 5v3.5M8 11h.01"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5">
+                    <path
+                      d="m3.5 8.5 3 3 6-6.5"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
+              </span>
+              <span className="flex-1">{toast.message}</span>
               <button
                 type="button"
                 onClick={() => dismissToast(toast.id)}

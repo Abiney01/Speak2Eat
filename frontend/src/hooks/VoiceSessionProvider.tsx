@@ -22,8 +22,23 @@ import {
   releaseLiveKitSession,
 } from "../api";
 import type { VoiceState } from "../components/PlateIndicator";
-import type { TranscriptEntry } from "../components/TranscriptList";
+import { useConversationStore } from "./conversationStore";
+import {
+  TOPIC_MODE,
+  decodeJsonPayload,
+  encodeJsonPayload,
+  isAgentParticipant,
+  resolveAgentIdentity,
+  type ModeOutgoingPayload,
+  type SessionMode,
+} from "./livekitData";
 import { CURRENT_USER_QUERY_KEY } from "./useAuth";
+import { useChat } from "./useChat";
+import {
+  TOPIC_CHECKOUT,
+  TOPIC_ORDER_RESULT,
+  isValidOrderResult,
+} from "./useCheckout";
 import {
   VoiceSessionContext,
   type VoiceSessionContextValue,
@@ -46,19 +61,54 @@ function stopAndCleanupRoom(
   }
 }
 
+async function disableAndUnpublishMic(room: Room): Promise<void> {
+  await room.localParticipant.setMicrophoneEnabled(false);
+  for (const pub of room.localParticipant.trackPublications.values()) {
+    if (pub.source === Track.Source.Microphone && pub.track) {
+      await room.localParticipant.unpublishTrack(pub.track, true);
+      pub.track.stop();
+    }
+  }
+}
+
 export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
 
   const [state, setState] = useState<VoiceState>("disconnected");
+  const [mode, setMode] = useState<SessionMode>("voice");
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [entries, setEntries] = useState<TranscriptEntry[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
+
+  const {
+    entries,
+    upsertEntry,
+    updateEntryStatus,
+    markLatestCheckoutReady,
+    clear: clearConversation,
+  } = useConversationStore();
 
   const isUnmountedRef = useRef(false);
   const isConnectingRef = useRef(false);
+  const isSwitchingModeRef = useRef(false);
   const roomRef = useRef<Room | null>(null);
   const roomNameRef = useRef<string | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const modeRef = useRef<SessionMode>("voice");
   const audioContainerRef = useRef<HTMLDivElement | null>(null);
+  const transcriptEpochRef = useRef(0);
+
+  const chat = useChat({
+    room,
+    sessionId,
+    entries,
+    upsertEntry,
+    updateEntryStatus,
+  });
+  const resetChatRef = useRef(chat.resetChat);
+  useEffect(() => {
+    resetChatRef.current = chat.resetChat;
+  }, [chat.resetChat]);
 
   useEffect(() => {
     isUnmountedRef.current = false;
@@ -67,6 +117,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     return () => {
       isUnmountedRef.current = true;
       isConnectingRef.current = false;
+      isSwitchingModeRef.current = false;
       if (roomNameRef.current) {
         void releaseLiveKitSession(roomNameRef.current);
         roomNameRef.current = null;
@@ -76,229 +127,382 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const upsertTranscript = useCallback((entry: TranscriptEntry) => {
-    if (isUnmountedRef.current) return;
-    setEntries((prev) => {
-      const idx = prev.findIndex((item) => item.id === entry.id);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = entry;
-        return next;
-      }
-      return [...prev, entry];
-    });
-  }, []);
+  const publishMode = useCallback(
+    async (targetRoom: Room, targetSessionId: string, nextMode: SessionMode) => {
+      const agentIdentity = resolveAgentIdentity(targetRoom);
+      if (!agentIdentity) return false;
+      const payload: ModeOutgoingPayload = {
+        type: "mode",
+        session_id: targetSessionId,
+        mode: nextMode,
+      };
+      await targetRoom.localParticipant.publishData(encodeJsonPayload(payload), {
+        reliable: true,
+        destinationIdentities: [agentIdentity],
+        topic: TOPIC_MODE,
+      });
+      return true;
+    },
+    [],
+  );
+
+  const upsertTranscript = useCallback(
+    (entry: { id: string; speaker: "You" | "Speak2Eat"; text: string; final: boolean }) => {
+      if (isUnmountedRef.current) return;
+      upsertEntry({
+        ...entry,
+        source: "voice",
+      });
+    },
+    [upsertEntry],
+  );
 
   const disconnect = useCallback(() => {
     isConnectingRef.current = false;
+    isSwitchingModeRef.current = false;
     if (roomNameRef.current) {
       void releaseLiveKitSession(roomNameRef.current);
       roomNameRef.current = null;
     }
+    sessionIdRef.current = null;
     stopAndCleanupRoom(roomRef.current, audioContainerRef.current);
     roomRef.current = null;
     if (!isUnmountedRef.current) {
       setRoom(null);
+      setSessionId(null);
       setState("disconnected");
     }
   }, []);
 
-  const connect = useCallback(async () => {
-    if (isConnectingRef.current || roomRef.current) {
-      return;
-    }
-
-    isConnectingRef.current = true;
-    setError(null);
-    setState("connecting");
-
-    const nextRoom = new Room();
-    roomRef.current = nextRoom;
-
-    const attachAudioTrack = (track: RemoteTrack) => {
-      if (track.kind !== Track.Kind.Audio || !audioContainerRef.current) {
+  const connect = useCallback(
+    async (initialMode: SessionMode = "voice") => {
+      if (isConnectingRef.current || roomRef.current) {
         return;
       }
-      const element = track.attach();
-      audioContainerRef.current.appendChild(element);
-    };
 
-    const detachAudioTrack = (track: RemoteTrack) => {
-      if (track.kind !== Track.Kind.Audio) {
-        return;
-      }
-      for (const el of track.detach()) {
-        el.remove();
-      }
-    };
+      isConnectingRef.current = true;
+      modeRef.current = initialMode;
+      setMode(initialMode);
+      setError(null);
+      setState("connecting");
 
-    const onTranscription = (
-      segments: TranscriptionSegment[],
-      participant?: Participant,
-    ) => {
-      const speaker: "You" | "Speak2Eat" =
-        participant?.identity === nextRoom.localParticipant.identity
-          ? "You"
-          : "Speak2Eat";
+      const nextRoom = new Room();
+      roomRef.current = nextRoom;
 
-      for (const seg of segments) {
-        upsertTranscript({
-          id: seg.id,
-          speaker,
-          text: seg.text,
-          final: seg.final,
-        });
-      }
-    };
+      const attachAudioTrack = (track: RemoteTrack) => {
+        if (track.kind !== Track.Kind.Audio || !audioContainerRef.current) {
+          return;
+        }
+        const element = track.attach();
+        audioContainerRef.current.appendChild(element);
+      };
 
-    const onActiveSpeakersChanged = (speakers: Participant[]) => {
-      if (isUnmountedRef.current || isConnectingRef.current) return;
-      const agentSpeaking = speakers.some(
-        (p) => p.identity !== nextRoom.localParticipant.identity,
-      );
-      if (agentSpeaking) {
-        setState("speaking");
-        return;
-      }
-      const agentThinking = Array.from(nextRoom.remoteParticipants.values()).some(
-        (p) => p.attributes?.["lk.agent.state"] === "thinking",
-      );
-      setState(agentThinking ? "thinking" : "listening");
-    };
+      const detachAudioTrack = (track: RemoteTrack) => {
+        if (track.kind !== Track.Kind.Audio) {
+          return;
+        }
+        for (const el of track.detach()) {
+          el.remove();
+        }
+      };
 
-    const onParticipantAttributesChanged = (
-      _changed: Record<string, string>,
-      participant: Participant,
-    ) => {
-      if (isUnmountedRef.current || isConnectingRef.current) return;
-      if (participant.identity === nextRoom.localParticipant.identity) return;
-      const agentState = participant.attributes?.["lk.agent.state"];
-      if (agentState === "thinking") {
-        setState("thinking");
-      } else if (agentState === "speaking") {
-        setState("speaking");
-      } else if (agentState === "listening") {
-        setState("listening");
-      }
-    };
-
-    const onDisconnected = () => {
-      isConnectingRef.current = false;
-      if (roomNameRef.current) {
-        void releaseLiveKitSession(roomNameRef.current);
-        roomNameRef.current = null;
-      }
-      nextRoom.removeAllListeners();
-      nextRoom.unregisterTextStreamHandler("lk.transcription");
-      if (roomRef.current === nextRoom) {
-        roomRef.current = null;
-      }
-      if (!isUnmountedRef.current) {
-        setRoom(null);
-        setState("disconnected");
-      }
-    };
-
-    nextRoom.on(RoomEvent.TrackSubscribed, attachAudioTrack);
-    nextRoom.on(RoomEvent.TrackUnsubscribed, detachAudioTrack);
-    nextRoom.on(RoomEvent.TranscriptionReceived, onTranscription);
-    nextRoom.on(RoomEvent.ActiveSpeakersChanged, onActiveSpeakersChanged);
-    nextRoom.on(
-      RoomEvent.ParticipantAttributesChanged,
-      onParticipantAttributesChanged,
-    );
-    nextRoom.on(RoomEvent.Disconnected, onDisconnected);
-
-    nextRoom.registerTextStreamHandler(
-      "lk.transcription",
-      async (reader: TextStreamReader, participantInfo) => {
-        const segmentId =
-          reader.info.attributes?.["lk.segment_id"] ?? reader.info.id;
+      const onTranscription = (
+        segments: TranscriptionSegment[],
+        participant?: Participant,
+      ) => {
+        if (modeRef.current === "chat") {
+          return;
+        }
         const speaker: "You" | "Speak2Eat" =
-          participantInfo.identity === nextRoom.localParticipant.identity
+          participant?.identity === nextRoom.localParticipant.identity
             ? "You"
             : "Speak2Eat";
 
-        let accumulated = "";
-        for await (const chunk of reader) {
-          if (isUnmountedRef.current) return;
-          accumulated += chunk;
+        for (const seg of segments) {
+          upsertTranscript({
+            id: seg.id,
+            speaker,
+            text: seg.text,
+            final: seg.final,
+          });
+        }
+      };
+
+      const onActiveSpeakersChanged = (speakers: Participant[]) => {
+        if (isUnmountedRef.current || isConnectingRef.current) return;
+        const agentSpeaking = speakers.some(
+          (p) => p.identity !== nextRoom.localParticipant.identity,
+        );
+        if (agentSpeaking) {
+          setState("speaking");
+          return;
+        }
+        const agentThinking = Array.from(nextRoom.remoteParticipants.values()).some(
+          (p) => p.attributes?.["lk.agent.state"] === "thinking",
+        );
+        setState(agentThinking ? "thinking" : "listening");
+      };
+
+      const onParticipantAttributesChanged = (
+        _changed: Record<string, string>,
+        participant: Participant,
+      ) => {
+        if (isUnmountedRef.current || isConnectingRef.current) return;
+        if (participant.identity === nextRoom.localParticipant.identity) return;
+        const agentState = participant.attributes?.["lk.agent.state"];
+        if (agentState === "thinking") {
+          setState("thinking");
+        } else if (agentState === "speaking") {
+          setState("speaking");
+        } else if (agentState === "listening") {
+          setState("listening");
+        }
+      };
+
+      const onParticipantConnected = (participant: Participant) => {
+        if (isUnmountedRef.current) return;
+        if (
+          sessionIdRef.current &&
+          isAgentParticipant(participant, nextRoom.localParticipant.identity)
+        ) {
+          void publishMode(nextRoom, sessionIdRef.current, modeRef.current);
+        }
+      };
+
+      const onDataReceived = (
+        payload: Uint8Array,
+        participant?: Participant,
+        _kind?: unknown,
+        topic?: string,
+      ) => {
+        if (isUnmountedRef.current) return;
+        if (!isAgentParticipant(participant, nextRoom.localParticipant.identity)) {
+          return;
+        }
+        if (topic === TOPIC_CHECKOUT && modeRef.current === "chat") {
+          markLatestCheckoutReady();
+          return;
+        }
+        if (topic === TOPIC_ORDER_RESULT) {
+          const parsed = decodeJsonPayload(payload);
+          if (isValidOrderResult(parsed) && parsed.status === "placed") {
+            transcriptEpochRef.current += 1;
+            clearConversation();
+            resetChatRef.current();
+          }
+        }
+      };
+
+      const onDisconnected = () => {
+        isConnectingRef.current = false;
+        isSwitchingModeRef.current = false;
+        if (roomNameRef.current) {
+          void releaseLiveKitSession(roomNameRef.current);
+          roomNameRef.current = null;
+        }
+        sessionIdRef.current = null;
+        nextRoom.removeAllListeners();
+        nextRoom.unregisterTextStreamHandler("lk.transcription");
+        if (roomRef.current === nextRoom) {
+          roomRef.current = null;
+        }
+        if (!isUnmountedRef.current) {
+          setRoom(null);
+          setSessionId(null);
+          setState("disconnected");
+        }
+      };
+
+      nextRoom.on(RoomEvent.TrackSubscribed, attachAudioTrack);
+      nextRoom.on(RoomEvent.TrackUnsubscribed, detachAudioTrack);
+      nextRoom.on(RoomEvent.TranscriptionReceived, onTranscription);
+      nextRoom.on(RoomEvent.ActiveSpeakersChanged, onActiveSpeakersChanged);
+      nextRoom.on(
+        RoomEvent.ParticipantAttributesChanged,
+        onParticipantAttributesChanged,
+      );
+      nextRoom.on(RoomEvent.ParticipantConnected, onParticipantConnected);
+      nextRoom.on(RoomEvent.DataReceived, onDataReceived);
+      nextRoom.on(RoomEvent.Disconnected, onDisconnected);
+
+      nextRoom.registerTextStreamHandler(
+        "lk.transcription",
+        async (reader: TextStreamReader, participantInfo) => {
+          const segmentId =
+            reader.info.attributes?.["lk.segment_id"] ?? reader.info.id;
+          const speaker: "You" | "Speak2Eat" =
+            participantInfo.identity === nextRoom.localParticipant.identity
+              ? "You"
+              : "Speak2Eat";
+
+          const streamEpoch = transcriptEpochRef.current;
+          let accumulated = "";
+          for await (const chunk of reader) {
+            if (isUnmountedRef.current || streamEpoch !== transcriptEpochRef.current) return;
+            if (modeRef.current === "chat") continue;
+            accumulated += chunk;
+            upsertTranscript({
+              id: segmentId,
+              speaker,
+              text: accumulated,
+              final: false,
+            });
+          }
+
+          if (isUnmountedRef.current || streamEpoch !== transcriptEpochRef.current) return;
+          if (modeRef.current === "chat") return;
           upsertTranscript({
             id: segmentId,
             speaker,
             text: accumulated,
-            final: false,
+            final: true,
           });
-        }
+        },
+      );
 
-        upsertTranscript({
-          id: segmentId,
-          speaker,
-          text: accumulated,
-          final: true,
-        });
-      },
-    );
+      try {
+        const {
+          token,
+          url,
+          room: allocatedRoom,
+          session_id: allocatedSessionId,
+        } = await fetchLiveKitToken();
+        const resolvedSessionId = allocatedSessionId ?? allocatedRoom;
+        roomNameRef.current = allocatedRoom;
+        sessionIdRef.current = resolvedSessionId;
 
-    try {
-      const { token, url, room: allocatedRoom } = await fetchLiveKitToken();
-      roomNameRef.current = allocatedRoom;
-      if (isUnmountedRef.current) {
-        void releaseLiveKitSession(allocatedRoom);
-        roomNameRef.current = null;
-        stopAndCleanupRoom(nextRoom, audioContainerRef.current);
-        return;
-      }
-
-      await nextRoom.connect(url, token);
-      if (isUnmountedRef.current) {
-        stopAndCleanupRoom(nextRoom, audioContainerRef.current);
-        return;
-      }
-
-      await nextRoom.localParticipant.setMicrophoneEnabled(true);
-      if (isUnmountedRef.current) {
-        stopAndCleanupRoom(nextRoom, audioContainerRef.current);
-        return;
-      }
-
-      isConnectingRef.current = false;
-      setRoom(nextRoom);
-      setState("listening");
-    } catch (err) {
-      isConnectingRef.current = false;
-      stopAndCleanupRoom(nextRoom, audioContainerRef.current);
-      if (roomRef.current === nextRoom) {
-        roomRef.current = null;
-      }
-      if (!isUnmountedRef.current) {
-        if (err instanceof ApiError && err.status === 401) {
-          setRoom(null);
-          setState("disconnected");
-          void queryClient.invalidateQueries({
-            queryKey: CURRENT_USER_QUERY_KEY,
-          });
+        if (isUnmountedRef.current) {
+          void releaseLiveKitSession(allocatedRoom);
+          roomNameRef.current = null;
+          sessionIdRef.current = null;
+          stopAndCleanupRoom(nextRoom, audioContainerRef.current);
           return;
         }
-        setRoom(null);
-        setState("error");
-        setError(
-          err instanceof Error ? err.message : "Failed to connect to LiveKit",
-        );
+
+        await nextRoom.connect(url, token);
+        if (isUnmountedRef.current) {
+          stopAndCleanupRoom(nextRoom, audioContainerRef.current);
+          return;
+        }
+
+        if (initialMode === "voice") {
+          await nextRoom.localParticipant.setMicrophoneEnabled(true);
+          if (isUnmountedRef.current) {
+            stopAndCleanupRoom(nextRoom, audioContainerRef.current);
+            return;
+          }
+        }
+
+        isConnectingRef.current = false;
+        setSessionId(resolvedSessionId);
+        setRoom(nextRoom);
+        setState("listening");
+        void publishMode(nextRoom, resolvedSessionId, initialMode);
+      } catch (err) {
+        isConnectingRef.current = false;
+        sessionIdRef.current = null;
+        stopAndCleanupRoom(nextRoom, audioContainerRef.current);
+        if (roomRef.current === nextRoom) {
+          roomRef.current = null;
+        }
+        if (!isUnmountedRef.current) {
+          if (err instanceof ApiError && err.status === 401) {
+            setRoom(null);
+            setSessionId(null);
+            setState("disconnected");
+            void queryClient.invalidateQueries({
+              queryKey: CURRENT_USER_QUERY_KEY,
+            });
+            return;
+          }
+          setRoom(null);
+          setSessionId(null);
+          setState("error");
+          setError(
+            err instanceof Error ? err.message : "Failed to connect to LiveKit",
+          );
+        }
       }
-    }
-  }, [queryClient, upsertTranscript]);
+    },
+    [clearConversation, markLatestCheckoutReady, publishMode, queryClient, upsertTranscript],
+  );
+
+  const switchMode = useCallback(
+    async (nextMode: SessionMode) => {
+      const activeRoom = roomRef.current;
+      const activeSessionId = sessionIdRef.current;
+      if (
+        isSwitchingModeRef.current ||
+        !activeRoom ||
+        !activeSessionId ||
+        modeRef.current === nextMode
+      ) {
+        return;
+      }
+
+      isSwitchingModeRef.current = true;
+      setError(null);
+
+      try {
+        if (nextMode === "chat") {
+          await disableAndUnpublishMic(activeRoom);
+        } else {
+          await activeRoom.localParticipant.setMicrophoneEnabled(true);
+        }
+        if (isUnmountedRef.current) return;
+        modeRef.current = nextMode;
+        setMode(nextMode);
+        await publishMode(activeRoom, activeSessionId, nextMode);
+      } catch (err) {
+        if (!isUnmountedRef.current) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Could not switch session mode.",
+          );
+        }
+      } finally {
+        isSwitchingModeRef.current = false;
+      }
+    },
+    [publishMode],
+  );
 
   const value = useMemo<VoiceSessionContextValue>(
     () => ({
       state,
+      mode,
+      sessionId,
       connect,
       disconnect,
+      switchMode,
       entries,
       error,
       room,
+      isSending: chat.isSending,
+      isThinking: chat.isThinking,
+      failedMessageId: chat.failedMessageId,
+      chatError: chat.error,
+      sendMessage: chat.sendMessage,
+      retryMessage: chat.retryMessage,
     }),
-    [state, connect, disconnect, entries, error, room],
+    [
+      state,
+      mode,
+      sessionId,
+      connect,
+      disconnect,
+      switchMode,
+      entries,
+      error,
+      room,
+      chat.isSending,
+      chat.isThinking,
+      chat.failedMessageId,
+      chat.error,
+      chat.sendMessage,
+      chat.retryMessage,
+    ],
   );
 
   return (

@@ -73,7 +73,7 @@ export function BrandMark({
             .filter(Boolean)
             .join(" ")}
         >
-          Speak2Eat
+          Speak2<span className="text-accent">Eat</span>
         </span>
       )}
     </span>
