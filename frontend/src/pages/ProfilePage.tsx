@@ -1,4 +1,12 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import type {
   AllergyType,
   DietType,
@@ -28,6 +36,14 @@ import {
   useRemoveFavoriteRestaurant,
   useUpdatePreferences,
 } from "../hooks/useTasteProfile";
+import {
+  fromPreferenceData,
+  normalizeList,
+  paiseToWholeRupees,
+  parseAndValidateBudget,
+  preferencesEqual,
+  type NormalizedPreferences,
+} from "./profilePreferences";
 
 const DIET_OPTIONS: { value: DietType; label: string }[] = [
   { value: "veg", label: "Veg" },
@@ -83,6 +99,18 @@ const BUDGET_PRESETS: {
 ];
 
 const DISLIKE_PATTERN = /^[a-z0-9][a-z0-9\s-]{0,29}$/;
+const SAVE_REASON_ID = "taste-save-reason";
+
+const EMPTY_PREFERENCE_DATA: PreferenceData = {
+  user_id: 0,
+  diet: null,
+  allergies: [],
+  spice_level: null,
+  cuisines: [],
+  dislikes: [],
+  budget_min_paise: null,
+  budget_max_paise: null,
+};
 
 interface ProfilePageProps {
   right?: ReactNode;
@@ -142,32 +170,49 @@ export function ProfilePage({
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmWipeOpen, setConfirmWipeOpen] = useState(false);
+  const [baseline, setBaseline] = useState<NormalizedPreferences | null>(null);
+  const initializedUserIdRef = useRef<number | null>(null);
+  const latestFormRef = useRef<NormalizedPreferences | null>(null);
 
-  useEffect(() => {
-    const p: PreferenceData | undefined = prefQuery.data;
-    if (!p) return;
-    setDiet(p.diet);
+  const applyPreferences = useCallback((p: PreferenceData) => {
+    setDiet(p.diet ?? null);
     setAllergies(p.allergies);
-    setSpiceLevel(p.spice_level);
+    setSpiceLevel(p.spice_level ?? null);
     setCuisines(p.cuisines);
     setDislikes(p.dislikes);
+    setDislikeInput("");
+    setDislikeError(null);
     setBudgetMinRupees(
       p.budget_min_paise != null ? String(Math.round(p.budget_min_paise / 100)) : "",
     );
     setBudgetMaxRupees(
       p.budget_max_paise != null ? String(Math.round(p.budget_max_paise / 100)) : "",
     );
-  }, [prefQuery.data]);
+    setBudgetError(null);
+    setBaseline(fromPreferenceData(p));
+  }, []);
+
+  useEffect(() => {
+    const p: PreferenceData | undefined = prefQuery.data;
+    if (!p || initializedUserIdRef.current === p.user_id) return;
+    initializedUserIdRef.current = p.user_id;
+    applyPreferences(p);
+  }, [applyPreferences, prefQuery.data]);
+
+  const clearSaveFeedback = () => {
+    setSaveMessage(null);
+    setSaveError(null);
+  };
 
   const toggleAllergy = (item: AllergyType) => {
-    setSaveMessage(null);
+    clearSaveFeedback();
     setAllergies((prev) =>
       prev.includes(item) ? prev.filter((a) => a !== item) : [...prev, item],
     );
   };
 
   const toggleCuisine = (item: string) => {
-    setSaveMessage(null);
+    clearSaveFeedback();
     setCuisines((prev) => {
       if (prev.includes(item)) return prev.filter((c) => c !== item);
       if (prev.length >= 5) return prev;
@@ -193,57 +238,61 @@ export function ProfilePage({
     }
     setDislikeInput("");
     setDislikeError(null);
-    setSaveMessage(null);
+    clearSaveFeedback();
   };
 
   const handleRemoveDislike = (item: string) => {
     setDislikes((prev) => prev.filter((d) => d !== item));
-    setSaveMessage(null);
+    clearSaveFeedback();
   };
 
   const selectBudgetPreset = (minPaise: number | null, maxPaise: number | null) => {
     setBudgetMinRupees(minPaise != null ? String(Math.round(minPaise / 100)) : "");
     setBudgetMaxRupees(maxPaise != null ? String(Math.round(maxPaise / 100)) : "");
     setBudgetError(null);
-    setSaveMessage(null);
+    clearSaveFeedback();
   };
 
   const handleSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setSaveMessage(null);
-    setSaveError(null);
+    clearSaveFeedback();
     setBudgetError(null);
 
-    const parsedMin = budgetMinRupees.trim()
-      ? Number.parseInt(budgetMinRupees.trim(), 10)
-      : null;
-    const parsedMax = budgetMaxRupees.trim()
-      ? Number.parseInt(budgetMaxRupees.trim(), 10)
-      : null;
-
-    if (
-      (parsedMin !== null && (Number.isNaN(parsedMin) || parsedMin < 0)) ||
-      (parsedMax !== null && (Number.isNaN(parsedMax) || parsedMax < 0))
-    ) {
-      setBudgetError("Budget must be a whole number in rupees.");
-      return;
-    }
-    if (parsedMin !== null && parsedMax !== null && parsedMax < parsedMin) {
-      setBudgetError("Maximum budget must be at least minimum budget.");
+    const budgetCheck = parseAndValidateBudget(budgetMinRupees, budgetMaxRupees);
+    if (budgetCheck.error) {
+      setBudgetError(budgetCheck.error);
       return;
     }
 
     try {
-      await updatePref.mutateAsync({
+      const payload = {
         diet,
         allergies,
         spice_level: spiceLevel,
         cuisines,
         dislikes,
-        budget_min_paise: parsedMin !== null ? parsedMin * 100 : null,
-        budget_max_paise: parsedMax !== null ? parsedMax * 100 : null,
-      });
-      setSaveMessage("Preferences saved");
+        budget_min_paise: budgetCheck.minRupees !== null ? budgetCheck.minRupees * 100 : null,
+        budget_max_paise: budgetCheck.maxRupees !== null ? budgetCheck.maxRupees * 100 : null,
+      };
+      const saved = await updatePref.mutateAsync(payload);
+      const nextBaseline: NormalizedPreferences = saved
+        ? fromPreferenceData(saved)
+        : {
+            diet: payload.diet ?? null,
+            allergies: normalizeList(payload.allergies),
+            spice_level: payload.spice_level ?? null,
+            cuisines: normalizeList(payload.cuisines),
+            dislikes: normalizeList(payload.dislikes),
+            budget_min_rupees: paiseToWholeRupees(payload.budget_min_paise ?? null),
+            budget_max_rupees: paiseToWholeRupees(payload.budget_max_paise ?? null),
+          };
+      setBaseline(nextBaseline);
+      if (
+        latestFormRef.current !== null &&
+        preferencesEqual(latestFormRef.current, nextBaseline)
+      ) {
+        setSaveMessage("Preferences saved");
+      }
     } catch (err) {
       setSaveError(
         err instanceof Error ? err.message : "Unable to save preferences.",
@@ -256,6 +305,7 @@ export function ProfilePage({
     setSaveError(null);
     try {
       await wipeTasteData.mutateAsync();
+      applyPreferences(EMPTY_PREFERENCE_DATA);
       setConfirmWipeOpen(false);
       setSaveMessage("Taste data deleted");
     } catch (err) {
@@ -265,12 +315,55 @@ export function ProfilePage({
     }
   };
 
-  const currentMinPaise = budgetMinRupees.trim()
-    ? Number.parseInt(budgetMinRupees.trim(), 10) * 100
-    : null;
-  const currentMaxPaise = budgetMaxRupees.trim()
-    ? Number.parseInt(budgetMaxRupees.trim(), 10) * 100
-    : null;
+  const budgetValidation = useMemo(
+    () => parseAndValidateBudget(budgetMinRupees, budgetMaxRupees),
+    [budgetMinRupees, budgetMaxRupees],
+  );
+  const liveBudgetError = budgetError ?? budgetValidation.error;
+  const currentMinPaise =
+    budgetValidation.error === null && budgetValidation.minRupees !== null
+      ? budgetValidation.minRupees * 100
+      : null;
+  const currentMaxPaise =
+    budgetValidation.error === null && budgetValidation.maxRupees !== null
+      ? budgetValidation.maxRupees * 100
+      : null;
+  const isFormInvalid =
+    liveBudgetError !== null || dislikeError !== null;
+
+  const currentNormalized = useMemo<NormalizedPreferences | null>(
+    () =>
+      budgetValidation.error === null
+        ? {
+            diet: diet ?? null,
+            allergies: normalizeList(allergies),
+            spice_level: spiceLevel ?? null,
+            cuisines: normalizeList(cuisines),
+            dislikes: normalizeList(dislikes),
+            budget_min_rupees: budgetValidation.minRupees,
+            budget_max_rupees: budgetValidation.maxRupees,
+          }
+        : null,
+    [diet, allergies, spiceLevel, cuisines, dislikes, budgetValidation],
+  );
+
+  useEffect(() => {
+    latestFormRef.current = currentNormalized;
+  }, [currentNormalized]);
+
+  const isDirty =
+    baseline !== null &&
+    currentNormalized !== null &&
+    !preferencesEqual(currentNormalized, baseline);
+
+  const isSaveDisabled = !isDirty || updatePref.isPending || isFormInvalid;
+  const saveReason = updatePref.isPending
+    ? null
+    : isFormInvalid
+      ? "Fix the highlighted fields to save"
+      : !isDirty
+        ? "No changes to save"
+        : null;
 
   return (
     <div className="min-h-screen overflow-x-clip bg-bg text-ink">
@@ -346,7 +439,7 @@ export function ProfilePage({
                     type="button"
                     aria-pressed={diet === opt.value}
                     onClick={() => {
-                      setSaveMessage(null);
+                      clearSaveFeedback();
                       setDiet((prev) => (prev === opt.value ? null : opt.value));
                     }}
                     className={chipClasses(diet === opt.value)}
@@ -394,7 +487,7 @@ export function ProfilePage({
                     type="button"
                     aria-pressed={spiceLevel === opt.value}
                     onClick={() => {
-                      setSaveMessage(null);
+                      clearSaveFeedback();
                       setSpiceLevel((prev) =>
                         prev === opt.value ? null : opt.value,
                       );
@@ -465,7 +558,7 @@ export function ProfilePage({
                 })}
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Minimum (₹)" error={budgetError ?? undefined}>
+                <Field label="Minimum (₹)" error={liveBudgetError ?? undefined}>
                   <TextInput
                     type="number"
                     min={0}
@@ -475,7 +568,7 @@ export function ProfilePage({
                     onChange={(e) => {
                       setBudgetMinRupees(e.target.value);
                       setBudgetError(null);
-                      setSaveMessage(null);
+                      clearSaveFeedback();
                     }}
                     placeholder="e.g. 200"
                   />
@@ -490,7 +583,7 @@ export function ProfilePage({
                     onChange={(e) => {
                       setBudgetMaxRupees(e.target.value);
                       setBudgetError(null);
-                      setSaveMessage(null);
+                      clearSaveFeedback();
                     }}
                     placeholder="e.g. 500"
                   />
@@ -561,16 +654,28 @@ export function ProfilePage({
 
             {saveError && <Banner variant="alert">{saveError}</Banner>}
 
-            <div className="flex items-center gap-4">
-              <Button type="submit" disabled={updatePref.isPending}>
-                {updatePref.isPending ? "Saving..." : "Save preferences"}
-              </Button>
-              <span
-                aria-live="polite"
-                className="text-sm font-medium text-ink-soft"
-              >
-                {saveMessage ?? ""}
-              </span>
+            <div className="flex flex-col gap-2">
+              {saveReason && (
+                <p id={SAVE_REASON_ID} className="text-sm text-ink-soft">
+                  {saveReason}
+                </p>
+              )}
+              <div className="flex items-center gap-4">
+                <Button
+                  type="submit"
+                  disabled={isSaveDisabled}
+                  aria-disabled={isSaveDisabled}
+                  aria-describedby={saveReason ? SAVE_REASON_ID : undefined}
+                >
+                  {updatePref.isPending ? "Saving..." : "Save preferences"}
+                </Button>
+                <span
+                  aria-live="polite"
+                  className="text-sm font-medium text-ink-soft"
+                >
+                  {saveMessage ?? ""}
+                </span>
+              </div>
             </div>
           </form>
         )}
