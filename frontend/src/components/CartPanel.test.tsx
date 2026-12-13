@@ -33,6 +33,7 @@ describe("CartPanel", () => {
     const reviewBtn = screen.getByRole("button", { name: "Review order from cart" });
     expect(reviewBtn).toHaveTextContent("Review order");
     expect(reviewBtn).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Order history" })).not.toBeInTheDocument();
   });
 
   it("renders read-only items, totals via Money, and navigates to /checkout", async () => {

@@ -125,4 +125,27 @@ describe("OrderHistoryList", () => {
     expect(fetchSpy).toHaveBeenNthCalledWith(2, { limit: 20, cursor: "cursor-page-2" });
     expect(screen.getByText("Showing 2 orders.")).toBeInTheDocument();
   });
+
+  it("does not show Back to home in compact Recent orders card when empty", async () => {
+    vi.spyOn(api, "fetchOrders").mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <OrderHistoryList compact />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText("No orders yet. Your first one will show up here."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Recent orders" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Back to home" })).not.toBeInTheDocument();
+  });
 });

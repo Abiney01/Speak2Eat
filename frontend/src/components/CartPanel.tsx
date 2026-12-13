@@ -61,7 +61,6 @@ function CartChangedAlert() {
 interface CartPanelProps {
   cart: CartState | null;
   onCheckout?: () => void;
-  onHistory?: () => void;
   className?: string;
 }
 
@@ -70,12 +69,7 @@ function navigateToCheckout() {
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
-function navigateToHistory() {
-  window.history.pushState({}, "", "/history");
-  window.dispatchEvent(new PopStateEvent("popstate"));
-}
-
-export function CartPanel({ cart, onCheckout, onHistory, className }: CartPanelProps) {
+export function CartPanel({ cart, onCheckout, className }: CartPanelProps) {
   const items = cart?.items ?? [];
   const hasItems = items.length > 0;
   const totalQty = items.reduce((sum, item) => sum + item.qty, 0);
@@ -147,14 +141,6 @@ export function CartPanel({ cart, onCheckout, onHistory, className }: CartPanelP
           className="w-full"
         >
           Review order
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => (onHistory ? onHistory() : navigateToHistory())}
-          className="min-h-11 w-full"
-        >
-          Order history
         </Button>
       </div>
     </Panel>

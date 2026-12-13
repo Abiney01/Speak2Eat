@@ -202,7 +202,6 @@ function HomeSessionView({
           <OrderHistoryList
             compact
             onViewAll={() => navigate("/history")}
-            onNavigateHome={() => navigate("/")}
           />
         </aside>
       </div>

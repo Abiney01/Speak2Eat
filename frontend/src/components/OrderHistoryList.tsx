@@ -118,14 +118,16 @@ export function OrderHistoryList({
         <EmptyState
           title="No orders yet. Your first one will show up here."
           action={
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => (onNavigateHome ? onNavigateHome() : navigateHome())}
-              className="min-h-11"
-            >
-              Back to home
-            </Button>
+            compact ? undefined : (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => (onNavigateHome ? onNavigateHome() : navigateHome())}
+                className="min-h-11"
+              >
+                Back to home
+              </Button>
+            )
           }
         />
       )}
