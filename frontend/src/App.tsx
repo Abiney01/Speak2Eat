@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import type { OrderListResponse } from "./api";
 import { AddressChip } from "./components/AddressChip";
 import { AppShell } from "./components/AppShell";
 import { CartPanel } from "./components/CartPanel";
@@ -17,6 +19,7 @@ import {
 import { useCart } from "./hooks/useCart";
 import { useCheckout } from "./hooks/useCheckout";
 import { useOperator } from "./hooks/useOperators";
+import { ordersQueryKey } from "./hooks/useOrders";
 import { useProfile } from "./hooks/useProfile";
 import {
   VoiceSessionProvider,
@@ -37,7 +40,9 @@ function HomeSessionView({
   const { selectedOperator } = useOperator();
   const logoutMutation = useLogout();
   const deleteAccountMutation = useDeleteAccount();
-  const { disconnect } = useVoiceSession();
+  const queryClient = useQueryClient();
+  const { disconnect, cancelOrderRedirect, registerOrderRedirectHandler } =
+    useVoiceSession();
   const { showToast } = useToast();
   const { orderingMode } = useAgentStatus();
   const cart = useCart();
@@ -51,20 +56,74 @@ function HomeSessionView({
     clearCheckout,
   } = useCheckout();
   const [pathname, setPathname] = useState(() => window.location.pathname);
+  const pathnameRef = useRef(pathname);
+  const [highlightState, setHighlightState] = useState<{
+    active: boolean;
+    previousTopOrderId: number | null;
+    wasEmptyBefore: boolean;
+  }>({ active: false, previousTopOrderId: null, wasEmptyBefore: false });
   const [pendingCheckoutNav, setPendingCheckoutNav] = useState(false);
 
   useEffect(() => {
-    const onPopState = () => setPathname(window.location.pathname);
+    pathnameRef.current = pathname;
+  }, [pathname]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = window.location.pathname;
+      if (pathnameRef.current === "/checkout" && next !== "/checkout") {
+        cancelOrderRedirect();
+      }
+      setPathname(next);
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  }, [cancelOrderRedirect]);
 
-  const navigate = useCallback((to: "/" | "/checkout" | "/history" | "/profile") => {
-    if (window.location.pathname !== to) {
-      window.history.pushState({}, "", to);
-    }
-    setPathname(to);
-  }, []);
+  const navigate = useCallback(
+    (to: "/" | "/checkout" | "/history" | "/profile") => {
+      if (to !== "/history") {
+        cancelOrderRedirect();
+        setHighlightState({
+          active: false,
+          previousTopOrderId: null,
+          wasEmptyBefore: false,
+        });
+      }
+      if (window.location.pathname !== to) {
+        window.history.pushState({}, "", to);
+      }
+      setPathname(to);
+    },
+    [cancelOrderRedirect],
+  );
+
+  const openOrdersFromPlaced = useCallback(
+    (orderRef: string | null) => {
+      const cached = queryClient.getQueryData<InfiniteData<OrderListResponse>>(
+        ordersQueryKey(user?.user_id ?? null),
+      );
+      const firstPageItems = cached?.pages[0]?.items;
+      const topId = firstPageItems?.[0]?.id ?? null;
+      const wasEmptyBefore =
+        cached !== undefined && (firstPageItems?.length ?? 0) === 0;
+      clearCheckout();
+      setHighlightState({
+        active: orderRef !== null,
+        previousTopOrderId: topId,
+        wasEmptyBefore,
+      });
+      navigate("/history");
+    },
+    [clearCheckout, navigate, queryClient, user?.user_id],
+  );
+
+  useEffect(() => {
+    return registerOrderRedirectHandler((orderRef) => {
+      if (pathnameRef.current !== "/checkout") return;
+      openOrdersFromPlaced(orderRef);
+    });
+  }, [openOrdersFromPlaced, registerOrderRedirectHandler]);
 
   useEffect(() => {
     if (pendingCheckoutNav && checkout) {
@@ -138,6 +197,16 @@ function HomeSessionView({
     return (
       <HistoryPage
         right={headerRight}
+        highlightNewest={highlightState.active}
+        previousTopOrderId={highlightState.previousTopOrderId}
+        wasEmptyBefore={highlightState.wasEmptyBefore}
+        onClearHighlight={() =>
+          setHighlightState({
+            active: false,
+            previousTopOrderId: null,
+            wasEmptyBefore: false,
+          })
+        }
         onBack={() => navigate("/")}
       />
     );
@@ -157,8 +226,13 @@ function HomeSessionView({
           return ok;
         }}
         onBackToVoice={() => {
+          cancelOrderRedirect();
           clearCheckout();
           navigate("/");
+        }}
+        onViewOrdersNow={() => {
+          cancelOrderRedirect();
+          openOrdersFromPlaced(orderResult?.order_ref ?? null);
         }}
       />
     );

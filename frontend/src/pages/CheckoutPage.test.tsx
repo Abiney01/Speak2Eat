@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../api";
+import * as useAgentStatusHook from "../hooks/useAgentStatus";
 import type { CartState } from "../hooks/useCart";
 import type { CheckoutPayload } from "../hooks/useCheckout";
 import { CheckoutPage } from "./CheckoutPage";
@@ -42,6 +43,7 @@ function renderCheckout(
         onConfirm={vi.fn().mockResolvedValue(true)}
         onCancel={vi.fn().mockResolvedValue(true)}
         onBackToVoice={vi.fn()}
+        onViewOrdersNow={vi.fn()}
         {...overrides}
       />
     </QueryClientProvider>,
@@ -151,6 +153,7 @@ describe("CheckoutPage", () => {
           onConfirm={vi.fn().mockResolvedValue(true)}
           onCancel={vi.fn().mockResolvedValue(true)}
           onBackToVoice={vi.fn()}
+          onViewOrdersNow={vi.fn()}
         />
       </QueryClientProvider>,
     );
@@ -181,6 +184,7 @@ describe("CheckoutPage", () => {
           onConfirm={vi.fn().mockResolvedValue(true)}
           onCancel={vi.fn().mockResolvedValue(true)}
           onBackToVoice={vi.fn()}
+          onViewOrdersNow={vi.fn()}
         />
       </QueryClientProvider>,
     );
@@ -243,6 +247,7 @@ describe("CheckoutPage", () => {
           onConfirm={vi.fn().mockResolvedValue(true)}
           onCancel={vi.fn().mockResolvedValue(true)}
           onBackToVoice={vi.fn()}
+          onViewOrdersNow={vi.fn()}
         />
       </QueryClientProvider>,
     );
@@ -266,9 +271,86 @@ describe("CheckoutPage", () => {
           onConfirm={vi.fn().mockResolvedValue(true)}
           onCancel={vi.fn().mockResolvedValue(true)}
           onBackToVoice={vi.fn()}
+          onViewOrdersNow={vi.fn()}
         />
       </QueryClientProvider>,
     );
     expect(screen.getByText("Order reference: sim-3.")).toBeInTheDocument();
+  });
+
+  it("renders placed banner with Taking you to your orders, View orders now (go/lg), and no countdown animation", async () => {
+    const user = userEvent.setup();
+    const onViewOrdersNow = vi.fn();
+    renderCheckout({
+      cart: null,
+      checkout: null,
+      orderResult: {
+        status: "placed",
+        message: "Practice order placed (sim-9).",
+        order_ref: "sim-9",
+        history_saved: true,
+      },
+      onViewOrdersNow,
+    });
+
+    expect(screen.getByText("Practice order placed")).toBeInTheDocument();
+    expect(screen.getByText("Taking you to your orders.")).toBeInTheDocument();
+
+    const viewOrdersBtn = screen.getByRole("button", { name: "View orders now" });
+    expect(viewOrdersBtn).toHaveClass("bg-go", "min-h-14");
+    expect(viewOrdersBtn.closest("[role='status']")?.innerHTML ?? "").not.toMatch(/animate-/);
+
+    await user.click(viewOrdersBtn);
+    expect(onViewOrdersNow).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders Order confirmed in live mode and keeps Try again for failed, rejected, timeout, and ordering_disabled", async () => {
+    vi.spyOn(useAgentStatusHook, "useAgentStatus").mockReturnValue({
+      orderingMode: "live",
+      agentState: "listening",
+      scenario: null,
+    });
+
+    const { rerender } = renderCheckout({
+      cart: null,
+      checkout: null,
+      orderResult: {
+        status: "placed",
+        message: "Order confirmed (live-1).",
+        order_ref: "live-1",
+        history_saved: false,
+      },
+    });
+
+    expect(await screen.findByText("Order confirmed")).toBeInTheDocument();
+    expect(
+      screen.getByText("Order reference: live-1. Could not be saved to your history."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Taking you to your orders.")).toBeInTheDocument();
+
+    for (const status of ["failed", "rejected", "timeout", "ordering_disabled"] as const) {
+      rerender(
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <CheckoutPage
+            cart={CART}
+            checkout={CHECKOUT}
+            orderResult={{
+              status,
+              message: `Status ${status}.`,
+              order_ref: null,
+            }}
+            isSending={false}
+            onConfirm={vi.fn().mockResolvedValue(true)}
+            onCancel={vi.fn().mockResolvedValue(true)}
+            onBackToVoice={vi.fn()}
+            onViewOrdersNow={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      expect(screen.queryByText("Taking you to your orders.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "View orders now" })).not.toBeInTheDocument();
+    }
   });
 });

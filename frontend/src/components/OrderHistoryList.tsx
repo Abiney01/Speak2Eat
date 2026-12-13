@@ -1,10 +1,9 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useCurrentUser } from "../hooks/useAuth";
 import { useOrders } from "../hooks/useOrders";
 import { OrderRow } from "./OrderRow";
 import { Banner, Button, ClockIcon, EmptyState, Icon, Panel, Skeleton } from "./ui";
 
-import { type MouseEvent } from "react";
 const COMPACT_LIMIT = 3;
 
 function navigateHome() {
@@ -19,6 +18,10 @@ interface OrderHistoryListProps {
   className?: string;
   onNavigateHome?: () => void;
   showHeading?: boolean;
+  highlightNewest?: boolean;
+  previousTopOrderId?: number | null;
+  wasEmptyBefore?: boolean;
+  onClearHighlight?: () => void;
 }
 
 export function OrderHistoryList({
@@ -27,6 +30,10 @@ export function OrderHistoryList({
   onViewAll,
   className,
   onNavigateHome,
+  highlightNewest = false,
+  previousTopOrderId = null,
+  wasEmptyBefore = false,
+  onClearHighlight,
 }: OrderHistoryListProps) {
   const { data: user, isLoading: isUserLoading } = useCurrentUser();
   const {
@@ -40,9 +47,44 @@ export function OrderHistoryList({
   } = useOrders(user?.user_id ?? null, !isUserLoading);
   const isLoading = isUserLoading || isOrdersLoading;
   const loadMoreRef = useRef<HTMLButtonElement>(null);
+  const refetchedOnceRef = useRef(false);
+  const [highlightDismissed, setHighlightDismissed] = useState(false);
 
   const allOrders = data?.pages.flatMap((page) => page.items) ?? [];
   const orders = compact ? allOrders.slice(0, COMPACT_LIMIT) : allOrders;
+  const canHighlightFirst =
+    !compact &&
+    highlightNewest &&
+    !highlightDismissed &&
+    orders.length > 0 &&
+    (previousTopOrderId !== null
+      ? orders[0].id !== previousTopOrderId
+      : wasEmptyBefore);
+
+  useEffect(() => {
+    if (!highlightNewest || compact || isLoading || isError || refetchedOnceRef.current) {
+      return;
+    }
+    const shouldRefetch =
+      previousTopOrderId !== null
+        ? orders.length === 0 || orders[0].id === previousTopOrderId
+        : wasEmptyBefore && orders.length === 0;
+    if (!shouldRefetch) return;
+    const timerId = window.setTimeout(() => {
+      refetchedOnceRef.current = true;
+      void refetch();
+    }, 500);
+    return () => window.clearTimeout(timerId);
+  }, [
+    compact,
+    highlightNewest,
+    isError,
+    isLoading,
+    orders,
+    previousTopOrderId,
+    refetch,
+    wasEmptyBefore,
+  ]);
 
   const handleViewAllClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!onViewAll) return;
@@ -140,8 +182,16 @@ export function OrderHistoryList({
               : `Showing ${orders.length} ${orders.length === 1 ? "order" : "orders"}.`}
           </p>
           <ul className="divide-y divide-line">
-            {orders.map((order) => (
-              <OrderRow key={order.id} order={order} />
+            {orders.map((order, idx) => (
+              <OrderRow
+                key={order.id}
+                order={order}
+                highlighted={canHighlightFirst && idx === 0}
+                onInteract={() => {
+                  setHighlightDismissed(true);
+                  onClearHighlight?.();
+                }}
+              />
             ))}
           </ul>
           {!compact && hasNextPage && (

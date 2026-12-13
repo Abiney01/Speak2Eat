@@ -6,9 +6,20 @@ import { PageHeader, Panel } from "../components/ui";
 interface HistoryPageProps {
   right?: ReactNode;
   onBack: () => void;
+  highlightNewest?: boolean;
+  previousTopOrderId?: number | null;
+  wasEmptyBefore?: boolean;
+  onClearHighlight?: () => void;
 }
 
-export function HistoryPage({ right, onBack }: HistoryPageProps) {
+export function HistoryPage({
+  right,
+  onBack,
+  highlightNewest,
+  previousTopOrderId,
+  wasEmptyBefore,
+  onClearHighlight,
+}: HistoryPageProps) {
   return (
     <div className="min-h-screen overflow-x-clip bg-bg text-ink">
       <PracticeBanner />
@@ -31,7 +42,14 @@ export function HistoryPage({ right, onBack }: HistoryPageProps) {
             </div>
 
             <Panel>
-              <OrderHistoryList hideHeader onNavigateHome={onBack} />
+              <OrderHistoryList
+                hideHeader
+                onNavigateHome={onBack}
+                highlightNewest={highlightNewest}
+                previousTopOrderId={previousTopOrderId}
+                wasEmptyBefore={wasEmptyBefore}
+                onClearHighlight={onClearHighlight}
+              />
             </Panel>
           </main>
         </div>

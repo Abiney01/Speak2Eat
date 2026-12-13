@@ -22,9 +22,15 @@ function formatStatus(status: string): string {
 
 interface OrderRowProps {
   order: OrderRecord;
+  highlighted?: boolean;
+  onInteract?: () => void;
 }
 
-export function OrderRow({ order }: OrderRowProps) {
+export function OrderRow({
+  order,
+  highlighted = false,
+  onInteract,
+}: OrderRowProps) {
   const [expanded, setExpanded] = useState(false);
   const itemSummary =
     order.items.length > 0
@@ -37,9 +43,17 @@ export function OrderRow({ order }: OrderRowProps) {
     <li className="py-1.5">
       <button
         type="button"
-        onClick={() => setExpanded((prev) => !prev)}
+        onClick={() => {
+          onInteract?.();
+          setExpanded((prev) => !prev);
+        }}
         aria-expanded={expanded}
-        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-field px-2 py-2 text-left transition-colors duration-(--dur-fast) ease-out motion-reduce:transition-none hover:bg-tint/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        className={[
+          "flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-field px-2 py-2 text-left transition-colors duration-(--dur-fast) ease-out motion-reduce:transition-none hover:bg-tint/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
+          highlighted ? "bg-tint border border-line-strong" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
       >
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <Icon size="sm" className="mt-0.5 shrink-0 text-ink-soft">

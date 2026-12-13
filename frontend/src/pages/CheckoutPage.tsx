@@ -277,6 +277,7 @@ interface CheckoutPageProps {
   onConfirm: () => Promise<boolean>;
   onCancel: () => Promise<boolean>;
   onBackToVoice: () => void;
+  onViewOrdersNow: () => void;
 }
 
 export function CheckoutPage({
@@ -287,6 +288,7 @@ export function CheckoutPage({
   onConfirm,
   onCancel,
   onBackToVoice,
+  onViewOrdersNow,
 }: CheckoutPageProps) {
   const { selectedOperator } = useOperator();
   const { data: addresses } = useAddresses();
@@ -389,11 +391,14 @@ export function CheckoutPage({
                       : orderResult.message}
                 </span>
                 {orderResult.status === "placed" && (
-                  <div>
-                    <Button variant="secondary" onClick={onBackToVoice}>
-                      Back to voice
-                    </Button>
-                  </div>
+                  <>
+                    <span className="text-ink-soft">Taking you to your orders.</span>
+                    <div>
+                      <Button variant="go" size="lg" onClick={onViewOrdersNow}>
+                        View orders now
+                      </Button>
+                    </div>
+                  </>
                 )}
                 {(orderResult.status === "rejected" ||
                   orderResult.status === "timeout" ||

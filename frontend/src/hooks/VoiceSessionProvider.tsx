@@ -39,6 +39,7 @@ import {
   TOPIC_ORDER_RESULT,
   isValidOrderResult,
 } from "./useCheckout";
+import { ORDERS_QUERY_KEY } from "./useOrders";
 import {
   VoiceSessionContext,
   type VoiceSessionContextValue,
@@ -77,6 +78,7 @@ const PERSIST_FAILED_SPEECH =
   "Your order was placed, but I couldn't save it to your order history.";
 const PERSIST_SPEECH_SUPPRESS_MS = 10_000;
 const SEGMENT_STATES_MAX = 200;
+const ORDER_REDIRECT_DELAY_MS = 2_000;
 export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
 
@@ -106,6 +108,28 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const segmentStatesRef = useRef<Map<string, "streaming" | "retired">>(new Map());
   const suppressPersistFailedSpeechRef = useRef(false);
   const suppressPersistTimerRef = useRef<number | null>(null);
+  const orderRedirectTimerRef = useRef<number | null>(null);
+  const orderRedirectFiredRef = useRef(false);
+  const orderRedirectHandlerRef = useRef<((orderRef: string | null) => void) | null>(null);
+
+  const cancelOrderRedirect = useCallback(() => {
+    if (orderRedirectTimerRef.current !== null) {
+      window.clearTimeout(orderRedirectTimerRef.current);
+      orderRedirectTimerRef.current = null;
+    }
+  }, []);
+
+  const registerOrderRedirectHandler = useCallback(
+    (handler: (orderRef: string | null) => void) => {
+      orderRedirectHandlerRef.current = handler;
+      return () => {
+        if (orderRedirectHandlerRef.current === handler) {
+          orderRedirectHandlerRef.current = null;
+        }
+      };
+    },
+    [],
+  );
 
   const clearPersistSpeechSuppression = useCallback(() => {
     suppressPersistFailedSpeechRef.current = false;
@@ -150,6 +174,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       isConnectingRef.current = false;
       isSwitchingModeRef.current = false;
       clearPersistSpeechSuppression();
+      cancelOrderRedirect();
+      orderRedirectFiredRef.current = false;
       if (roomNameRef.current) {
         void releaseLiveKitSession(roomNameRef.current);
         roomNameRef.current = null;
@@ -157,7 +183,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       stopAndCleanupRoom(roomRef.current, audioContainer);
       roomRef.current = null;
     };
-  }, [clearPersistSpeechSuppression]);
+  }, [cancelOrderRedirect, clearPersistSpeechSuppression]);
 
   const publishMode = useCallback(
     async (targetRoom: Room, targetSessionId: string, nextMode: SessionMode) => {
@@ -199,6 +225,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     sessionIdRef.current = null;
     segmentStatesRef.current.clear();
     clearPersistSpeechSuppression();
+    cancelOrderRedirect();
+    orderRedirectFiredRef.current = false;
     stopAndCleanupRoom(roomRef.current, audioContainerRef.current);
     roomRef.current = null;
     if (!isUnmountedRef.current) {
@@ -206,7 +234,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setSessionId(null);
       setState("disconnected");
     }
-  }, [clearPersistSpeechSuppression]);
+  }, [cancelOrderRedirect, clearPersistSpeechSuppression]);
 
   const connect = useCallback(
     async (initialMode: SessionMode = "voice") => {
@@ -217,6 +245,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       isConnectingRef.current = true;
       segmentStatesRef.current.clear();
       clearPersistSpeechSuppression();
+      cancelOrderRedirect();
+      orderRedirectFiredRef.current = false;
       modeRef.current = initialMode;
       setMode(initialMode);
       setError(null);
@@ -351,25 +381,42 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         }
         if (topic === TOPIC_ORDER_RESULT) {
           const parsed = decodeJsonPayload(payload);
-          if (isValidOrderResult(parsed) && parsed.status === "placed") {
-            transcriptEpochRef.current += 1;
-            clearPersistSpeechSuppression();
-            if (parsed.history_saved === false) {
-              suppressPersistFailedSpeechRef.current = true;
-              suppressPersistTimerRef.current = window.setTimeout(() => {
-                suppressPersistFailedSpeechRef.current = false;
-                suppressPersistTimerRef.current = null;
-              }, PERSIST_SPEECH_SUPPRESS_MS);
-            }
-            for (const [id, segState] of segmentStatesRef.current) {
-              if (segState === "streaming") {
-                setSegmentState(id, "retired");
-              } else {
-                segmentStatesRef.current.delete(id);
+          if (isValidOrderResult(parsed)) {
+            if (parsed.status === "placed") {
+              transcriptEpochRef.current += 1;
+              clearPersistSpeechSuppression();
+              if (parsed.history_saved === false) {
+                suppressPersistFailedSpeechRef.current = true;
+                suppressPersistTimerRef.current = window.setTimeout(() => {
+                  suppressPersistFailedSpeechRef.current = false;
+                  suppressPersistTimerRef.current = null;
+                }, PERSIST_SPEECH_SUPPRESS_MS);
               }
+              for (const [id, segState] of segmentStatesRef.current) {
+                if (segState === "streaming") {
+                  setSegmentState(id, "retired");
+                } else {
+                  segmentStatesRef.current.delete(id);
+                }
+              }
+              clearConversation();
+              resetChatRef.current();
+              void queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY });
+              cancelOrderRedirect();
+              orderRedirectFiredRef.current = false;
+              orderRedirectTimerRef.current = window.setTimeout(() => {
+                orderRedirectTimerRef.current = null;
+                if (orderRedirectFiredRef.current || isUnmountedRef.current) return;
+                orderRedirectFiredRef.current = true;
+                if (orderRedirectHandlerRef.current) {
+                  orderRedirectHandlerRef.current(parsed.order_ref);
+                } else {
+                  console.warn("Order redirect skipped: no handler registered.");
+                }
+              }, ORDER_REDIRECT_DELAY_MS);
+            } else {
+              cancelOrderRedirect();
             }
-            clearConversation();
-            resetChatRef.current();
           }
         }
       };
@@ -384,6 +431,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         sessionIdRef.current = null;
         segmentStatesRef.current.clear();
         clearPersistSpeechSuppression();
+        cancelOrderRedirect();
+        orderRedirectFiredRef.current = false;
         nextRoom.removeAllListeners();
         nextRoom.unregisterTextStreamHandler("lk.transcription");
         if (roomRef.current === nextRoom) {
@@ -533,6 +582,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
     },
     [
+      cancelOrderRedirect,
       clearConversation,
       clearPersistSpeechSuppression,
       markLatestCheckoutReady,
@@ -601,6 +651,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       chatError: chat.error,
       sendMessage: chat.sendMessage,
       retryMessage: chat.retryMessage,
+      cancelOrderRedirect,
+      registerOrderRedirectHandler,
     }),
     [
       state,
@@ -618,6 +670,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       chat.error,
       chat.sendMessage,
       chat.retryMessage,
+      cancelOrderRedirect,
+      registerOrderRedirectHandler,
     ],
   );
 

@@ -21,6 +21,8 @@ export interface VoiceSessionContextValue {
   chatError: string | null;
   sendMessage: (rawText: string) => Promise<boolean>;
   retryMessage: (messageId: string) => Promise<boolean>;
+  cancelOrderRedirect: () => void;
+  registerOrderRedirectHandler: (handler: (orderRef: string | null) => void) => () => void;
 }
 
 export const VoiceSessionContext =

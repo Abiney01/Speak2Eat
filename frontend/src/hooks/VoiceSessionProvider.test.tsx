@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../api";
 import { TOPIC_CHAT_REPLY } from "./livekitData";
+import { ORDERS_QUERY_KEY } from "./useOrders";
 import { TOPIC_ORDER_RESULT } from "./useCheckout";
 import { VoiceSessionProvider, useVoiceSession } from "./useVoiceSession";
 
@@ -437,5 +438,174 @@ describe("VoiceSessionProvider post-order clear", () => {
     expect(result.current.entries[1].text).toBe(
       "Your order was placed, and now I added one idli.",
     );
+  });
+});
+
+describe("VoiceSessionProvider post-order redirect timer", () => {
+  beforeEach(() => {
+    mockRooms.length = 0;
+    vi.restoreAllMocks();
+    vi.useFakeTimers();
+    vi.spyOn(api, "fetchLiveKitToken").mockResolvedValue({
+      token: "lk-tok",
+      url: "wss://livekit.example.com",
+      room: "room-1",
+      identity: "user-1",
+      session_id: "sess-1",
+    });
+    vi.spyOn(api, "releaseLiveKitSession").mockResolvedValue(undefined);
+  });
+
+  it("keeps banner at 1.9s, invalidates orders, and fires redirect handler once at 2s", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <VoiceSessionProvider>{children}</VoiceSessionProvider>
+      </QueryClientProvider>
+    );
+
+    const { result } = renderHook(() => useVoiceSession(), { wrapper });
+    await act(async () => {
+      await result.current.connect("chat");
+    });
+
+    const redirectHandler = vi.fn();
+    act(() => {
+      result.current.registerOrderRedirectHandler(redirectHandler);
+    });
+
+    act(() => {
+      mockRooms[0].emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Practice order placed (sim-10).",
+        order_ref: "sim-10",
+      });
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ORDERS_QUERY_KEY });
+
+    act(() => {
+      vi.advanceTimersByTime(1900);
+    });
+    expect(redirectHandler).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(redirectHandler).toHaveBeenCalledTimes(1);
+    expect(redirectHandler).toHaveBeenCalledWith("sim-10");
+    vi.useRealTimers();
+  });
+
+  it("fires redirect exactly once under StrictMode and cancels on unmount or Home nav", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <StrictMode>
+        <QueryClientProvider client={queryClient}>
+          <VoiceSessionProvider>{children}</VoiceSessionProvider>
+        </QueryClientProvider>
+      </StrictMode>
+    );
+
+    const { result, unmount } = renderHook(() => useVoiceSession(), { wrapper });
+    await act(async () => {
+      await result.current.connect("voice");
+    });
+
+    const redirectHandler = vi.fn();
+    act(() => {
+      result.current.registerOrderRedirectHandler(redirectHandler);
+    });
+
+    const activeRoom = mockRooms[mockRooms.length - 1];
+    act(() => {
+      activeRoom.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Order confirmed.",
+        order_ref: "ord-1",
+      });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(redirectHandler).toHaveBeenCalledTimes(1);
+
+    // Second order cancelled by unmount before 2s
+    act(() => {
+      activeRoom.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Order confirmed.",
+        order_ref: "ord-2",
+      });
+    });
+    unmount();
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(redirectHandler).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("cancels timer on cancelOrderRedirect, starts no timer on non-placed statuses, and warns if no handler", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { result } = renderHook(() => useVoiceSession(), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await result.current.connect("chat");
+    });
+    const room = mockRooms[0];
+
+    // Non-placed statuses start no timer
+    for (const status of ["failed", "rejected", "timeout", "ordering_disabled"] as const) {
+      act(() => {
+        room.emitAgentData(TOPIC_ORDER_RESULT, {
+          status,
+          message: `Order ${status}.`,
+          order_ref: null,
+        });
+      });
+    }
+    act(() => {
+      vi.advanceTimersByTime(2500);
+    });
+    expect(warnSpy).not.toHaveBeenCalled();
+
+    // Placed without handler logs warning at 2s (no payload)
+    act(() => {
+      room.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Practice order placed.",
+        order_ref: "sim-11",
+      });
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    // Placed then cancelled within 2s (e.g. navigating Home or View orders now) never fires
+    const handler = vi.fn();
+    act(() => {
+      result.current.registerOrderRedirectHandler(handler);
+      room.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Practice order placed.",
+        order_ref: "sim-12",
+      });
+    });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+      result.current.cancelOrderRedirect();
+      vi.advanceTimersByTime(1500);
+    });
+    expect(handler).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 });
