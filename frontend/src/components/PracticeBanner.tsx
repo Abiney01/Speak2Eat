@@ -1,6 +1,6 @@
 import type { Room } from "livekit-client";
 import { useAgentStatus } from "../hooks/useAgentStatus";
-import { Banner } from "./ui";
+import { Banner, FlaskIcon, Icon } from "./ui";
 
 interface PracticeBannerProps {
   room?: Room | null;
@@ -15,8 +15,17 @@ export function PracticeBanner({ room }: PracticeBannerProps) {
 
   return (
     <div className="mx-auto max-w-page px-4 pt-3 sm:px-8">
-      <Banner variant="info">
-        Practice mode: orders are simulated, nothing is sent to Swiggy.
+      <Banner
+        variant="info"
+        title="Practice mode"
+        icon={
+          <Icon size="sm">
+            <FlaskIcon />
+          </Icon>
+        }
+      >
+        You&apos;re ordering in a simulated environment. No real order will be
+        placed.
       </Banner>
     </div>
   );

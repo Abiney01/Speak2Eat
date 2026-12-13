@@ -49,8 +49,11 @@ export function useLogout() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: logoutUser,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
+    onSuccess: () => {
+      queryClient.setQueryData(CURRENT_USER_QUERY_KEY, null);
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] !== "auth",
+      });
     },
   });
 }
@@ -59,8 +62,11 @@ export function useDeleteAccount() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (password: string) => deleteMyData(password),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
+    onSuccess: () => {
+      queryClient.setQueryData(CURRENT_USER_QUERY_KEY, null);
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] !== "auth",
+      });
     },
   });
 }

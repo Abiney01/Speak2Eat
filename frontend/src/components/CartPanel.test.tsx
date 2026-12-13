@@ -19,7 +19,7 @@ const SAMPLE_CART: CartState = {
 };
 
 describe("CartPanel", () => {
-  it("renders empty state and disables Checkout when cart is empty", () => {
+  it("renders empty state and disables Review order when cart is empty", () => {
     render(<CartPanel cart={null} />);
 
     expect(screen.getByText("Your cart")).toBeInTheDocument();
@@ -28,9 +28,12 @@ describe("CartPanel", () => {
       screen.getByText("Your cart is empty. Say what you'd like."),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Add items by voice to check out."),
+      screen.getByText("Add items to review your order."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Checkout" })).toBeDisabled();
+    const reviewBtn = screen.getByRole("button", { name: "Review order from cart" });
+    expect(reviewBtn).toHaveTextContent("Review order");
+    expect(reviewBtn).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Order history" })).not.toBeInTheDocument();
   });
 
   it("renders read-only items, totals via Money, and navigates to /checkout", async () => {
@@ -41,17 +44,19 @@ describe("CartPanel", () => {
 
     expect(screen.getByText("3 items")).toBeInTheDocument();
     expect(screen.getByText("Masala Dosa")).toBeInTheDocument();
-    expect(screen.getByText("×2")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByText("₹280")).toBeInTheDocument();
     expect(screen.getByText("Filter Coffee")).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
     expect(screen.getByText("₹60")).toBeInTheDocument();
     expect(screen.getByText("₹340")).toBeInTheDocument();
     expect(screen.getByText("₹30")).toBeInTheDocument();
     expect(screen.getByText("₹370")).toBeInTheDocument();
 
-    const checkoutBtn = screen.getByRole("button", { name: "Checkout" });
-    expect(checkoutBtn).toBeEnabled();
-    await user.click(checkoutBtn);
+    const reviewBtn = screen.getByRole("button", { name: "Review order from cart" });
+    expect(reviewBtn).toHaveTextContent("Review order");
+    expect(reviewBtn).toBeEnabled();
+    await user.click(reviewBtn);
 
     expect(pushSpy).toHaveBeenCalledWith({}, "", "/checkout");
     pushSpy.mockRestore();
@@ -71,7 +76,7 @@ describe("CartPanel", () => {
     );
 
     expect(screen.getByText("1 item")).toBeInTheDocument();
-    expect(screen.getByText("×1")).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
     expect(screen.getByText("₹170")).toBeInTheDocument();
   });
 

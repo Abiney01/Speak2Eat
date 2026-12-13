@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { paiseToRupees, type CartState } from "../hooks/useCart";
+import { type CartState } from "../hooks/useCart";
+import { paiseToRupees } from "../utils/format";
 import { CartPanel } from "./CartPanel";
 import { OrderHistoryList } from "./OrderHistoryList";
-import { Money, Sheet } from "./ui";
+import { Badge, Money, Sheet, Tabs } from "./ui";
 
 interface MobileCartBarProps {
   cart: CartState | null;
@@ -28,12 +29,12 @@ export function MobileCartBar({ cart, onCheckout }: MobileCartBarProps) {
 
   return (
     <>
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-[var(--z-bar)] border-t border-line bg-surface px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:hidden">
         <button
           type="button"
           onClick={handleOpen}
           className={[
-            "flex min-h-12 w-full items-center justify-between gap-3 rounded-pill px-5 py-2.5 text-base font-semibold transition-opacity duration-150 ease-out cursor-pointer",
+            "flex min-h-12 w-full items-center justify-between gap-3 rounded-pill px-5 py-2.5 text-base font-semibold transition-opacity duration-(--dur-fast) ease-out motion-reduce:transition-none cursor-pointer",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
             hasItems
               ? "bg-go text-go-ink hover:opacity-90"
@@ -41,8 +42,13 @@ export function MobileCartBar({ cart, onCheckout }: MobileCartBarProps) {
           ].join(" ")}
         >
           <span className="tabular-nums">
-            {countLabel} · <Money amount={totalRupees} /> ·{" "}
-            {hasItems ? "Checkout" : "Cart"}
+            {hasItems ? (
+              <>
+                {countLabel} · <Money amount={totalRupees} /> · Review order
+              </>
+            ) : (
+              "Cart"
+            )}
           </span>
           <span className="text-sm font-medium">Open</span>
         </button>
@@ -54,42 +60,22 @@ export function MobileCartBar({ cart, onCheckout }: MobileCartBarProps) {
         title="Cart and history"
       >
         <div className="flex flex-col gap-4">
-          <div
-            role="tablist"
+          <Tabs
             aria-label="Cart and history"
-            className="grid grid-cols-2 gap-1 rounded-pill border border-line bg-bg p-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "cart"}
-              onClick={() => setActiveTab("cart")}
-              className={[
-                "min-h-11 rounded-pill px-4 text-sm font-medium transition-colors duration-150 ease-out cursor-pointer",
-                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
-                activeTab === "cart"
-                  ? "bg-ink text-bg"
-                  : "text-ink-soft hover:text-ink",
-              ].join(" ")}
-            >
-              Cart
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "history"}
-              onClick={() => setActiveTab("history")}
-              className={[
-                "min-h-11 rounded-pill px-4 text-sm font-medium transition-colors duration-150 ease-out cursor-pointer",
-                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
-                activeTab === "history"
-                  ? "bg-ink text-bg"
-                  : "text-ink-soft hover:text-ink",
-              ].join(" ")}
-            >
-              History
-            </button>
-          </div>
+            fullWidth
+            value={activeTab}
+            onValueChange={(id) => setActiveTab(id as SheetTab)}
+            items={[
+              {
+                id: "cart",
+                label: "Cart",
+                badge: hasItems ? (
+                  <Badge variant="tint">{totalQty}</Badge>
+                ) : undefined,
+              },
+              { id: "history", label: "History" },
+            ]}
+          />
 
           <div role="tabpanel">
             {activeTab === "cart" ? (

@@ -6,7 +6,7 @@ export interface PanelProps extends HTMLAttributes<HTMLDivElement> {
 
 export function Panel({ className, children, ...props }: PanelProps) {
   const classes = [
-    "bg-surface border border-line rounded-panel p-5",
+    "bg-surface border border-line rounded-panel shadow-card p-5",
     className,
   ]
     .filter(Boolean)

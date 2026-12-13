@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type BadgeVariant = "neutral" | "live" | "alert";
+export type BadgeVariant = "neutral" | "live" | "alert" | "tint" | "practice";
 
 export interface BadgeProps {
   variant?: BadgeVariant;
@@ -10,6 +10,8 @@ export interface BadgeProps {
 
 const VARIANT_CLASSES: Record<BadgeVariant, string> = {
   neutral: "bg-bg text-ink border border-line",
+  tint: "bg-tint text-ink border border-tint-strong",
+  practice: "bg-tint text-ink border border-line font-semibold",
   live: "bg-live text-live-ink",
   alert: "bg-alert-soft text-alert",
 };

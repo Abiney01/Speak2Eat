@@ -29,7 +29,7 @@ describe("LoginPage accessibility and error handling", () => {
     const user = userEvent.setup();
     renderLoginPage();
 
-    const emailInput = screen.getByLabelText("Email");
+    const emailInput = screen.getByLabelText("Email address");
     const passwordInput = screen.getByLabelText("Password");
 
     expect(emailInput).toHaveAttribute("autocomplete", "email");
@@ -48,7 +48,7 @@ describe("LoginPage accessibility and error handling", () => {
 
     renderLoginPage();
 
-    const emailInput = screen.getByLabelText("Email");
+    const emailInput = screen.getByLabelText("Email address");
     const passwordInput = screen.getByLabelText("Password");
 
     emailInput.focus();
@@ -75,7 +75,7 @@ describe("LoginPage accessibility and error handling", () => {
 
     renderLoginPage();
 
-    await user.type(screen.getByLabelText("Email"), "a@example.com");
+    await user.type(screen.getByLabelText("Email address"), "a@example.com");
     await user.type(screen.getByLabelText("Password"), "wrongpassword1");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 

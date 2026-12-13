@@ -299,7 +299,9 @@ async def test_persist_failure_publishes_fixed_line_and_speaks_without_blocking(
     )
     assert status == "placed"
     assert spoken == [backend_client.ORDER_PERSIST_FAILED_SPEECH]
-    pub = room.local_participant.published[-1]
+    order_pubs = [p for p in room.local_participant.published if p["topic"] == TOPIC_ORDER_RESULT]
+    assert len(order_pubs) == 1
+    pub = order_pubs[-1]
     assert pub["topic"] == TOPIC_ORDER_RESULT
     assert pub["payload"]["status"] == "placed"
     assert pub["payload"]["history_saved"] is False
@@ -324,8 +326,10 @@ async def test_persist_failure_publishes_fixed_line_and_speaks_without_blocking(
         speak_fn=lambda text: spoken2.append(text),
     )
     assert spoken2 == []
-    assert room.local_participant.published[-1]["payload"]["history_saved"] is True
-    assert "history" not in room.local_participant.published[-1]["payload"]["message"].lower()
+    order_pubs2 = [p for p in room.local_participant.published if p["topic"] == TOPIC_ORDER_RESULT]
+    assert len(order_pubs2) == 2
+    assert order_pubs2[-1]["payload"]["history_saved"] is True
+    assert "history" not in order_pubs2[-1]["payload"]["message"].lower()
 
 
 @pytest.mark.asyncio
@@ -475,7 +479,9 @@ async def test_wrong_empty_secret_and_non_ascii_user_id(
             speak_fn=lambda text: spoken.append(text),
         )
         assert spoken == [backend_client.ORDER_PERSIST_FAILED_SPEECH]
-        assert room.local_participant.published[-1]["payload"]["history_saved"] is False
+        order_pubs = [p for p in room.local_participant.published if p["topic"] == TOPIC_ORDER_RESULT]
+        assert len(order_pubs) == 1
+        assert order_pubs[-1]["payload"]["history_saved"] is False
 
 
 @pytest.mark.asyncio

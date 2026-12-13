@@ -1,8 +1,4 @@
-const inrFormatter = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
-  maximumFractionDigits: 0,
-});
+import { formatInr } from "../../utils/format";
 
 const inrPaiseFormatter = new Intl.NumberFormat("en-IN", {
   style: "currency",
@@ -22,5 +18,5 @@ export function Money({ amount, paise, className }: MoneyProps) {
   if (paise !== undefined) {
     return <span className={classes}>{inrPaiseFormatter.format(paise / 100)}</span>;
   }
-  return <span className={classes}>{inrFormatter.format(amount ?? 0)}</span>;
+  return <span className={classes}>{formatInr(amount ?? 0)}</span>;
 }

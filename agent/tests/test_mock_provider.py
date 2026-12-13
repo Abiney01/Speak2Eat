@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Self
+from typing import ClassVar, Self
 
 import pytest
 
@@ -469,7 +469,7 @@ async def test_persist_placed_order_accepts_prefixed_user_id(monkeypatch: pytest
 
     class _FakeResp:
         status_code = 201
-        headers: dict[str, str] = {}
+        headers: ClassVar[dict[str, str]] = {}
 
     class _FakeClient:
         async def post(self, url: str, json: dict, headers: dict):

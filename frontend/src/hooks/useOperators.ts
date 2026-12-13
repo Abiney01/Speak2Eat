@@ -36,7 +36,7 @@ interface ConnectOperatorVars {
   credential: string;
 }
 
-export function useOperators() {
+function useOperators() {
   return useQuery<OperatorStatus[]>({
     queryKey: OPERATORS_QUERY_KEY,
     queryFn: fetchOperators,

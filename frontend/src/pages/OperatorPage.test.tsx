@@ -63,14 +63,14 @@ describe("Screen B: OperatorPage and App operator flows", () => {
     renderApp();
 
     expect(
-      await screen.findByRole("heading", { name: "Choose your food app" }),
+      await screen.findByRole("heading", { name: "Choose an operator" }),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("Practice mode")).toHaveLength(2);
+    expect(screen.getAllByText("Practice")).toHaveLength(2);
     expect(screen.getAllByText("Not connected")).toHaveLength(2);
 
     // Check Zomato copy first, then cancel
-    const connectButtons = screen.getAllByRole("button", { name: "Connect" });
-    await user.click(connectButtons[1]);
+    await user.click(screen.getByRole("radio", { name: /Zomato/ }));
+    await user.click(screen.getByRole("button", { name: "Connect to Zomato" }));
     const zomatoDialog = await screen.findByRole("dialog", {
       name: "Connect Zomato",
     });
@@ -78,7 +78,8 @@ describe("Screen B: OperatorPage and App operator flows", () => {
     await user.click(within(zomatoDialog).getByRole("button", { name: "Cancel" }));
 
     // Connect Swiggy and land on Home
-    await user.click(screen.getAllByRole("button", { name: "Connect" })[0]);
+    await user.click(screen.getByRole("radio", { name: /Swiggy/ }));
+    await user.click(screen.getByRole("button", { name: "Connect to Swiggy" }));
     const swiggyDialog = await screen.findByRole("dialog", {
       name: "Connect Swiggy",
     });
@@ -113,7 +114,7 @@ describe("Screen B: OperatorPage and App operator flows", () => {
     await user.click(screen.getByRole("menuitem", { name: "Switch operator" }));
 
     expect(
-      await screen.findByRole("heading", { name: "Choose your food app" }),
+      await screen.findByRole("heading", { name: "Choose an operator" }),
     ).toBeInTheDocument();
     expect(disconnectSpy).not.toHaveBeenCalled();
     expect(screen.getByText("Connected · Selected")).toBeInTheDocument();
@@ -155,8 +156,9 @@ describe("Screen B: OperatorPage and App operator flows", () => {
 
     renderApp();
 
-    await screen.findByRole("heading", { name: "Choose your food app" });
-    await user.click(screen.getAllByRole("button", { name: "Connect" })[1]);
+    await screen.findByRole("heading", { name: "Choose an operator" });
+    await user.click(screen.getByRole("radio", { name: /Zomato/ }));
+    await user.click(screen.getByRole("button", { name: "Connect to Zomato" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Connect Zomato" });
     await user.type(within(dialog).getByLabelText("Mock credential"), "bad-cred");

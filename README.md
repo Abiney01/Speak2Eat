@@ -8,7 +8,7 @@ A voice food ordering agent that remembers what you like, recommends what to eat
 
 ## What it does
 
-1. The user talks to the app in plain Indian-accented English.
+1. The user talks to the app in plain Indian-accented English or orders by text chat on the Home screen, switching freely between voice and chat within one LiveKit session.
 2. The agent loads their saved taste (cuisines, spice level, diet, budget, dislikes) and past orders, and suggests one or two dishes.
 3. The agent searches restaurants and menus through Swiggy's MCP tools and builds the cart.
 4. The agent reads back items, total, and payment method, and asks for confirmation.
@@ -207,6 +207,9 @@ All data messages use `reliable=True` and `destination_identities` scoped to the
 | `s2e.confirm` | User → Agent | `{type:"confirm", confirm_token, session_id}` | Validated against sender identity, cart hash, expiry, and single-use |
 | `s2e.cancel` | User → Agent | `{type:"cancel", session_id}` | Clears active `CheckoutState` |
 | `s2e.order_result` | Agent → User | `{status, message, order_ref, history_saved?}` | `status` is `ordering_disabled`, `rejected`, `cancelled`, or `placed` |
+| `s2e.chat` | User → Agent | `{type:"chat", session_id, message_id, text}` | Trimmed 1–500 chars, control chars stripped, domain-guarded, one in-flight turn per session |
+| `s2e.chat_reply` | Agent → User | `{session_id, in_reply_to, message_id, text, final}` | Verified against provider cart; `final:true` ends the turn |
+| `s2e.mode` | User → Agent | `{type:"mode", session_id, mode:"voice"\|"chat"}` | Toggles TTS, transcription, and mic input; agent defaults to `chat` until received |
 | `s2e.scenario` | User → Agent | `{scenario}` | Dev-only mock scenario switch (`APP_ENV=development`) |
 | `s2e.request_checkout` | User → Agent | `{type:"request_checkout"}` | Requests checkout summary from the active cart |
 
@@ -216,8 +219,8 @@ All data messages use `reliable=True` and `destination_identities` scoped to the
 | --- | --- | --- |
 | Login | `RequireAuth` / `LoginPage` | Email + password sign-in and account registration |
 | Operator | `OperatorPage` | Select and connect food app (`Swiggy` / `Zomato` mock) |
-| Home | `/` (`App.tsx`) | Desktop 55/45 (`VoicePanel` + `CartPanel` + `OrderHistoryList`); mobile `VoicePanel` + sticky bottom bar opening `Cart` / `History` `Sheet` |
-| Checkout | `/checkout` (`CheckoutPage.tsx`) | `CheckoutSummary`, `ConfirmBar` (56px `Confirm order`, `Cancel`, expiry countdown), `CartChangedAlert`, and practice/order result; redirects to `/` if cart or checkout payload is missing |
+| Home | `/` (`App.tsx`) | Desktop 55/45 (`VoicePanel` + `CartPanel` + `OrderHistoryList`) with `"Review order"` CTA; mobile `VoicePanel` (with `md:hidden` in-chat `"Review order"`) + sticky bottom bar opening `Cart` / `History` `Sheet` |
+| Checkout | `/checkout` (`CheckoutPage.tsx`) | `CheckoutSummary`, `ConfirmBar` (56px `Confirm order`, `Cancel`, expiry countdown), `CartChangedAlert`, and practice/order result; redirects to `/` only if `orderResult` is absent and cart or checkout payload is missing |
 | History | `/history` (`HistoryPage.tsx`) | Dedicated order history page reusing `OrderHistoryList` with auth + operator guards, linked from `UserMenu` and `CartPanel` |
 | Profile | `/profile` (`ProfilePage.tsx`) | Structured taste preferences, favorite restaurants/dishes management, and `Wipe taste data` confirmation sheet |
 | UI Kit | `/_kit` (`KitPage.tsx`, dev only) | Quiet Kitchen primitive gallery |
@@ -476,7 +479,7 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
   - Sliding-window rate limiters (per-IP & per-email login brute-force protection, registration, and LiveKit token requests returning `429` + `Retry-After`), concurrent session store (global `20`, per-user `2`), and per-user daily token budgets are backed by Redis. In `APP_ENV=development`, Redis errors fall back to in-memory; in `production`, login, registration, and session creation **fail closed** (`503`).
   - LiveKit token creation (`/api/livekit/token`) enforces `40/min` per IP (`LIVEKIT_IP_RATE_LIMIT`), `20/min` per user (`LIVEKIT_TOKEN_RATE_LIMIT`), a per-user concurrent session cap (`2`, `MAX_CONCURRENT_SESSIONS_PER_USER`), and the per-user daily token budget (`100000`, `MAX_USER_DAILY_TOKENS`).
   - Concurrent slots are released on disconnect (`/api/livekit/release`, `/api/livekit/internal/release`) and expire by TTL (`livekit_token_ttl_seconds + max_session_duration_seconds`).
-  - The voice agent enforces max session duration (`900s`), idle timeout (`120s`), turns-per-minute (`12`), per-turn history (`12` turns) and `max_completion_tokens` (`300`), per-session token budget (`16000`), and per-user daily token budget (`100000`), speaking a pre-written closing line and disconnecting cleanly on limit hit without retrying daily-limit `429`s.
+  - The voice agent enforces max session duration (`900s`, `MAX_SESSION_DURATION_SECONDS`), idle timeout (`120s`, `SESSION_IDLE_TIMEOUT_SECONDS`), voice turns-per-minute (`12`, `MAX_TURNS_PER_MINUTE`), chat turns-per-minute (`20`, `MAX_CHAT_TURNS_PER_MINUTE`), per-turn history (`12` turns, `MAX_HISTORY_TURNS`) and `max_completion_tokens` (`300`, `LLM_MAX_OUTPUT_TOKENS`), per-session token budget (`16000`, `MAX_SESSION_TOKENS`), and per-user daily token budget (`100000`, `MAX_USER_DAILY_TOKENS`), speaking a pre-written closing line and disconnecting cleanly on limit hit without retrying daily-limit `429`s (chat rate-limit excess returns `"Please wait a moment."` without an LLM call).
 - **Key rotation (`backend/app/swiggy_auth/token_store.py`):** `TOKEN_ENCRYPTION_KEYS` configures `MultiFernet` (first key encrypts, all keys decrypt), with `reencrypt_stored_provider_tokens` to rotate stored `provider_connections` rows. Non-dev startup fails closed if `SESSION_SECRETS`, `TOKEN_ENCRYPTION_KEYS`, `AGENT_INTERNAL_SECRET`, or default Postgres/LiveKit credentials are missing or unsafe. `AGENT_INTERNAL_SECRET` is a dedicated shared secret (>= 32 chars, distinct from `LIVEKIT_API_SECRET`) sent via `X-Agent-Secret` for agent-to-backend internal calls.
 - **Logging, retention & privacy (`backend/app/logging_config.py`, `agent/latency.py`):** A `RedactingFilter` masks phone numbers, emails, long digit strings, address-like fragments, passwords, tokens, and cookies; `httpx` stays at `WARNING`; latency logs record timings only. Transcripts are not stored by default (`TRANSCRIPT_RETENTION_DAYS=0`). The frontend shows a privacy & consent notice before starting the microphone.
 - **Delete my data (`DELETE /api/auth/me`):** Password-verified endpoint that deletes the user's rows across `users`, `addresses`, `preferences`, `orders`, `order_items`, `provider_connections`, and `dish_embeddings`, clears their Redis keys, and clears the session cookie.

@@ -16,6 +16,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 configure_logging()
 
 from backend_client import load_taste_profile_for_session
+from chat_handler import ChatSessionController
 from data_handler import (
     SessionPersistState,
     _parse_dispatch_metadata,
@@ -102,6 +103,13 @@ async def entrypoint(ctx: JobContext) -> None:
     )
 
     session = create_session(limits_config)
+    chat_controller = ChatSessionController(
+        session=session,
+        agent=agent,
+        checkout_state=checkout_state,
+        publisher=publisher,
+        limits=limits,
+    )
 
     def _on_data_received(packet: object) -> None:
         asyncio.create_task(
@@ -112,6 +120,8 @@ async def entrypoint(ctx: JobContext) -> None:
                 publisher=publisher,
                 ordering_mode=ordering_mode,
                 persist_state=persist_state,
+                chat_controller=chat_controller,
+                agent=agent,
                 speak_fn=lambda text: session.say(text, add_to_chat_ctx=True),
             )
         )
@@ -214,14 +224,24 @@ async def entrypoint(ctx: JobContext) -> None:
     latency_tracker.attach()
     timeout_task = asyncio.create_task(monitor_session_timeouts(limits, _end_with_line))
     try:
+        # Fail closed to chat mode (no TTS or mic input) until a valid s2e.mode arrives.
+        chat_controller.apply_mode_to_session()
         await session.start(
             agent=agent,
             room=ctx.room,
         )
-        await session.say(
-            "Hi! What would you like to eat today?",
-            allow_interruptions=True,
-        )
+        if chat_controller.mode == "voice":
+            await session.say(
+                "Hi! What would you like to eat today?",
+                allow_interruptions=True,
+            )
+        else:
+            await publisher.publish_chat_reply(
+                session_id=session_id,
+                in_reply_to="greeting",
+                text="Hi! What would you like to eat today?",
+                final=True,
+            )
         await closed_event.wait()
     finally:
         timeout_task.cancel()

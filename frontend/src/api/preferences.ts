@@ -1,3 +1,5 @@
+/** User taste preferences and favorites API calls. */
+
 import { API_BASE_URL, ApiError, JSON_CSRF_HEADERS, readErrorMessage } from "./client";
 
 export type DietType = "veg" | "non_veg" | "eggetarian" | "vegan" | "jain";

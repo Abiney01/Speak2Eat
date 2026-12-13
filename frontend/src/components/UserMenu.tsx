@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Banner, Button, Field, Sheet, TextInput } from "./ui";
+import { Avatar, Banner, Button, Field, Sheet, TextInput } from "./ui";
 
 interface UserMenuProps {
   displayName: string;
   email: string;
+  operatorLabel?: string;
+  isPracticeMode?: boolean;
   onProfile?: () => void;
   onHistory?: () => void;
   onSwitchOperator: () => void;
@@ -15,6 +17,8 @@ interface UserMenuProps {
 export function UserMenu({
   displayName,
   email,
+  operatorLabel,
+  isPracticeMode = false,
   onProfile,
   onHistory,
   onSwitchOperator,
@@ -119,17 +123,18 @@ export function UserMenu({
   return (
     <>
       <div ref={containerRef} className="relative">
-        <Button
+        <button
           ref={triggerRef}
-          variant="secondary"
-          size="sm"
+          type="button"
+          aria-label={`Account menu for ${displayName || email}`}
           aria-expanded={open}
           aria-controls={menuId}
           aria-haspopup="menu"
           onClick={() => setOpen((prev) => !prev)}
+          className="inline-flex min-h-12 min-w-12 cursor-pointer items-center justify-center rounded-pill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
-          <span className="max-w-32 truncate sm:max-w-44">{displayName}</span>
-        </Button>
+          <Avatar name={displayName} email={email} />
+        </button>
 
         {open && (
           <div
@@ -137,11 +142,22 @@ export function UserMenu({
             id={menuId}
             role="menu"
             onKeyDown={handleMenuKeyDown}
-            className="absolute right-0 z-30 mt-2 flex w-60 flex-col gap-1 rounded-panel border border-line bg-surface p-2"
+            className="absolute right-0 z-[var(--z-menu)] mt-2 flex w-60 flex-col gap-1 rounded-panel border border-line bg-surface p-2"
           >
-            <div className="border-b border-line px-3 py-2 text-xs text-ink-soft truncate">
-              {email}
+            <div className="border-b border-line px-3 py-2">
+              {displayName && displayName !== email && (
+                <div className="truncate text-sm font-medium text-ink">
+                  {displayName}
+                </div>
+              )}
+              <div className="truncate text-xs text-ink-soft">{email}</div>
             </div>
+            {operatorLabel && (
+              <div className="border-b border-line px-3 py-2 text-xs text-ink-soft">
+                Food app: {operatorLabel}
+                {isPracticeMode ? " (practice)" : ""}
+              </div>
+            )}
             {onProfile && (
               <button
                 type="button"
@@ -175,7 +191,7 @@ export function UserMenu({
                 setOpen(false);
                 onSwitchOperator();
               }}
-              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors motion-reduce:transition-none hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               Switch operator
             </button>
@@ -186,7 +202,7 @@ export function UserMenu({
                 setOpen(false);
                 onLogout();
               }}
-              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-ink transition-colors motion-reduce:transition-none hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               Sign out
             </button>
@@ -194,7 +210,7 @@ export function UserMenu({
               type="button"
               role="menuitem"
               onClick={handleOpenDeleteDialog}
-              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-alert transition-colors hover:bg-alert-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="min-h-11 w-full rounded-field px-3 text-left text-sm font-medium text-alert transition-colors motion-reduce:transition-none hover:bg-alert-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               Delete my data
             </button>

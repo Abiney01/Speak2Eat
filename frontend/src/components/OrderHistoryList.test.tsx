@@ -125,4 +125,249 @@ describe("OrderHistoryList", () => {
     expect(fetchSpy).toHaveBeenNthCalledWith(2, { limit: 20, cursor: "cursor-page-2" });
     expect(screen.getByText("Showing 2 orders.")).toBeInTheDocument();
   });
+
+  it("does not show Back to home in compact Recent orders card when empty", async () => {
+    vi.spyOn(api, "fetchOrders").mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      has_more: false,
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <OrderHistoryList compact />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText("No orders yet. Your first one will show up here."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Recent orders" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Back to home" })).not.toBeInTheDocument();
+  });
+
+  it("highlights the newest order row neutrally when highlightNewest is true; Tab does not dismiss and click does", async () => {
+    const user = userEvent.setup();
+    const onClearHighlight = vi.fn();
+    vi.spyOn(api, "fetchOrders").mockResolvedValue({
+      items: [makeOrder(102, { restaurant_name: "New Kitchen" }), makeOrder(101)],
+      next_cursor: null,
+      has_more: false,
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <OrderHistoryList
+          highlightNewest
+          previousTopOrderId={101}
+          onClearHighlight={onClearHighlight}
+        />
+      </QueryClientProvider>,
+    );
+
+    const newestBtn = (await screen.findByText("New Kitchen")).closest("button")!;
+    expect(newestBtn).toHaveClass("bg-tint", "border", "border-line-strong");
+    expect(newestBtn.className).not.toMatch(/accent|alert|turmeric|chilli/);
+
+    await user.tab();
+    expect(newestBtn).toHaveFocus();
+    expect(onClearHighlight).not.toHaveBeenCalled();
+    expect(newestBtn).toHaveClass("border-line-strong");
+
+    await user.click(newestBtn);
+    expect(onClearHighlight).toHaveBeenCalledTimes(1);
+    expect(newestBtn).not.toHaveClass("border-line-strong");
+  });
+
+  it("highlights nothing when highlightNewest is false", async () => {
+    vi.spyOn(api, "fetchOrders").mockResolvedValue({
+      items: [makeOrder(102, { restaurant_name: "New Kitchen" })],
+      next_cursor: null,
+      has_more: false,
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <OrderHistoryList highlightNewest={false} />
+      </QueryClientProvider>,
+    );
+
+    const rowBtn = (await screen.findByText("New Kitchen")).closest("button")!;
+    expect(rowBtn).not.toHaveClass("border-line-strong");
+  });
+
+  it("refetches once after 500ms when highlightNewest is true and list is empty or still shows older orders", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetchSpy = vi
+      .spyOn(api, "fetchOrders")
+      .mockResolvedValueOnce({
+        items: [],
+        next_cursor: null,
+        has_more: false,
+      })
+      .mockResolvedValueOnce({
+        items: [makeOrder(201, { restaurant_name: "Delayed Kitchen" })],
+        next_cursor: null,
+        has_more: false,
+      });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <OrderHistoryList highlightNewest wasEmptyBefore />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(500);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    const delayedBtn = (await screen.findByText("Delayed Kitchen")).closest("button")!;
+    expect(delayedBtn).toHaveClass("bg-tint", "border", "border-line-strong");
+
+    // Older-orders case: previousTopOrderId === orders[0].id triggers one 500ms refetch
+    fetchSpy.mockClear();
+    fetchSpy
+      .mockResolvedValueOnce({
+        items: [makeOrder(100, { restaurant_name: "Old Kitchen" })],
+        next_cursor: null,
+        has_more: false,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          makeOrder(202, { restaurant_name: "Fresh Kitchen" }),
+          makeOrder(100, { restaurant_name: "Old Kitchen" }),
+        ],
+        next_cursor: null,
+        has_more: false,
+      });
+
+    const qc2 = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc2}>
+        <OrderHistoryList highlightNewest previousTopOrderId={100} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(500);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Fresh Kitchen")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("highlights the newest order row even when order.id differs from s2e.order_result.order_ref", async () => {
+    const orderRef = "SWG-9988";
+    const newestOrder = makeOrder(42, { restaurant_name: "Mismatch Ref Kitchen" });
+    expect(String(newestOrder.id)).not.toBe(orderRef);
+
+    vi.spyOn(api, "fetchOrders").mockResolvedValue({
+      items: [newestOrder, makeOrder(41, { restaurant_name: "Older Kitchen" })],
+      next_cursor: null,
+      has_more: false,
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <OrderHistoryList highlightNewest previousTopOrderId={41} />
+      </QueryClientProvider>,
+    );
+
+    const newestBtn = (await screen.findByText("Mismatch Ref Kitchen")).closest("button")!;
+    const olderBtn = screen.getByText("Older Kitchen").closest("button")!;
+    expect(newestBtn).toHaveClass("bg-tint", "border", "border-line-strong");
+    expect(olderBtn).not.toHaveClass("border-line-strong");
+  });
+
+  it("does not highlight old order when refetch returns the same list or fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetchSpy = vi
+      .spyOn(api, "fetchOrders")
+      .mockResolvedValueOnce({
+        items: [makeOrder(100, { restaurant_name: "Same Kitchen" })],
+        next_cursor: null,
+        has_more: false,
+      })
+      .mockResolvedValueOnce({
+        items: [makeOrder(100, { restaurant_name: "Same Kitchen" })],
+        next_cursor: null,
+        has_more: false,
+      });
+
+    const qcSame = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qcSame}>
+        <OrderHistoryList highlightNewest previousTopOrderId={100} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(500);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    const sameBtn = (await screen.findByText("Same Kitchen")).closest("button")!;
+    expect(sameBtn).not.toHaveClass("border-line-strong");
+
+    fetchSpy.mockClear();
+    fetchSpy
+      .mockResolvedValueOnce({
+        items: [makeOrder(100, { restaurant_name: "Fail Refetch Kitchen" })],
+        next_cursor: null,
+        has_more: false,
+      })
+      .mockRejectedValueOnce(new Error("Network error"));
+
+    const qcFail = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qcFail}>
+        <OrderHistoryList highlightNewest previousTopOrderId={100} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(500);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    const failBtn = screen.getByText("Fail Refetch Kitchen").closest("button")!;
+    expect(failBtn).not.toHaveClass("border-line-strong");
+    expect(await screen.findByText("Unable to load order history.")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("does not highlight or crash when previousTopOrderId is null and wasEmptyBefore is false", async () => {
+    vi.spyOn(api, "fetchOrders").mockResolvedValue({
+      items: [makeOrder(300, { restaurant_name: "Uncached Kitchen" })],
+      next_cursor: null,
+      has_more: false,
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <OrderHistoryList highlightNewest previousTopOrderId={null} />
+      </QueryClientProvider>,
+    );
+
+    const rowBtn = (await screen.findByText("Uncached Kitchen")).closest("button")!;
+    expect(rowBtn).not.toHaveClass("border-line-strong");
+  });
 });
