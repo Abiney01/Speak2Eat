@@ -157,7 +157,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       stopAndCleanupRoom(roomRef.current, audioContainer);
       roomRef.current = null;
     };
-  }, []);
+  }, [clearPersistSpeechSuppression]);
 
   const publishMode = useCallback(
     async (targetRoom: Room, targetSessionId: string, nextMode: SessionMode) => {
@@ -206,7 +206,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setSessionId(null);
       setState("disconnected");
     }
-  }, []);
+  }, [clearPersistSpeechSuppression]);
 
   const connect = useCallback(
     async (initialMode: SessionMode = "voice") => {
@@ -532,7 +532,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [clearConversation, markLatestCheckoutReady, publishMode, queryClient, upsertTranscript],
+    [
+      clearConversation,
+      clearPersistSpeechSuppression,
+      markLatestCheckoutReady,
+      publishMode,
+      queryClient,
+      setSegmentState,
+      upsertTranscript,
+    ],
   );
 
   const switchMode = useCallback(
