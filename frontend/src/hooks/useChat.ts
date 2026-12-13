@@ -57,8 +57,8 @@ export function useChat({
   const isSendingRef = useRef(false);
   const inFlightMessageIdRef = useRef<string | null>(null);
   const agentIdentityRef = useRef<string | null>(null);
+  const currentEpochMessageIdsRef = useRef<Set<string>>(new Set());
   const finalizedReplyIdsRef = useRef<Set<string>>(new Set());
-  const retiredMessageIdsRef = useRef<Set<string>>(new Set());
   const entriesRef = useRef<ConversationEntry[]>(entries);
 
   useEffect(() => {
@@ -68,8 +68,8 @@ export function useChat({
   useEffect(() => {
     agentIdentityRef.current = null;
     inFlightMessageIdRef.current = null;
+    currentEpochMessageIdsRef.current.clear();
     finalizedReplyIdsRef.current.clear();
-    retiredMessageIdsRef.current.clear();
     setIsSending(false);
     setIsThinking(false);
     setFailedMessageId(null);
@@ -94,10 +94,7 @@ export function useChat({
       const parsed = decodeJsonPayload(payload);
       if (!isValidChatReplyPayload(parsed)) return;
       if (sessionId && parsed.session_id !== sessionId) return;
-      if (
-        retiredMessageIdsRef.current.has(parsed.message_id) ||
-        retiredMessageIdsRef.current.has(parsed.in_reply_to)
-      ) {
+      if (!currentEpochMessageIdsRef.current.has(parsed.in_reply_to)) {
         return;
       }
       if (finalizedReplyIdsRef.current.has(parsed.message_id)) return;
@@ -148,6 +145,7 @@ export function useChat({
         message_id: messageId,
         text,
       };
+      currentEpochMessageIdsRef.current.add(messageId);
 
       isSendingRef.current = true;
       setIsSending(true);
@@ -229,15 +227,7 @@ export function useChat({
   }, []);
 
   const resetChat = useCallback(() => {
-    for (const entry of entriesRef.current) {
-      retiredMessageIdsRef.current.add(entry.id);
-      if (entry.inReplyTo) {
-        retiredMessageIdsRef.current.add(entry.inReplyTo);
-      }
-    }
-    if (inFlightMessageIdRef.current) {
-      retiredMessageIdsRef.current.add(inFlightMessageIdRef.current);
-    }
+    currentEpochMessageIdsRef.current.clear();
     inFlightMessageIdRef.current = null;
     isSendingRef.current = false;
     finalizedReplyIdsRef.current.clear();

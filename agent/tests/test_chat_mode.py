@@ -571,7 +571,7 @@ async def test_placed_order_resets_agent_context_and_publishes_empty_cart_after_
     assert checkout_state.session_id == "sess-1"
     assert controller.mode == "chat"
 
-    # Empty cart published with higher version, and order_result + placed chat_reply published
+    # Empty cart published with higher version, order_result published, and no post-order chat_reply
     cart_msgs = [m["payload"] for m in room.local_participant.published if m["topic"] == TOPIC_CART]
     assert cart_msgs[-1]["items"] == []
     assert cart_msgs[-1]["total"] == 0
@@ -581,13 +581,12 @@ async def test_placed_order_resets_agent_context_and_publishes_empty_cart_after_
     assert order_msgs[-1]["status"] == "placed"
 
     chat_msgs = [m["payload"] for m in room.local_participant.published if m["topic"] == TOPIC_CHAT_REPLY]
-    assert len(chat_msgs) == 1
-    assert "Practice order placed" in chat_msgs[0]["text"]
+    assert len(chat_msgs) == 0
 
     # Late old turn is dropped
     old_res = await old_turn_task
     assert old_res == "cancelled:mode_changed"
-    assert len([m for m in room.local_participant.published if m["topic"] == TOPIC_CHAT_REPLY]) == 1
+    assert len([m for m in room.local_participant.published if m["topic"] == TOPIC_CHAT_REPLY]) == 0
 
     # New message after clear gets context without old messages
     new_res = await handle_user_data_packet(

@@ -71,6 +71,12 @@ async function disableAndUnpublishMic(room: Room): Promise<void> {
   }
 }
 
+// TODO(follow-up): suppressPersistFailedSpeechRef matches text as a client-side workaround;
+// the agent should mark the post-order persist-failure speech (e.g. via metadata/attribute) instead.
+const PERSIST_FAILED_SPEECH =
+  "Your order was placed, but I couldn't save it to your order history.";
+const PERSIST_SPEECH_SUPPRESS_MS = 10_000;
+const SEGMENT_STATES_MAX = 200;
 export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
 
@@ -97,6 +103,31 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const modeRef = useRef<SessionMode>("voice");
   const audioContainerRef = useRef<HTMLDivElement | null>(null);
   const transcriptEpochRef = useRef(0);
+  const segmentStatesRef = useRef<Map<string, "streaming" | "retired">>(new Map());
+  const suppressPersistFailedSpeechRef = useRef(false);
+  const suppressPersistTimerRef = useRef<number | null>(null);
+
+  const clearPersistSpeechSuppression = useCallback(() => {
+    suppressPersistFailedSpeechRef.current = false;
+    if (suppressPersistTimerRef.current !== null) {
+      window.clearTimeout(suppressPersistTimerRef.current);
+      suppressPersistTimerRef.current = null;
+    }
+  }, []);
+
+  const setSegmentState = useCallback(
+    (id: string, nextState: "streaming" | "retired") => {
+      const map = segmentStatesRef.current;
+      if (!map.has(id) && map.size >= SEGMENT_STATES_MAX) {
+        const oldestKey = map.keys().next().value;
+        if (oldestKey !== undefined) {
+          map.delete(oldestKey);
+        }
+      }
+      map.set(id, nextState);
+    },
+    [],
+  );
 
   const chat = useChat({
     room,
@@ -118,6 +149,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       isUnmountedRef.current = true;
       isConnectingRef.current = false;
       isSwitchingModeRef.current = false;
+      clearPersistSpeechSuppression();
       if (roomNameRef.current) {
         void releaseLiveKitSession(roomNameRef.current);
         roomNameRef.current = null;
@@ -165,6 +197,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       roomNameRef.current = null;
     }
     sessionIdRef.current = null;
+    segmentStatesRef.current.clear();
+    clearPersistSpeechSuppression();
     stopAndCleanupRoom(roomRef.current, audioContainerRef.current);
     roomRef.current = null;
     if (!isUnmountedRef.current) {
@@ -181,6 +215,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
 
       isConnectingRef.current = true;
+      segmentStatesRef.current.clear();
+      clearPersistSpeechSuppression();
       modeRef.current = initialMode;
       setMode(initialMode);
       setError(null);
@@ -210,7 +246,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         segments: TranscriptionSegment[],
         participant?: Participant,
       ) => {
-        if (modeRef.current === "chat") {
+        if (isUnmountedRef.current || modeRef.current === "chat") {
           return;
         }
         const speaker: "You" | "Speak2Eat" =
@@ -218,7 +254,37 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             ? "You"
             : "Speak2Eat";
 
+        if (speaker === "You" && segments.length > 0) {
+          clearPersistSpeechSuppression();
+        }
         for (const seg of segments) {
+          const segState = segmentStatesRef.current.get(seg.id);
+          if (segState === "retired") {
+            if (seg.final) {
+              segmentStatesRef.current.delete(seg.id);
+            }
+            continue;
+          }
+          if (
+            suppressPersistFailedSpeechRef.current &&
+            speaker === "Speak2Eat" &&
+            PERSIST_FAILED_SPEECH.toLowerCase().startsWith(
+              seg.text.trim().toLowerCase(),
+            )
+          ) {
+            if (seg.final) {
+              clearPersistSpeechSuppression();
+              segmentStatesRef.current.delete(seg.id);
+            } else {
+              setSegmentState(seg.id, "retired");
+            }
+            continue;
+          }
+          if (seg.final) {
+            segmentStatesRef.current.delete(seg.id);
+          } else {
+            setSegmentState(seg.id, "streaming");
+          }
           upsertTranscript({
             id: seg.id,
             speaker,
@@ -287,6 +353,21 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           const parsed = decodeJsonPayload(payload);
           if (isValidOrderResult(parsed) && parsed.status === "placed") {
             transcriptEpochRef.current += 1;
+            clearPersistSpeechSuppression();
+            if (parsed.history_saved === false) {
+              suppressPersistFailedSpeechRef.current = true;
+              suppressPersistTimerRef.current = window.setTimeout(() => {
+                suppressPersistFailedSpeechRef.current = false;
+                suppressPersistTimerRef.current = null;
+              }, PERSIST_SPEECH_SUPPRESS_MS);
+            }
+            for (const [id, segState] of segmentStatesRef.current) {
+              if (segState === "streaming") {
+                setSegmentState(id, "retired");
+              } else {
+                segmentStatesRef.current.delete(id);
+              }
+            }
             clearConversation();
             resetChatRef.current();
           }
@@ -301,6 +382,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           roomNameRef.current = null;
         }
         sessionIdRef.current = null;
+        segmentStatesRef.current.clear();
+        clearPersistSpeechSuppression();
         nextRoom.removeAllListeners();
         nextRoom.unregisterTextStreamHandler("lk.transcription");
         if (roomRef.current === nextRoom) {
@@ -335,12 +418,28 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
               ? "You"
               : "Speak2Eat";
 
+          if (speaker === "You") {
+            clearPersistSpeechSuppression();
+          }
           const streamEpoch = transcriptEpochRef.current;
           let accumulated = "";
+          let matchingPersistSpeech =
+            suppressPersistFailedSpeechRef.current && speaker === "Speak2Eat";
           for await (const chunk of reader) {
             if (isUnmountedRef.current || streamEpoch !== transcriptEpochRef.current) return;
             if (modeRef.current === "chat") continue;
             accumulated += chunk;
+            if (matchingPersistSpeech) {
+              if (
+                PERSIST_FAILED_SPEECH.toLowerCase().startsWith(
+                  accumulated.trim().toLowerCase(),
+                )
+              ) {
+                continue;
+              }
+              matchingPersistSpeech = false;
+              clearPersistSpeechSuppression();
+            }
             upsertTranscript({
               id: segmentId,
               speaker,
@@ -351,6 +450,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
           if (isUnmountedRef.current || streamEpoch !== transcriptEpochRef.current) return;
           if (modeRef.current === "chat") return;
+          if (
+            matchingPersistSpeech &&
+            PERSIST_FAILED_SPEECH.toLowerCase().startsWith(
+              accumulated.trim().toLowerCase(),
+            )
+          ) {
+            clearPersistSpeechSuppression();
+            return;
+          }
           upsertTranscript({
             id: segmentId,
             speaker,

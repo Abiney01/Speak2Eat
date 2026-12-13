@@ -239,13 +239,6 @@ async def handle_user_data_packet(
                         fresh_cart,
                         last_heard_summary_hash=checkout_state.last_heard_summary_hash,
                     )
-                if getattr(chat_controller, "mode", None) == "chat":
-                    await publisher.publish_chat_reply(
-                        session_id=checkout_state.session_id,
-                        in_reply_to=gate_result.order_ref or "order_placed",
-                        text=gate_result.message,
-                        final=True,
-                    )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Post-order reset failed: %s", type(exc).__name__)
         if gate_result.status == "placed" and history_saved is False and speak_fn is not None:

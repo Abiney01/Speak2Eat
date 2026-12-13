@@ -276,13 +276,21 @@ describe("useChat", () => {
       useChatHarness(room as unknown as Room, "sess-1"),
     );
 
+    await act(async () => {
+      await result.current.sendMessage("One masala dosa");
+    });
+    const sentCall = room.localParticipant.publishData.mock.calls[0];
+    const sentMsgId = JSON.parse(
+      new TextDecoder().decode(sentCall?.[0] as Uint8Array),
+    ).message_id as string;
+
     // Non-agent participant ignored
     act(() => {
       room.emitData(
         TOPIC_CHAT_REPLY,
         {
           session_id: "sess-1",
-          in_reply_to: "m-1",
+          in_reply_to: sentMsgId,
           message_id: "r-evil",
           text: "Fake reply",
           final: true,
@@ -294,38 +302,50 @@ describe("useChat", () => {
         },
       );
     });
-    expect(result.current.entries).toHaveLength(0);
+    expect(result.current.entries).toHaveLength(1);
 
     // Wrong session_id ignored
     act(() => {
       room.emitData(TOPIC_CHAT_REPLY, {
         session_id: "sess-other",
-        in_reply_to: "m-1",
+        in_reply_to: sentMsgId,
         message_id: "r-wrong-sess",
         text: "Wrong session",
         final: true,
       });
     });
-    expect(result.current.entries).toHaveLength(0);
+    expect(result.current.entries).toHaveLength(1);
+
+    // Unsolicited reply (not matching a sent message in current epoch) ignored
+    act(() => {
+      room.emitData(TOPIC_CHAT_REPLY, {
+        session_id: "sess-1",
+        in_reply_to: "unsolicited-id",
+        message_id: "r-unsolicited",
+        text: "Unsolicited reply",
+        final: true,
+      });
+    });
+    expect(result.current.entries).toHaveLength(1);
 
     // Valid final reply accepted once, duplicate dropped
     act(() => {
       room.emitData(TOPIC_CHAT_REPLY, {
         session_id: "sess-1",
-        in_reply_to: "m-1",
+        in_reply_to: sentMsgId,
         message_id: "r-1",
         text: "First reply",
         final: true,
       });
       room.emitData(TOPIC_CHAT_REPLY, {
         session_id: "sess-1",
-        in_reply_to: "m-1",
+        in_reply_to: sentMsgId,
         message_id: "r-1",
         text: "Mutated duplicate",
         final: true,
       });
     });
-    expect(result.current.entries).toHaveLength(1);
-    expect(result.current.entries[0].text).toBe("First reply");
+    expect(result.current.entries).toHaveLength(2);
+    expect(result.current.entries[1].text).toBe("First reply");
   });
 });

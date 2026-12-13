@@ -91,6 +91,24 @@ const { mockRooms, MockRoom } = vi.hoisted(() => {
       });
       return this.textStreamHandler(reader, { identity: "speak2eat-agent" });
     }
+
+    emitTranscription(
+      segments: Array<{
+        id: string;
+        text: string;
+        final: boolean;
+        firstReceivedTime?: number;
+      }>,
+      speakerIdentity = "speak2eat-agent",
+    ) {
+      const sender =
+        speakerIdentity === this.localParticipant.identity
+          ? { identity: speakerIdentity, isAgent: false, kind: "standard" }
+          : { identity: speakerIdentity, isAgent: true, kind: "agent" };
+      for (const cb of this.listeners.get("transcriptionReceived") ?? []) {
+        cb(segments, sender);
+      }
+    }
   }
   type MockRoomType = HoistedMockRoom;
   return { mockRooms: rooms, MockRoom: HoistedMockRoom };
@@ -193,7 +211,7 @@ describe("VoiceSessionProvider post-order clear", () => {
     });
     expect(result.current.entries).toHaveLength(0);
 
-    // Agent's own "your order is placed" reply appears once in fresh log
+    // Late or unsolicited s2e.chat_reply after order_result is dropped silently
     act(() => {
       room.emitAgentData(TOPIC_CHAT_REPLY, {
         session_id: "sess-1",
@@ -204,20 +222,19 @@ describe("VoiceSessionProvider post-order clear", () => {
       });
       room.emitAgentData(TOPIC_CHAT_REPLY, {
         session_id: "sess-1",
-        in_reply_to: "sim-1",
-        message_id: "placed-rep-1",
-        text: "Practice order placed (sim-1).",
+        in_reply_to: "order_placed",
+        message_id: "placed-rep-2",
+        text: "Order placed.",
         final: true,
       });
     });
-    expect(result.current.entries).toHaveLength(1);
-    expect(result.current.entries[0].text).toBe("Practice order placed (sim-1).");
+    expect(result.current.entries).toHaveLength(0);
 
     // New message after clear works normally
     await act(async () => {
       await result.current.sendMessage("One filter coffee");
     });
-    const newMsgId = result.current.entries[1].id;
+    const newMsgId = result.current.entries[0].id;
     act(() => {
       room.emitAgentData(TOPIC_CHAT_REPLY, {
         session_id: "sess-1",
@@ -227,8 +244,8 @@ describe("VoiceSessionProvider post-order clear", () => {
         final: true,
       });
     });
-    expect(result.current.entries).toHaveLength(3);
-    expect(result.current.entries[2].text).toBe("Added Filter Coffee.");
+    expect(result.current.entries).toHaveLength(2);
+    expect(result.current.entries[1].text).toBe("Added Filter Coffee.");
   });
 
   it("drops late voice transcription chunks from old turn after placed order while preserving voice mode", async () => {
@@ -274,5 +291,151 @@ describe("VoiceSessionProvider post-order clear", () => {
       await streamPromise;
     });
     expect(result.current.entries).toHaveLength(0);
+  });
+
+  it("drops RoomEvent.TranscriptionReceived segments still streaming at clear time and accepts new ones after", async () => {
+    const { result } = renderHook(() => useVoiceSession(), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await result.current.connect("voice");
+    });
+    const room = mockRooms[0];
+
+    // Segment starts streaming before order_result
+    act(() => {
+      room.emitTranscription([
+        {
+          id: "seg-streaming",
+          text: "Adding masala",
+          final: false,
+        },
+      ]);
+    });
+    expect(result.current.entries).toHaveLength(1);
+
+    // Placed order clears conversation
+    act(() => {
+      room.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Practice order placed (sim-2).",
+        order_ref: "sim-2",
+      });
+    });
+    expect(result.current.entries).toHaveLength(0);
+
+    // Final update for the still-streaming segment must be dropped
+    act(() => {
+      room.emitTranscription([
+        {
+          id: "seg-streaming",
+          text: "Adding masala dosa",
+          final: true,
+        },
+      ]);
+    });
+    expect(result.current.entries).toHaveLength(0);
+
+    // New segment after clear is accepted and shown
+    act(() => {
+      room.emitTranscription([
+        {
+          id: "seg-after-clear",
+          text: "One filter coffee",
+          final: true,
+        },
+      ]);
+    });
+    expect(result.current.entries).toHaveLength(1);
+    expect(result.current.entries[0].text).toBe("One filter coffee");
+  });
+
+  it("does not re-insert ORDER_PERSIST_FAILED_SPEECH spoken after placed in voice mode", async () => {
+    const { result } = renderHook(() => useVoiceSession(), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await result.current.connect("voice");
+    });
+    const room = mockRooms[0];
+
+    act(() => {
+      room.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Practice order placed (sim-3).",
+        order_ref: "sim-3",
+        history_saved: false,
+      });
+    });
+    expect(result.current.entries).toHaveLength(0);
+
+    async function* persistFailedStream() {
+      yield "Your order was placed, ";
+      yield "but I couldn't save it to your order history.";
+    }
+
+    await act(async () => {
+      await room.triggerTextStream("seg-persist-fail", persistFailedStream());
+    });
+    expect(result.current.entries).toHaveLength(0);
+
+    // Normal voice turn after that still appears
+    act(() => {
+      room.emitTranscription([
+        {
+          id: "seg-next-turn",
+          text: "Start a new order",
+          final: true,
+        },
+      ]);
+    });
+    expect(result.current.entries).toHaveLength(1);
+    expect(result.current.entries[0].text).toBe("Start a new order");
+  });
+
+  it("resets persist-failure suppression on a new user turn so the next reply is not suppressed", async () => {
+    const { result } = renderHook(() => useVoiceSession(), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await result.current.connect("voice");
+    });
+    const room = mockRooms[0];
+
+    act(() => {
+      room.emitAgentData(TOPIC_ORDER_RESULT, {
+        status: "placed",
+        message: "Practice order placed (sim-4).",
+        order_ref: "sim-4",
+        history_saved: false,
+      });
+    });
+
+    // User starts a new turn before any persist-failure speech arrives
+    act(() => {
+      room.emitTranscription(
+        [{ id: "user-next", text: "One idli", final: true }],
+        "user-1",
+      );
+    });
+    expect(result.current.entries).toHaveLength(1);
+
+    // Subsequent agent reply starting with the same prefix is NOT suppressed
+    act(() => {
+      room.emitTranscription([
+        {
+          id: "agent-next",
+          text: "Your order was placed, and now I added one idli.",
+          final: true,
+        },
+      ]);
+    });
+    expect(result.current.entries).toHaveLength(2);
+    expect(result.current.entries[1].text).toBe(
+      "Your order was placed, and now I added one idli.",
+    );
   });
 });
