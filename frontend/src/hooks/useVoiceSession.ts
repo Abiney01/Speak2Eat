@@ -1,16 +1,28 @@
 import { createContext, useContext } from "react";
 import type { Room } from "livekit-client";
 import type { VoiceState } from "../components/PlateIndicator";
-import type { TranscriptEntry } from "../components/TranscriptList";
+import type { ConversationEntry } from "./conversationStore";
+import type { SessionMode } from "./livekitData";
 import { VoiceSessionProvider } from "./VoiceSessionProvider";
 
 export interface VoiceSessionContextValue {
   state: VoiceState;
-  connect: () => Promise<void>;
+  mode: SessionMode;
+  sessionId: string | null;
+  connect: (initialMode?: SessionMode) => Promise<void>;
   disconnect: () => void;
-  entries: TranscriptEntry[];
+  switchMode: (nextMode: SessionMode) => Promise<void>;
+  entries: ConversationEntry[];
   error: string | null;
   room: Room | null;
+  isSending: boolean;
+  isThinking: boolean;
+  failedMessageId: string | null;
+  chatError: string | null;
+  sendMessage: (rawText: string) => Promise<boolean>;
+  retryMessage: (messageId: string) => Promise<boolean>;
+  cancelOrderRedirect: () => void;
+  registerOrderRedirectHandler: (handler: (orderRef: string | null) => void) => () => void;
 }
 
 export const VoiceSessionContext =

@@ -5,7 +5,7 @@ export interface SkeletonProps {
 
 export function Skeleton({ label, className }: SkeletonProps) {
   const classes = [
-    "block rounded-field bg-line/60 animate-pulse motion-reduce:animate-none",
+    "block rounded-field bg-tint-strong animate-pulse motion-reduce:animate-none",
     className ?? "h-4 w-full",
   ]
     .filter(Boolean)

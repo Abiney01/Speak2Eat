@@ -41,7 +41,7 @@ _ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,40}$")
 
 
 def _should_log_tool_results() -> bool:
-    return get_agent_settings().log_tool_results
+    return get_agent_settings().is_dev
 
 
 def sanitize_tool_description(description: str) -> str:

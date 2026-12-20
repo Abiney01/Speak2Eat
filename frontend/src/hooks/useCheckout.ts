@@ -66,6 +66,10 @@ function parseOrderResult(value: unknown): OrderResultPayload | null {
   };
 }
 
+export function isValidOrderResult(value: unknown): value is OrderResultPayload {
+  return parseOrderResult(value) !== null;
+}
+
 function resolveAgentIdentity(room: Room | null, fallbackIdentity: string | null): string | null {
   if (fallbackIdentity) return fallbackIdentity;
   if (!room?.remoteParticipants) return null;
@@ -130,8 +134,11 @@ export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
         if (!parsed) return;
         setOrderResult(parsed);
         setIsSending(false);
-        if (parsed.status === "placed" && queryClient) {
-          void queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY });
+        if (parsed.status === "placed") {
+          setCheckout(null);
+          if (queryClient) {
+            void queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY });
+          }
         }
       }
     };

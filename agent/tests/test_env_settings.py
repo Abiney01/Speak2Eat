@@ -17,7 +17,7 @@ def test_agent_settings_no_import_time_env_reads() -> None:
     clean_env = {
         k: v
         for k, v in os.environ.items()
-        if k not in {"APP_ENV", "ORDERING_MODE", "OPENAI_API_KEY", "MOCK_SCENARIO", "LOG_TOOL_RESULTS"}
+        if k not in {"APP_ENV", "ORDERING_MODE", "OPENAI_API_KEY", "MOCK_SCENARIO"}
     }
     proc = subprocess.run(
         [
@@ -87,12 +87,7 @@ def test_agent_production_startup_validation(monkeypatch: pytest.MonkeyPatch) ->
         validate_agent_startup_settings(AgentSettings.from_env())
 
     monkeypatch.delenv("MOCK_SCENARIO", raising=False)
-    monkeypatch.setenv("LOG_TOOL_RESULTS", "true")
-    with pytest.raises(RuntimeError, match="LOG_TOOL_RESULTS"):
-        validate_agent_startup_settings(AgentSettings.from_env())
-
     # Live with every guard passing still refuses to boot until SwiggyProvider ships
-    monkeypatch.delenv("LOG_TOOL_RESULTS", raising=False)
     monkeypatch.setenv("ORDERING_MODE", "live")
     monkeypatch.setenv("SWIGGY_LIVE_ENABLED", "true")
     monkeypatch.setenv("SWIGGY_OAUTH_CLIENT_ID", "cid-123")
@@ -172,12 +167,11 @@ async def test_agent_startup_banner_contains_no_secrets(
     fake_session.on = MagicMock(
         side_effect=lambda event, cb: session_handlers.setdefault(event, []).append(cb)
     )
-    fake_session.start = AsyncMock()
-
     async def _say_and_close(*_args: object, **_kwargs: object) -> None:
         for cb in session_handlers.get("close", ()):
             cb()
 
+    fake_session.start = AsyncMock(side_effect=_say_and_close)
     fake_session.say = AsyncMock(side_effect=_say_and_close)
     monkeypatch.setattr(agent_module, "create_session", lambda _cfg: fake_session)
     monkeypatch.setattr(agent_module, "monitor_session_timeouts", AsyncMock())

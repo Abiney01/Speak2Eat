@@ -12,6 +12,7 @@ from livekit import rtc
 from livekit.agents import (
     Agent,
     AgentSession,
+    ChatContext,
     FlushSentinel,
     ModelSettings,
     TurnHandlingOptions,
@@ -110,6 +111,25 @@ class Speak2EatAgent(Agent):
     def reset_turn(self) -> None:
         """Reset per-turn tool call cap."""
         self._dispatcher.reset_turn()
+
+    async def reset_after_order(self) -> None:
+        """Clear checkout state, re-fetch and publish cart, and reset chat_ctx to system-only."""
+        self._checkout_state.active_token = None
+        self._checkout_state.awaiting_confirm = False
+        self._checkout_state.last_heard_summary_hash = None
+        await self._sync_cart_from_provider()
+        chat_ctx = getattr(self, "chat_ctx", None)
+        update_fn = getattr(self, "update_chat_ctx", None)
+        if chat_ctx is not None and callable(update_fn):
+            items = getattr(chat_ctx, "items", None)
+            system_items = (
+                [item for item in items if getattr(item, "role", None) == "system"]
+                if isinstance(items, list)
+                else []
+            )
+            maybe_coro = update_fn(ChatContext(system_items))
+            if inspect.isawaitable(maybe_coro):
+                await maybe_coro
 
     def set_fetched_cart(self, cart: dict[str, Any]) -> None:
         """Update the latest fetched cart used to verify spoken replies."""

@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { Spinner } from "./Spinner";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "go" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "go" | "danger" | "tint";
 export type ButtonSize = "sm" | "md" | "lg";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -13,10 +13,11 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: "bg-ink text-bg hover:opacity-90",
-  secondary: "bg-surface text-ink border border-line hover:bg-bg",
-  ghost: "bg-transparent text-ink hover:bg-line/40",
-  go: "bg-go text-go-ink hover:opacity-90",
+  primary: "bg-accent text-accent-ink hover:bg-accent-hover",
+  secondary: "bg-surface text-ink border border-line-strong shadow-card hover:bg-tint/60",
+  tint: "bg-tint text-ink border border-tint-strong hover:bg-tint-strong",
+  ghost: "bg-transparent text-ink hover:bg-tint/60",
+  go: "bg-go text-go-ink hover:bg-accent-hover",
   danger: "bg-alert-soft text-alert border border-alert hover:opacity-90",
 };
 
@@ -41,7 +42,7 @@ export function Button({
   const isDisabled = disabled || loading;
 
   const classes = [
-    "relative inline-flex items-center justify-center rounded-pill transition-opacity duration-150 ease-out cursor-pointer",
+    "relative inline-flex items-center justify-center rounded-pill transition-[opacity,background-color] duration-(--dur-fast) ease-out motion-reduce:transition-none cursor-pointer",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
     "disabled:opacity-50 disabled:cursor-not-allowed",
     VARIANT_CLASSES[variant],

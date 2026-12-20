@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 175 149" role="img" aria-label="Speak2Eat logo">
+  <circle cx="89" cy="75" r="66" fill="#C2410C"/>
+  <g stroke="#1F2428" stroke-width="9" stroke-linecap="round">
+    <line x1="67" y1="40" x2="67" y2="85"/>
+    <line x1="82" y1="36" x2="82" y2="85"/>
+    <line x1="97" y1="36" x2="97" y2="85"/>
+    <line x1="112" y1="40" x2="112" y2="85"/>
+  </g>
+  <g fill="none" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M58 84 V100 A31 31 0 0 0 120 100 V84"/>
+    <line x1="89" y1="131" x2="89" y2="142"/>
+  </g>
+</svg>

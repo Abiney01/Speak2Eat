@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Self
+from typing import ClassVar, Self
 
 import pytest
 
@@ -282,22 +282,23 @@ async def test_resolver_restaurant_and_item_cases() -> None:
 
 
 @pytest.mark.asyncio
-async def test_log_tool_results_gated_and_safe(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+async def test_log_tool_results_gated_by_app_env(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     import logging
+
+    from settings import get_agent_settings
 
     provider = MockFoodProvider()
     state = CheckoutState(user_id="user-1", session_id="sess-1")
     dispatcher = ToolDispatcher(provider, state)
 
-    monkeypatch.delenv("LOG_TOOL_RESULTS", raising=False)
+    monkeypatch.setenv("APP_ENV", "production")
+    get_agent_settings.cache_clear()
     with caplog.at_level(logging.INFO, logger="speak2eat.tools"):
         await dispatcher.call("search_restaurants", {"query": "biryani"})
     assert not any("TOOL_RESULT" in rec.message for rec in caplog.records)
 
     caplog.clear()
-    from settings import get_agent_settings
-
-    monkeypatch.setenv("LOG_TOOL_RESULTS", "true")
+    monkeypatch.setenv("APP_ENV", "development")
     get_agent_settings.cache_clear()
     with caplog.at_level(logging.INFO, logger="speak2eat.tools"):
         await dispatcher.call("get_menu", {"restaurant_id": "rest-punjab"})
@@ -469,7 +470,7 @@ async def test_persist_placed_order_accepts_prefixed_user_id(monkeypatch: pytest
 
     class _FakeResp:
         status_code = 201
-        headers: dict[str, str] = {}
+        headers: ClassVar[dict[str, str]] = {}
 
     class _FakeClient:
         async def post(self, url: str, json: dict, headers: dict):

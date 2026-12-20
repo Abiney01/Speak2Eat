@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AddressChip } from "./components/AddressChip";
 import { AppShell } from "./components/AppShell";
 import { CartPanel } from "./components/CartPanel";
@@ -7,7 +7,8 @@ import { OrderHistoryList } from "./components/OrderHistoryList";
 import { PracticeBanner } from "./components/PracticeBanner";
 import { UserMenu } from "./components/UserMenu";
 import { VoicePanel } from "./components/VoicePanel";
-import { Badge, Skeleton } from "./components/ui";
+import { Icon, Skeleton, useToast } from "./components/ui";
+import { useAgentStatus } from "./hooks/useAgentStatus";
 import {
   useCurrentUser,
   useDeleteAccount,
@@ -36,7 +37,10 @@ function HomeSessionView({
   const { selectedOperator } = useOperator();
   const logoutMutation = useLogout();
   const deleteAccountMutation = useDeleteAccount();
-  const { disconnect } = useVoiceSession();
+  const { disconnect, cancelOrderRedirect, registerOrderRedirectHandler } =
+    useVoiceSession();
+  const { showToast } = useToast();
+  const { orderingMode } = useAgentStatus();
   const cart = useCart();
   const {
     checkout,
@@ -48,20 +52,59 @@ function HomeSessionView({
     clearCheckout,
   } = useCheckout();
   const [pathname, setPathname] = useState(() => window.location.pathname);
+  const pathnameRef = useRef(pathname);
+  const [highlightState, setHighlightState] = useState<{
+    active: boolean;
+    previousTopOrderId: number | null;
+    wasEmptyBefore: boolean;
+  }>({ active: false, previousTopOrderId: null, wasEmptyBefore: false });
   const [pendingCheckoutNav, setPendingCheckoutNav] = useState(false);
 
   useEffect(() => {
-    const onPopState = () => setPathname(window.location.pathname);
+    pathnameRef.current = pathname;
+  }, [pathname]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = window.location.pathname;
+      if (pathnameRef.current === "/checkout" && next !== "/checkout") {
+        cancelOrderRedirect();
+      }
+      setPathname(next);
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  }, [cancelOrderRedirect]);
 
-  const navigate = useCallback((to: "/" | "/checkout" | "/history" | "/profile") => {
-    if (window.location.pathname !== to) {
-      window.history.pushState({}, "", to);
-    }
-    setPathname(to);
-  }, []);
+  const navigate = useCallback(
+    (to: "/" | "/checkout" | "/history" | "/profile") => {
+      if (to !== "/history") {
+        cancelOrderRedirect();
+        setHighlightState({
+          active: false,
+          previousTopOrderId: null,
+          wasEmptyBefore: false,
+        });
+      }
+      if (window.location.pathname !== to) {
+        window.history.pushState({}, "", to);
+      }
+      setPathname(to);
+    },
+    [cancelOrderRedirect],
+  );
+
+  const openHomeFromPlaced = useCallback(() => {
+    clearCheckout();
+    navigate("/");
+  }, [clearCheckout, navigate]);
+
+  useEffect(() => {
+    return registerOrderRedirectHandler(() => {
+      if (pathnameRef.current !== "/checkout") return;
+      openHomeFromPlaced();
+    });
+  }, [openHomeFromPlaced, registerOrderRedirectHandler]);
 
   useEffect(() => {
     if (pendingCheckoutNav && checkout) {
@@ -82,49 +125,70 @@ function HomeSessionView({
   const handleLogout = useCallback(async () => {
     disconnect();
     await logoutMutation.mutateAsync();
-  }, [disconnect, logoutMutation]);
+    showToast("Signed out.");
+  }, [disconnect, logoutMutation, showToast]);
 
   const handleDeleteAccount = useCallback(
     async (password: string) => {
       await deleteAccountMutation.mutateAsync(password);
       disconnect();
+      showToast("Account deleted.");
     },
-    [deleteAccountMutation, disconnect],
+    [deleteAccountMutation, disconnect, showToast],
   );
+
+  const operatorLabel =
+    selectedOperator?.provider === "ZOMATO"
+      ? "Zomato"
+      : selectedOperator?.provider === "SWIGGY"
+        ? "Swiggy"
+        : undefined;
 
   const headerRight =
     user && selectedOperator ? (
-      <>
-        <Badge variant="neutral">{selectedOperator.label}</Badge>
-        <UserMenu
-          displayName={profile?.name ?? user.email}
-          email={user.email}
-          onProfile={() => navigate("/profile")}
-          onHistory={() => navigate("/history")}
-          onSwitchOperator={onSwitchOperator}
-          onLogout={() => void handleLogout()}
-          onDeleteAccount={handleDeleteAccount}
-          isDeleting={deleteAccountMutation.isPending}
-        />
-      </>
+      <UserMenu
+        displayName={profile?.name ?? user.email}
+        email={user.email}
+        operatorLabel={operatorLabel}
+        isPracticeMode={
+          orderingMode === "simulated" || selectedOperator.mode === "mock"
+        }
+        onProfile={() => navigate("/profile")}
+        onHistory={() => navigate("/history")}
+        onSwitchOperator={onSwitchOperator}
+        onLogout={() => void handleLogout()}
+        onDeleteAccount={handleDeleteAccount}
+        isDeleting={deleteAccountMutation.isPending}
+      />
     ) : (
       <span className="text-sm text-ink-soft">Voice preview</span>
     );
 
-  if (pathname === "/history") {
+  if (pathname === "/profile") {
     return (
-      <HistoryPage
-        headerRight={headerRight}
-        onBackToVoice={() => navigate("/")}
+      <ProfilePage
+        right={headerRight}
+        onBack={() => navigate("/")}
+        onNavigateHistory={() => navigate("/history")}
       />
     );
   }
 
-  if (pathname === "/profile") {
+  if (pathname === "/history") {
     return (
-      <ProfilePage
-        headerRight={headerRight}
-        onBackToVoice={() => navigate("/")}
+      <HistoryPage
+        right={headerRight}
+        highlightNewest={highlightState.active}
+        previousTopOrderId={highlightState.previousTopOrderId}
+        wasEmptyBefore={highlightState.wasEmptyBefore}
+        onClearHighlight={() =>
+          setHighlightState({
+            active: false,
+            previousTopOrderId: null,
+            wasEmptyBefore: false,
+          })
+        }
+        onBack={() => navigate("/")}
       />
     );
   }
@@ -137,10 +201,19 @@ function HomeSessionView({
         orderResult={orderResult}
         isSending={isSending}
         onConfirm={sendConfirm}
-        onCancel={sendCancel}
+        onCancel={async () => {
+          const ok = await sendCancel();
+          if (ok) showToast("Order cancelled.");
+          return ok;
+        }}
         onBackToVoice={() => {
+          cancelOrderRedirect();
           clearCheckout();
           navigate("/");
+        }}
+        onViewOrdersNow={() => {
+          cancelOrderRedirect();
+          openHomeFromPlaced();
         }}
       />
     );
@@ -151,26 +224,40 @@ function HomeSessionView({
       banner={<PracticeBanner />}
       center={user ? <AddressChip /> : undefined}
       right={headerRight}
-    >
-      <div className="grid grid-cols-1 gap-8 pb-20 md:grid-cols-[55fr_45fr] md:items-start md:pb-0">
-        <VoicePanel
-          footer={
-            <p className="max-w-md text-center text-sm text-ink-soft">
+      userName={profile?.name}
+      onLogoClick={() => navigate("/")}
+      footer={
+        <div className="flex justify-center border-t border-line pt-4 pb-20 md:pb-0">
+          <div className="flex max-w-2xl items-start gap-2 text-left text-sm text-ink-soft">
+            <Icon size="sm" className="mt-0.5 shrink-0 text-ink-soft">
+              <svg viewBox="0 0 20 20" fill="none">
+                <path
+                  d="M10 2.5 4 5v4.5c0 4 2.6 7.3 6 8.5 3.4-1.2 6-4.5 6-8.5V5l-6-2.5Z"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </Icon>
+            <p>
               Privacy notice: hosted speech-to-text sends your voice to OpenAI
               during a session. Speak2Eat stores your account email,
-              preferences, and orders until you delete them (transcripts are
-              not stored by default). Use &ldquo;Delete my data&rdquo; above to
+              preferences, and orders until you delete them (transcripts are not
+              stored by default). Use &ldquo;Delete my data&rdquo; above to
               erase all stored data at any time.
             </p>
-          }
-        />
+          </div>
+        </div>
+      }
+    >
+      <div className="my-6 grid grid-cols-1 gap-8 sm:my-10 md:my-auto md:grid-cols-[55fr_45fr] md:items-center">
+        <VoicePanel onReviewOrder={handleCheckoutClick} />
         <aside className="hidden flex-col gap-6 md:flex">
-          <CartPanel
-            cart={cart}
-            onCheckout={handleCheckoutClick}
-            onHistory={() => navigate("/history")}
+          <CartPanel cart={cart} onCheckout={handleCheckoutClick} />
+          <OrderHistoryList
+            compact
+            onViewAll={() => navigate("/history")}
           />
-          <OrderHistoryList onNavigateHome={() => navigate("/")} />
         </aside>
       </div>
       <MobileCartBar cart={cart} onCheckout={handleCheckoutClick} />
@@ -212,5 +299,3 @@ export function App() {
     </VoiceSessionProvider>
   );
 }
-
-export default App;

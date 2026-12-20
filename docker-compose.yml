@@ -1,6 +1,6 @@
 services:
   db:
-    image: pgvector/pgvector:pg16@sha256:0000000000000000000000000000000000000000000000000000000000000001
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
@@ -9,16 +9,16 @@ services:
     volumes: ["pgdata:/var/lib/postgresql/data"]
 
   redis:
-    image: redis:7@sha256:0000000000000000000000000000000000000000000000000000000000000002
+    image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-localdevredis}"]
     ports: ["127.0.0.1:6379:6379"]
 
   kokoro:
-    image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.2.2@sha256:0000000000000000000000000000000000000000000000000000000000000003
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.2.2@sha256:76549cce3c5cc5ed4089619a9cffc3d39a041476ff99c5138cd18b6da832c4d7
     ports: ["127.0.0.1:8880:8880"]
 
   livekit:
-    image: livekit/livekit-server:v1.8.2@sha256:0000000000000000000000000000000000000000000000000000000000000004
+    image: livekit/livekit-server:v1.8.2@sha256:6fd51b5bdafc8c64e57e33ecc374a27ebfa3c54a435768451eb4e536863828d6
     command:
       [
         "--dev",

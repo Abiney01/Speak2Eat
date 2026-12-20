@@ -47,7 +47,6 @@ class AgentSettings:
     swiggy_oauth_client_id: str
     swiggy_mcp_food_url: str
     mock_scenario: str
-    log_tool_results: bool
 
     # OpenAI & Embeddings
     openai_api_key: SecretStr
@@ -64,6 +63,7 @@ class AgentSettings:
     max_session_duration_seconds: int
     session_idle_timeout_seconds: int
     max_turns_per_minute: int
+    max_chat_turns_per_minute: int
     max_history_turns: int
     llm_max_output_tokens: int
     max_session_tokens: int
@@ -114,7 +114,6 @@ class AgentSettings:
             swiggy_oauth_client_id=swiggy_oauth_client_id,
             swiggy_mcp_food_url=swiggy_mcp_food_url,
             mock_scenario=os.getenv("MOCK_SCENARIO", ""),
-            log_tool_results=is_truthy_flag(os.getenv("LOG_TOOL_RESULTS", "false")),
             openai_api_key=SecretStr(os.getenv("OPENAI_API_KEY", "").strip()),
             openai_chat_model=os.getenv("OPENAI_CHAT_MODEL", "").strip(),
             openai_stt_model=os.getenv("OPENAI_STT_MODEL", "gpt-transcribe").strip(),
@@ -122,9 +121,10 @@ class AgentSettings:
             embedding_dimensions=_env_int("EMBEDDING_DIMENSIONS", 512),
             kokoro_base_url=os.getenv("KOKORO_BASE_URL", "http://localhost:8880/v1").strip(),
             kokoro_voice=os.getenv("KOKORO_VOICE", "af_alloy").strip(),
-            max_session_duration_seconds=_env_int("MAX_SESSION_DURATION_SECONDS", 900),
-            session_idle_timeout_seconds=_env_int("SESSION_IDLE_TIMEOUT_SECONDS", 120),
-            max_turns_per_minute=_env_int("MAX_TURNS_PER_MINUTE", 12),
+            max_session_duration_seconds=_env_int("MAX_SESSION_DURATION_SECONDS", 1800),
+            session_idle_timeout_seconds=_env_int("SESSION_IDLE_TIMEOUT_SECONDS", 300),
+            max_turns_per_minute=_env_int("MAX_TURNS_PER_MINUTE", 30),
+            max_chat_turns_per_minute=_env_int("MAX_CHAT_TURNS_PER_MINUTE", 60),
             max_history_turns=_env_int("MAX_HISTORY_TURNS", 12),
             llm_max_output_tokens=_env_int("LLM_MAX_OUTPUT_TOKENS", 300),
             max_session_tokens=_env_int("MAX_SESSION_TOKENS", 16000),
@@ -192,8 +192,6 @@ def validate_agent_startup_settings(cfg: AgentSettings | None = None) -> None:
 
     if current.mock_scenario.strip():
         raise RuntimeError("MOCK_SCENARIO is refused in production.")
-    if current.log_tool_results:
-        raise RuntimeError("LOG_TOOL_RESULTS is refused in production.")
     if current.livekit_api_secret.get_secret_value().strip() in DEFAULT_DEV_LIVEKIT_SECRETS:
         raise RuntimeError(
             "Default LiveKit devkey/secret is forbidden when APP_ENV is not 'development'."

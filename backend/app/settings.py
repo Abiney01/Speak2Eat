@@ -76,32 +76,30 @@ class Settings(BaseSettings):
     )
     # Startup validation only — backend behavior must never read these flags.
     mock_scenario: str = ""
-    log_tool_results: str = "false"
 
     token_encryption_key: str = ""
     token_encryption_keys: list[str] = []
     session_secret: str = ""
     session_secrets: list[str] = []
-    transcript_retention_days: int = 0
     session_ttl_seconds: int = 604800
     argon2_time_cost: int = 3
     argon2_memory_cost: int = 65536
     argon2_parallelism: int = 1
     trusted_proxy: bool = False
-    login_ip_rate_limit: int = 20
+    login_ip_rate_limit: int = 100
     login_ip_rate_window_seconds: int = 300
-    login_email_rate_limit: int = 5
+    login_email_rate_limit: int = 20
     login_email_rate_window_seconds: int = 300
-    register_ip_rate_limit: int = 10
+    register_ip_rate_limit: int = 50
     register_ip_rate_window_seconds: int = 3600
-    max_concurrent_sessions: int = 20
-    max_concurrent_sessions_per_user: int = 2
-    max_session_duration_seconds: int = 900
+    max_concurrent_sessions: int = 100
+    max_concurrent_sessions_per_user: int = 5
+    max_session_duration_seconds: int = 1800
     max_user_daily_tokens: int = 100000
-    livekit_token_ttl_seconds: int = 300
-    livekit_token_rate_limit: int = 20
+    livekit_token_ttl_seconds: int = 900
+    livekit_token_rate_limit: int = 100
     livekit_token_rate_window_seconds: int = 60
-    livekit_ip_rate_limit: int = 40
+    livekit_ip_rate_limit: int = 200
     livekit_ip_rate_window_seconds: int = 60
     cors_origins: list[str] = [
         "http://localhost:5173",
@@ -152,11 +150,6 @@ class Settings(BaseSettings):
     def is_swiggy_live_enabled(self) -> bool:
         """Return True when SWIGGY_LIVE_ENABLED is truthy."""
         return is_truthy_flag(self.swiggy_live_enabled)
-
-    @property
-    def is_log_tool_results(self) -> bool:
-        """Return True when LOG_TOOL_RESULTS is truthy."""
-        return is_truthy_flag(self.log_tool_results)
 
     @field_validator("agent_internal_secret", "livekit_api_secret", mode="before")
     @classmethod
@@ -283,8 +276,6 @@ class Settings(BaseSettings):
 
         if self.mock_scenario.strip():
             raise RuntimeError("MOCK_SCENARIO is refused in production.")
-        if self.is_log_tool_results:
-            raise RuntimeError("LOG_TOOL_RESULTS is refused in production.")
 
         try:
             self._validate_non_dev_secrets()

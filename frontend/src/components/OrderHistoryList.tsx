@@ -1,117 +1,39 @@
-import { useRef, useState } from "react";
-import type { OrderRecord } from "../api";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useCurrentUser } from "../hooks/useAuth";
 import { useOrders } from "../hooks/useOrders";
-import { Badge, Banner, Button, EmptyState, Money, Skeleton } from "./ui";
+import { OrderRow } from "./OrderRow";
+import { Banner, Button, ClockIcon, EmptyState, Icon, Panel, Skeleton } from "./ui";
 
-// Explicit IST timezone so SSR/browser/test locales format consistently.
-const ORDER_TIME_ZONE = "Asia/Kolkata";
-
-const dateTimeFormatter = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  timeZone: ORDER_TIME_ZONE,
-});
-
-function formatOrderDate(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return dateTimeFormatter.format(parsed);
-}
-
-function formatProvider(provider: string): string {
-  const upper = provider.toUpperCase();
-  if (upper === "SWIGGY") return "Swiggy";
-  if (upper === "ZOMATO") return "Zomato";
-  if (!provider) return "Order";
-  return provider.charAt(0).toUpperCase() + provider.slice(1).toLowerCase();
-}
-
-function formatStatusLabel(status: string): string {
-  const upper = status.trim().toUpperCase();
-  if (!upper) return "Unknown";
-  if (upper === "SIMULATED") return "Placed";
-  if (upper === "PLACED") return "Placed";
-  if (upper === "FAILED") return "Failed";
-  const cleaned = status.replace(/_/g, " ").trim().toLowerCase();
-  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-}
+const COMPACT_LIMIT = 3;
 
 function navigateHome() {
   window.history.pushState({}, "", "/");
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
-function OrderRow({ order }: { order: OrderRecord }) {
-  const [expanded, setExpanded] = useState(false);
-  const isSimulated = order.status.trim().toUpperCase() === "SIMULATED";
-  const itemSummary =
-    order.items.length > 0
-      ? order.items.map((item) => `${item.quantity} × ${item.name}`).join(", ")
-      : "No items recorded";
-
-  return (
-    <li className="py-2">
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        className="flex min-h-11 w-full flex-col gap-1.5 rounded-field px-2 py-2 text-left transition-colors duration-150 ease-out hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer"
-      >
-        <div className="flex w-full items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="text-sm text-ink-soft">
-              {formatOrderDate(order.placed_at)}
-            </span>
-            <Badge variant="neutral">{formatProvider(order.provider)}</Badge>
-            {isSimulated && <Badge variant="neutral">Practice</Badge>}
-            {/* Past FAILED or unknown statuses use neutral badges; chilli is reserved for live errors. */}
-            <Badge variant="neutral">{formatStatusLabel(order.status)}</Badge>
-          </div>
-          <Money
-            paise={order.total_paise}
-            className="shrink-0 text-base font-semibold text-ink"
-          />
-        </div>
-        <div className="flex w-full items-baseline justify-between gap-3">
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-            {order.restaurant_name}
-          </span>
-        </div>
-        <div className="w-full truncate text-sm text-ink-soft">
-          {itemSummary}
-        </div>
-      </button>
-
-      {expanded && order.items.length > 0 && (
-        <ul className="mt-1 space-y-1 pl-2 pr-2 pb-2 text-sm text-ink-soft">
-          {order.items.map((item) => (
-            <li key={item.id} className="flex items-baseline justify-between gap-3">
-              <span>
-                {item.quantity} × {item.name}
-              </span>
-              <Money paise={item.price_paise * item.quantity} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
-
 interface OrderHistoryListProps {
+  compact?: boolean;
+  hideHeader?: boolean;
+  onViewAll?: () => void;
   className?: string;
   onNavigateHome?: () => void;
   showHeading?: boolean;
+  highlightNewest?: boolean;
+  previousTopOrderId?: number | null;
+  wasEmptyBefore?: boolean;
+  onClearHighlight?: () => void;
 }
 
 export function OrderHistoryList({
+  compact = false,
+  hideHeader = false,
+  onViewAll,
   className,
   onNavigateHome,
-  showHeading = true,
+  highlightNewest = false,
+  previousTopOrderId = null,
+  wasEmptyBefore = false,
+  onClearHighlight,
 }: OrderHistoryListProps) {
   const { data: user, isLoading: isUserLoading } = useCurrentUser();
   const {
@@ -125,28 +47,94 @@ export function OrderHistoryList({
   } = useOrders(user?.user_id ?? null, !isUserLoading);
   const isLoading = isUserLoading || isOrdersLoading;
   const loadMoreRef = useRef<HTMLButtonElement>(null);
+  const refetchedOnceRef = useRef(false);
+  const [highlightDismissed, setHighlightDismissed] = useState(false);
 
-  const orders = data?.pages.flatMap((page) => page.items) ?? [];
+  const allOrders = data?.pages.flatMap((page) => page.items) ?? [];
+  const orders = compact ? allOrders.slice(0, COMPACT_LIMIT) : allOrders;
+  const canHighlightFirst =
+    !compact &&
+    highlightNewest &&
+    !highlightDismissed &&
+    orders.length > 0 &&
+    (previousTopOrderId !== null
+      ? orders[0].id !== previousTopOrderId
+      : wasEmptyBefore);
+
+  useEffect(() => {
+    if (!highlightNewest || compact || isLoading || isError || refetchedOnceRef.current) {
+      return;
+    }
+    const shouldRefetch =
+      previousTopOrderId !== null
+        ? orders.length === 0 || orders[0].id === previousTopOrderId
+        : wasEmptyBefore && orders.length === 0;
+    if (!shouldRefetch) return;
+    const timerId = window.setTimeout(() => {
+      refetchedOnceRef.current = true;
+      void refetch();
+    }, 500);
+    return () => window.clearTimeout(timerId);
+  }, [
+    compact,
+    highlightNewest,
+    isError,
+    isLoading,
+    orders,
+    previousTopOrderId,
+    refetch,
+    wasEmptyBefore,
+  ]);
+
+  const handleViewAllClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!onViewAll) return;
+    event.preventDefault();
+    onViewAll();
+  };
 
   const handleLoadMore = async () => {
     await fetchNextPage();
     loadMoreRef.current?.focus();
   };
 
-  return (
-    <section
-      aria-label="Order history"
-      className={["flex flex-col gap-3", className].filter(Boolean).join(" ")}
-    >
-      {showHeading && (
-        <h2 className="text-lg font-semibold text-ink">Order history</h2>
+  const content = (
+    <>
+      {!hideHeader && (
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            {compact && (
+              <Icon size="md" className="text-ink-soft">
+                <ClockIcon />
+              </Icon>
+            )}
+            <h2
+              className={
+                compact
+                  ? "text-xl font-semibold text-ink"
+                  : "text-lg font-semibold text-ink"
+              }
+            >
+              {compact ? "Recent orders" : "Order history"}
+            </h2>
+          </div>
+
+          {compact && (
+            <a
+              href="/history"
+              onClick={handleViewAllClick}
+              className="inline-flex min-h-11 items-center rounded-field px-2 text-sm font-medium text-ink-soft transition-colors motion-reduce:transition-none hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            >
+              View all
+            </a>
+          )}
+        </div>
       )}
 
       {isLoading && (
         <div className="space-y-3" aria-busy="true">
           <Skeleton label="Loading orders" className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-12 w-full" />
+          {!compact && <Skeleton className="h-12 w-full" />}
         </div>
       )}
 
@@ -172,14 +160,16 @@ export function OrderHistoryList({
         <EmptyState
           title="No orders yet. Your first one will show up here."
           action={
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => (onNavigateHome ? onNavigateHome() : navigateHome())}
-              className="min-h-11"
-            >
-              Back to home
-            </Button>
+            compact ? undefined : (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => (onNavigateHome ? onNavigateHome() : navigateHome())}
+                className="min-h-11"
+              >
+                Back to home
+              </Button>
+            )
           }
         />
       )}
@@ -192,11 +182,19 @@ export function OrderHistoryList({
               : `Showing ${orders.length} ${orders.length === 1 ? "order" : "orders"}.`}
           </p>
           <ul className="divide-y divide-line">
-            {orders.map((order) => (
-              <OrderRow key={order.id} order={order} />
+            {orders.map((order, idx) => (
+              <OrderRow
+                key={order.id}
+                order={order}
+                highlighted={canHighlightFirst && idx === 0}
+                onInteract={() => {
+                  setHighlightDismissed(true);
+                  onClearHighlight?.();
+                }}
+              />
             ))}
           </ul>
-          {hasNextPage && (
+          {!compact && hasNextPage && (
             <Button
               ref={loadMoreRef}
               variant="secondary"
@@ -210,6 +208,26 @@ export function OrderHistoryList({
           )}
         </>
       )}
+    </>
+  );
+
+  if (compact) {
+    return (
+      <Panel
+        aria-label="Recent orders"
+        className={["flex flex-col gap-3", className].filter(Boolean).join(" ")}
+      >
+        {content}
+      </Panel>
+    );
+  }
+
+  return (
+    <section
+      aria-label="Order history"
+      className={["flex flex-col gap-3", className].filter(Boolean).join(" ")}
+    >
+      {content}
     </section>
   );
 }

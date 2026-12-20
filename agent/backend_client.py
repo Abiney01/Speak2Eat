@@ -194,6 +194,7 @@ async def _persist_placed_order(
     ordering_mode: str,
     idempotency_key: str,
     gate_result: Any,
+    placed_cart_snapshot: dict[str, Any] | None = None,
     mood_tag: str | None = None,
     http_client: httpx.AsyncClient | None = None,
     out_order_id: list[int] | None = None,
@@ -204,7 +205,8 @@ async def _persist_placed_order(
     numeric_user_id = parse_numeric_user_id(user_id)
     if numeric_user_id is None:
         return False
-
+    if placed_cart_snapshot is not None and getattr(gate_result, "placed_cart", None) is None:
+        gate_result.placed_cart = placed_cart_snapshot
     limits_cfg = AgentLimitsConfig.from_env()
     secret = limits_cfg.agent_secret.get_secret_value()
     if not secret:

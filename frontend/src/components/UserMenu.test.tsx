@@ -4,23 +4,38 @@ import { describe, expect, it, vi } from "vitest";
 import { UserMenu } from "./UserMenu";
 
 describe("UserMenu", () => {
-  it("shows email, Switch operator, Sign out, Delete my data and supports keyboard nav + Escape", async () => {
+  it("shows initials avatar trigger, display name, food app row, and supports keyboard nav + Escape", async () => {
     const user = userEvent.setup();
     render(
       <UserMenu
-        displayName="Asha"
+        displayName="Bala Iyer"
         email="asha@example.com"
+        operatorLabel="Swiggy"
+        isPracticeMode
         onSwitchOperator={vi.fn()}
         onLogout={vi.fn()}
         onDeleteAccount={vi.fn()}
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: "Asha" });
+    const trigger = screen.getByRole("button", {
+      name: "Account menu for Bala Iyer",
+    });
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    const avatar = within(trigger).getByText("BI");
+    expect(avatar).toBeInTheDocument();
+    expect(avatar).toHaveClass("h-12", "w-12", "bg-tint");
+    expect(within(trigger).queryByText("Bala Iyer")).not.toBeInTheDocument();
     await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
 
     const menu = screen.getByRole("menu");
+    expect(within(menu).getByText("Bala Iyer")).toBeInTheDocument();
     expect(within(menu).getByText("asha@example.com")).toBeInTheDocument();
+    expect(
+      within(menu).getByText("Food app: Swiggy (practice)"),
+    ).toBeInTheDocument();
     const switchItem = within(menu).getByRole("menuitem", {
       name: "Switch operator",
     });
@@ -58,7 +73,9 @@ describe("UserMenu", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Asha" }));
+    await user.click(
+      screen.getByRole("button", { name: "Account menu for Asha" }),
+    );
     await user.click(screen.getByRole("menuitem", { name: "Delete my data" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Delete my data" });
