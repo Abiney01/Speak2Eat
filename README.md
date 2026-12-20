@@ -194,6 +194,9 @@ All `/api/me/*`, `/api/operators/*`, and `/api/orders` routes require an authent
 | `GET /api/internal/users/{user_id}/taste-profile` | Agent-internal (`X-Agent-Secret`) compact taste profile + favorites fetch |
 | `PUT /api/internal/users/{user_id}/taste-profile` | Agent-internal (`X-Agent-Secret`) post-order preference update |
 | `POST /api/internal/favorites/from-order` | Agent-internal (`X-Agent-Secret`) derive favorite dishes/restaurants from a verified order |
+| `GET /api/internal/usual/{user_id}` | Agent-internal (`X-Agent-Secret`) compute usual order from last 10 non-`FAILED` orders (`repeated` / `restaurant_only` / `none`, no prices) |
+| `GET /api/internal/past-orders/{user_id}` | Agent-internal (`X-Agent-Secret`) list recent non-`FAILED` orders for the agent (no prices) |
+| `GET /api/internal/pairings/{user_id}` | Agent-internal (`X-Agent-Secret`) per-user co-occurring items (`count >= 2`) for a target `item_id` |
 
 ### LiveKit data topics
 
@@ -231,6 +234,8 @@ HNSW index for cosine similarity search on `dish_embeddings`:
 CREATE INDEX IF NOT EXISTS ix_dish_embeddings_embedding_hnsw
   ON dish_embeddings USING hnsw (embedding vector_cosine_ops);
 ```
+
+> **Note:** The `user_mood_dish_stats` PostgreSQL view (queried by `PrismaFavoriteRepository.list_mood_dish_stats`) is defined outside Prisma in [scripts/db_constraints.sql](scripts/db_constraints.sql) (`CREATE OR REPLACE VIEW user_mood_dish_stats AS ...`) and applied by `scripts/init.sh` / `scripts/init.ps1`.
 
 ---
 
@@ -506,7 +511,8 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
 
 - **Untrusted-data wrapper (`agent/untrusted.py`, `agent/prompts.py`):** Every third-party string (menu items, restaurant descriptions, tool results, tool descriptions, errors) passes through `sanitize_untrusted_text` / `wrap_untrusted_text`: NFKC normalization, stripping control/zero-width/bidi characters, collapsing whitespace, per-field length caps, homoglyph-aware injection detection (logging `field`, `reason`, and `length` only—never the full text), and `<untrusted_data>` delimiting. `build_prompt` keeps the stable `SYSTEM_PROMPT` first and dynamic data last.
 - **Structured memory (`agent/memory.py`):** `StructuredMemory` and `parse_post_order_memory` enforce typed fields (`cuisines`, `spice_level`, `diet`, `budget_band`, `dislikes`, `usual_pairings`) with allowlists/bounded patterns, count/length limits, and `extra="forbid"`. No raw free-text summary enters the prompt.
-- **Tool argument validation (`agent/tools/__init__.py`):** `ALLOWED_MODEL_TOOLS` explicitly excludes `place_order`; `ToolDispatcher` enforces `extra="forbid"` schemas, normalizes `null` quantity to `1`, rejects negatives/non-integers, caps quantity per item (`10`), distinct items per cart (`15`), and tool calls per turn (`5`), wraps all tool outputs, and limits `request_checkout` to returning the deterministic summary.
+- **Tool argument validation (`agent/tools/__init__.py`):** `ALLOWED_MODEL_TOOLS` explicitly excludes `place_order` (and deprecated `save_preferences` has been removed); it allows `search_restaurants`, `get_menu`, `add_to_cart`, `remove_from_cart`, `set_cart_item_quantity`, `get_cart`, `request_checkout`, `get_recommendations`, `get_usual_order`, `get_past_orders`, `get_pairings`, `save_favorite`, and `set_preference`. `ToolDispatcher` enforces `extra="forbid"` schemas, normalizes `null` quantity to `1`, rejects negatives/non-integers, caps quantity per item (`10`), distinct items per cart (`15`), and tool calls per turn (`5`), guards `add_to_cart` against diet/allergy/dislike conflicts (treating missing/inferred diet tags as unverified), wraps all tool outputs, and limits `request_checkout` to returning the deterministic summary.
+- **Usual order & live-menu blending (`agent/menu_match.py`, `agent/recommender.py`):** `"My usual"` selects the most frequent identical item set among the last 10 non-`FAILED` orders (ties break to most recent; `SIMULATED` included), falling back to the most frequent restaurant + top 2 items (`restaurant_only`) or `none`. `get_usual_order` fetches a fresh live menu and matches stored items via exact ID → normalized fuzzy name (`Did you mean X?`) → `unavailable`, never adding to the cart automatically and never speaking stored prices. `get_recommendations` blends history candidates with live menus from favorite restaurants, recent orders, and current searches using recency-decayed frequency + cuisine/spice/budget/mood match + per-user pairing bonus, returning up to 2 picks (one familiar and one new when both exist), with missing allergen tags marked `allergen_status=unknown` (never safe).
 - **Reply check (`agent/guard.py`):** `verify_spoken_reply` replaces any spoken reply that states a mismatched total, claims an item not in the fetched cart, or echoes flagged untrusted text verbatim with `render_cart_summary(cart)`.
 - **Deployment checklist:** Always set `APP_ENV=production` explicitly in production compose/deploy files (an unset `APP_ENV` defaults to `development`) and run `scripts/check-env --profile production` before starting services.
 - **Still open:**

@@ -240,6 +240,8 @@ class ChatSessionController:
         try:
             if hasattr(self._agent, "reset_turn"):
                 self._agent.reset_turn()
+            if hasattr(self._agent, "apply_transcript_safety_filters"):
+                self._agent.apply_transcript_safety_filters(cleaned)
             handle = self._session.generate_reply(
                 user_input=cleaned,
                 input_modality="text",

@@ -2,10 +2,82 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol, TypedDict
 
 from env import OrderingMode
 from tools.mock_provider import Cart, MockFoodProvider, OrderResult
+
+DishDiet = Literal["veg", "non_veg", "egg", "vegan"]
+DishSpice = Literal["mild", "medium", "hot"]
+
+_ALLOWED_DISH_DIETS = frozenset({"veg", "non_veg", "egg", "vegan"})
+_ALLOWED_DISH_SPICES = frozenset({"mild", "medium", "hot"})
+
+
+class DishDict(TypedDict, total=False):
+    """Canonical FoodProvider dish shape with optional structured tag fields."""
+
+    id: str
+    restaurant_id: str
+    name: str
+    price_paise: int
+    veg: bool
+    available: bool
+    description: str
+    diet: DishDiet | None
+    cuisine: str | None
+    spice: DishSpice | None
+    allergens: list[str]
+    is_featured: bool
+    inferred: bool
+
+
+def normalize_dish_tags(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalize provider dish tags in one adapter function.
+
+    - Preserves explicit structured tags (`diet`, `cuisine`, `spice`, `allergens`, `is_featured`)
+      with `inferred=False` when present.
+    - When `diet` is missing but boolean `veg` is provided, infers `diet` and marks `inferred=True`.
+    - Missing `allergens` stays omitted/`None` (never defaults to `[]`, which would falsely imply safe).
+    """
+    out = dict(raw)
+    inferred = bool(raw.get("inferred", False))
+
+    raw_diet = raw.get("diet")
+    if isinstance(raw_diet, str) and raw_diet.strip().lower() in _ALLOWED_DISH_DIETS:
+        out["diet"] = raw_diet.strip().lower()
+    elif raw_diet is None and isinstance(raw.get("veg"), bool):
+        out["diet"] = "veg" if raw["veg"] else "non_veg"
+        inferred = True
+    else:
+        out["diet"] = None
+
+    raw_cuisine = raw.get("cuisine")
+    if isinstance(raw_cuisine, str) and raw_cuisine.strip():
+        out["cuisine"] = raw_cuisine.strip().lower()
+    else:
+        out["cuisine"] = None
+
+    raw_spice = raw.get("spice")
+    if isinstance(raw_spice, str) and raw_spice.strip().lower() in _ALLOWED_DISH_SPICES:
+        out["spice"] = raw_spice.strip().lower()
+    else:
+        out["spice"] = None
+
+    raw_allergens = raw.get("allergens")
+    if isinstance(raw_allergens, list):
+        out["allergens"] = [
+            str(a).strip().lower()
+            for a in raw_allergens
+            if isinstance(a, str) and a.strip()
+        ]
+    else:
+        # Missing allergen data is "unknown", never an empty safe list
+        out.pop("allergens", None)
+
+    out["is_featured"] = bool(raw.get("is_featured", False))
+    out["inferred"] = inferred
+    return out
 
 
 class OrderingDisabledError(RuntimeError):

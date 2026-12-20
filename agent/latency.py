@@ -35,6 +35,9 @@ TOOL_TO_POOL: dict[str, str] = {
     "request_checkout": "checkout_summary",
     "recommend_dishes": "recommendation",
     "get_recommendations": "recommendation",
+    "get_usual_order": "menu_lookup",
+    "get_past_orders": "menu_lookup",
+    "get_pairings": "recommendation",
 }
 
 FILLER_POOLS: dict[str, dict[str, tuple[str, ...]]] = {

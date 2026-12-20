@@ -150,6 +150,9 @@ async def entrypoint(ctx: JobContext) -> None:
     def _on_user_input(event: object) -> None:
         if getattr(event, "is_final", False) and not limits.ended:
             agent.reset_turn()
+            transcript = getattr(event, "transcript", None)
+            if isinstance(transcript, str) and transcript.strip():
+                agent.apply_transcript_safety_filters(transcript)
             closing = limits.record_turn()
             if closing is not None:
                 asyncio.create_task(_end_with_line(closing))

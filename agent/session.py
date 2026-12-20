@@ -24,7 +24,12 @@ from livekit.agents import (
 from livekit.plugins import openai, silero
 from pydantic import ValidationError
 
-from backend_client import parse_numeric_user_id
+from backend_client import (
+    fetch_item_pairings,
+    fetch_past_orders,
+    fetch_usual_order,
+    parse_numeric_user_id,
+)
 from gate import (
     CheckoutState,
     ConfirmToken,
@@ -33,8 +38,9 @@ from gate import (
 )
 from guard import verify_spoken_reply
 from limits import AgentLimitsConfig
-from memory import StructuredMemory
+from memory import StructuredMemory  # noqa: F401
 from recommender import TasteProfile
+from safety_phrases import DetectedSafetyPrefs, apply_detected_safety_prefs
 from settings import get_agent_settings
 from tools import FoodProvider, MockFoodProvider, ToolDispatcher
 
@@ -92,6 +98,9 @@ class Speak2EatAgent(Agent):
             taste_profile=taste_profile,
             on_save_preference=self._persist_single_preference,
             on_mood_selected=_handle_mood,
+            on_get_usual=self._fetch_usual,
+            on_get_past_orders=self._fetch_past_orders,
+            on_get_pairings=self._fetch_pairings,
         )
         self._on_cart_changed = on_cart_changed
         self._on_checkout_requested = on_checkout_requested
@@ -232,12 +241,61 @@ class Speak2EatAgent(Agent):
         )
 
     @function_tool
-    async def get_recommendations(self, mood: str | None = None) -> str:
-        """Recommend up to two dishes from the menu using saved preferences, history, and optional mood.
+    async def get_recommendations(
+        self,
+        mood: str | None = None,
+        restaurant_id: str | None = None,
+    ) -> str:
+        """Recommend up to two dishes (one familiar, one new when available) using history, preferences, and optional mood.
 
         For mood, map what the user says to one of: comfort, light, spicy_craving, celebrate, quick, healthy.
         """
-        return await self._call_tool("get_recommendations", {"mood": mood})
+        return await self._call_tool(
+            "get_recommendations",
+            {"mood": mood, "restaurant_id": restaurant_id},
+        )
+
+    @function_tool
+    async def get_usual_order(self, restaurant_name: str | None = None) -> str:
+        """Fetch the user's usual order and check live menu prices and availability. Never adds to the cart."""
+        return await self._call_tool(
+            "get_usual_order",
+            {"restaurant_name": restaurant_name},
+        )
+
+    @function_tool
+    async def get_past_orders(self, restaurant_name: str | None = None) -> str:
+        """Fetch up to 5 recent past orders, optionally scoped to a restaurant name."""
+        return await self._call_tool(
+            "get_past_orders",
+            {"restaurant_name": restaurant_name},
+        )
+
+    @function_tool
+    async def get_pairings(self, item_id: str) -> str:
+        """Fetch items that frequently co-occur with item_id in the user's own past orders."""
+        return await self._call_tool("get_pairings", {"item_id": item_id})
+
+    async def _fetch_usual(self, restaurant_name: str | None) -> dict[str, Any] | None:
+        return await fetch_usual_order(
+            self._checkout_state.user_id,
+            restaurant_name=restaurant_name,
+        )
+
+    async def _fetch_past_orders(self, restaurant_id: str | None) -> list[dict[str, Any]] | None:
+        return await fetch_past_orders(
+            self._checkout_state.user_id,
+            restaurant_id=restaurant_id,
+        )
+
+    async def _fetch_pairings(
+        self, item_id: str, restaurant_id: str | None
+    ) -> list[dict[str, Any]] | None:
+        return await fetch_item_pairings(
+            self._checkout_state.user_id,
+            item_id=item_id,
+            restaurant_id=restaurant_id,
+        )
 
     @function_tool
     async def save_favorite(self, kind: str, id: str) -> str:
@@ -247,21 +305,36 @@ class Speak2EatAgent(Agent):
         """
         return await self._call_tool("save_favorite", {"kind": kind, "id": id})
 
+    def apply_transcript_safety_filters(self, transcript: str) -> DetectedSafetyPrefs:
+        """Apply detected allergy/dislike phrases to the session filter immediately (not persisted)."""
+        updated, detected = apply_detected_safety_prefs(
+            self._dispatcher.taste_profile, transcript
+        )
+        if detected.allergies or detected.dislikes:
+            self._dispatcher.set_taste_profile(updated)
+            if self._fetched_cart.get("items"):
+                self._checkout_state.last_heard_summary_hash = None
+                self._checkout_state.active_token = None
+                self._checkout_state.awaiting_confirm = False
+        return detected
+
     @function_tool
     async def set_preference(
         self,
         field: str,
         value: str,
+        action: str = "add",
         confirmed: bool = False,
     ) -> str:
-        """Update one user preference field after reading it back and getting user confirmation.
+        """Add, remove, or set one user preference field after reading it back and getting user confirmation.
 
-        field must be one of: diet, spice_level, allergies, cuisines, budget_max_inr, dislikes.
+        field must be one of: diet, spice_level, allergies, cuisines, budget_min_paise, budget_max_paise, dislikes.
+        action must be 'add' (default) or 'remove' for list fields (allergies, cuisines, dislikes).
         Call with confirmed=False first to get the read-back prompt, then confirmed=True after the user agrees.
         """
         return await self._call_tool(
             "set_preference",
-            {"field": field, "value": value, "confirmed": confirmed},
+            {"field": field, "value": value, "action": action, "confirmed": confirmed},
         )
 
     async def _persist_single_preference(self, field: str, value: str) -> bool:
@@ -274,6 +347,10 @@ class Speak2EatAgent(Agent):
             payload = {field: value}
         elif field in {"allergies", "cuisines", "dislikes"}:
             payload = {field: [p.strip() for p in value.split(",") if p.strip()]}
+        elif field == "budget_min_paise":
+            payload = {"budget_min_paise": int(value)}
+        elif field == "budget_max_paise":
+            payload = {"budget_max_paise": int(value)}
         elif field == "budget_max_inr":
             payload = {"budget_max_paise": int(value) * 100}
         else:
@@ -294,61 +371,6 @@ class Speak2EatAgent(Agent):
         except Exception as exc:  # noqa: BLE001
             logger.warning("Preference save request failed: %s", type(exc).__name__)
             return False
-
-    @function_tool
-    async def save_preferences(
-        self,
-        cuisines: list[str] | None = None,
-        spice_level: str | None = None,
-        diet: str | None = None,
-        budget: int | None = None,
-        dislikes: list[str] | None = None,
-    ) -> str:
-        """Save the user's food likes, dislikes, cuisines, spice level, diet, or budget."""
-        numeric_user_id = parse_numeric_user_id(self._checkout_state.user_id)
-        if numeric_user_id is None:
-            return "Preferences noted for this session."
-        try:
-            validated = StructuredMemory.model_validate(
-                {
-                    "cuisines": [c.lower().strip() for c in cuisines] if cuisines is not None else [],
-                    "spice_level": spice_level.lower().strip() if isinstance(spice_level, str) else None,
-                    "diet": diet.lower().strip() if isinstance(diet, str) else None,
-                    "dislikes": [d.lower().strip() for d in dislikes] if dislikes is not None else [],
-                }
-            )
-        except Exception as exc:  # noqa: BLE001
-            return f"Could not validate preferences: {exc}"
-
-        payload: dict[str, Any] = {}
-        if cuisines is not None:
-            payload["cuisines"] = validated.cuisines
-        if spice_level is not None:
-            payload["spice_level"] = validated.spice_level
-        if diet is not None:
-            payload["diet"] = validated.diet
-        if budget is not None:
-            payload["budget"] = max(0, int(budget))
-        if dislikes is not None:
-            payload["dislikes"] = validated.dislikes
-        if not payload:
-            return "No preference changes to save."
-
-        limits_cfg = AgentLimitsConfig.from_env()
-        try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.put(
-                    f"{limits_cfg.backend_url}/api/internal/preferences/{numeric_user_id}",
-                    json=payload,
-                    headers={"X-Agent-Secret": limits_cfg.agent_secret.get_secret_value()},
-                )
-                if resp.status_code >= 400:
-                    logger.warning("Failed to save preferences status=%d", resp.status_code)
-                    return "Preferences could not be saved right now."
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Preference save request failed: %s", type(exc).__name__)
-            return "Preferences could not be saved right now."
-        return "Saved your food preferences."
 
     def verify_reply(self, reply_text: str) -> str:
         """Verify reply text against the latest fetched cart."""

@@ -310,9 +310,15 @@ def test_check_env_templates_and_rules(tmp_path: Path) -> None:
     assert results["no_vite_secrets"] is False
 
 
-def test_check_env_and_validate_production_parity(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_check_env_and_validate_production_parity(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Verify check_env.py and validate_production_startup agree over a matrix of env files."""
     import importlib.util as ilu
+
+    monkeypatch.delenv("LIVEKIT_API_KEY", raising=False)
 
     from cryptography.fernet import Fernet
     from pydantic import ValidationError
@@ -443,6 +449,7 @@ def test_check_env_ignores_shell_livekit_secret(tmp_path: Path, monkeypatch: pyt
     spec.loader.exec_module(check_env)
 
     # Shell has a different value than the file; file's AGENT_INTERNAL_SECRET matches file's LIVEKIT_API_SECRET
+    monkeypatch.delenv("LIVEKIT_API_KEY", raising=False)
     monkeypatch.setenv("LIVEKIT_API_SECRET", "shell-secret-different-from-file-012345")
     env_file = tmp_path / ".env.prod"
     env_file.write_text(

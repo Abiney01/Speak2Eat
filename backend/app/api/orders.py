@@ -15,6 +15,11 @@ from app.api.auth import AuthenticatedUser, get_current_user
 from app.api.internal_auth import verify_agent_secret
 from app.db.account_repositories import OrderRecord
 from app.db.repositories.orders import InvalidOrderUserError
+from app.services.history import (
+    get_item_pairings,
+    get_past_orders,
+    get_usual_order,
+)
 from app.services.orders import (
     IdempotencyConflictError,
     IdempotencyRetryExhaustedError,
@@ -304,3 +309,123 @@ async def create_order_internal(
     )
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return _serialize_order(order)
+
+
+class UsualItemResponse(BaseModel):
+    """Line item in a usual order or past order summary (no prices)."""
+
+    itemId: str
+    name: str
+    quantity: int
+
+
+class UsualOrderResponse(BaseModel):
+    """Computed usual order response for the voice agent (no prices)."""
+
+    provider: str | None = None
+    restaurantId: str | None = None
+    restaurantName: str | None = None
+    items: list[UsualItemResponse]
+    timesOrdered: int
+    lastOrderedAt: datetime | None = None
+    confidence: Literal["repeated", "restaurant_only", "none"]
+
+
+class PastOrderSummaryResponse(BaseModel):
+    """Compact past order summary for the voice agent (no prices)."""
+
+    orderId: int
+    provider: str
+    status: str
+    restaurantId: str
+    restaurantName: str
+    placedAt: datetime
+    items: list[UsualItemResponse]
+
+
+class PairingItemResponse(BaseModel):
+    """Item that co-occurs with a target item in the user's own orders."""
+
+    itemId: str
+    name: str
+    restaurantId: str
+    restaurantName: str
+    coOccurrenceCount: int
+
+
+@internal_router.get("/usual/{user_id}", response_model=UsualOrderResponse)
+async def get_usual_order_internal(
+    _: Annotated[None, Depends(verify_agent_secret)],
+    user_id: int = Path(ge=1, le=MAX_PG_INT),
+    restaurant_id: str | None = Query(default=None, max_length=128),
+    restaurant_name: str | None = Query(default=None, max_length=MAX_RESTAURANT_NAME_LENGTH),
+) -> UsualOrderResponse:
+    """Return a user's usual order computed from their last 10 non-FAILED orders."""
+    result = await get_usual_order(
+        user_id,
+        restaurant_id=restaurant_id,
+        restaurant_name=restaurant_name,
+    )
+    return UsualOrderResponse(
+        provider=result.provider,
+        restaurantId=result.restaurant_id,
+        restaurantName=result.restaurant_name,
+        items=[
+            UsualItemResponse(itemId=i.item_id, name=i.name, quantity=i.quantity)
+            for i in result.items
+        ],
+        timesOrdered=result.times_ordered,
+        lastOrderedAt=result.last_ordered_at,
+        confidence=result.confidence,
+    )
+
+
+@internal_router.get("/past-orders/{user_id}", response_model=list[PastOrderSummaryResponse])
+async def get_past_orders_internal(
+    _: Annotated[None, Depends(verify_agent_secret)],
+    user_id: int = Path(ge=1, le=MAX_PG_INT),
+    limit: int = Query(default=5, ge=1, le=20),
+    restaurant_id: str | None = Query(default=None, max_length=128),
+) -> list[PastOrderSummaryResponse]:
+    """Return recent non-FAILED orders for a user (no prices)."""
+    results = await get_past_orders(user_id, limit=limit, restaurant_id=restaurant_id)
+    return [
+        PastOrderSummaryResponse(
+            orderId=o.order_id,
+            provider=o.provider,
+            status=o.status,
+            restaurantId=o.restaurant_id,
+            restaurantName=o.restaurant_name,
+            placedAt=o.placed_at,
+            items=[
+                UsualItemResponse(itemId=i.item_id, name=i.name, quantity=i.quantity)
+                for i in o.items
+            ],
+        )
+        for o in results
+    ]
+
+
+@internal_router.get("/pairings/{user_id}", response_model=list[PairingItemResponse])
+async def get_pairings_internal(
+    _: Annotated[None, Depends(verify_agent_secret)],
+    user_id: int = Path(ge=1, le=MAX_PG_INT),
+    item_id: str = Query(min_length=1, max_length=128),
+    restaurant_id: str | None = Query(default=None, max_length=128),
+) -> list[PairingItemResponse]:
+    """Return items that co-occur with item_id in the user's own orders (count >= 2)."""
+    results = await get_item_pairings(
+        user_id,
+        item_id=item_id,
+        restaurant_id=restaurant_id,
+    )
+    return [
+        PairingItemResponse(
+            itemId=p.item_id,
+            name=p.name,
+            restaurantId=p.restaurant_id,
+            restaurantName=p.restaurant_name,
+            coOccurrenceCount=p.co_occurrence_count,
+        )
+        for p in results
+    ]

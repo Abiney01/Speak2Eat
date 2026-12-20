@@ -548,3 +548,116 @@ async def _load_user_preferences_context(
         return None
     formatted = format_memory_for_prompt(mem)
     return formatted or None
+
+
+HISTORY_UNAVAILABLE_MESSAGE = "I can't check your history right now."
+
+
+async def fetch_usual_order(
+    user_id: str,
+    *,
+    restaurant_id: str | None = None,
+    restaurant_name: str | None = None,
+    limits_config: AgentLimitsConfig | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any] | None:
+    """Fetch GET /api/internal/usual/{user_id}; returns None on failure (fail-soft)."""
+    numeric_user_id = parse_numeric_user_id(user_id)
+    if numeric_user_id is None:
+        return None
+    cfg = limits_config or AgentLimitsConfig.from_env()
+    secret = cfg.agent_secret.get_secret_value()
+    if not secret:
+        return None
+    params: dict[str, str] = {}
+    if restaurant_id and restaurant_id.strip():
+        params["restaurant_id"] = restaurant_id.strip()
+    if restaurant_name and restaurant_name.strip():
+        params["restaurant_name"] = restaurant_name.strip()
+    try:
+        client = http_client or get_shared_http_client()
+        resp = await client.get(
+            f"{cfg.backend_url}/api/internal/usual/{numeric_user_id}",
+            params=params or None,
+            headers={"X-Agent-Secret": secret},
+        )
+        if resp.status_code != 200:
+            logger.warning("Usual order fetch failed status=%d", resp.status_code)
+            return None
+        data = resp.json()
+        return data if isinstance(data, dict) else None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Usual order fetch failed: %s", type(exc).__name__)
+        return None
+
+
+async def fetch_past_orders(
+    user_id: str,
+    *,
+    limit: int = 5,
+    restaurant_id: str | None = None,
+    limits_config: AgentLimitsConfig | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]] | None:
+    """Fetch GET /api/internal/past-orders/{user_id}; returns None on failure (fail-soft)."""
+    numeric_user_id = parse_numeric_user_id(user_id)
+    if numeric_user_id is None:
+        return None
+    cfg = limits_config or AgentLimitsConfig.from_env()
+    secret = cfg.agent_secret.get_secret_value()
+    if not secret:
+        return None
+    params: dict[str, str | int] = {"limit": max(1, min(limit, 20))}
+    if restaurant_id and restaurant_id.strip():
+        params["restaurant_id"] = restaurant_id.strip()
+    try:
+        client = http_client or get_shared_http_client()
+        resp = await client.get(
+            f"{cfg.backend_url}/api/internal/past-orders/{numeric_user_id}",
+            params=params,
+            headers={"X-Agent-Secret": secret},
+        )
+        if resp.status_code != 200:
+            logger.warning("Past orders fetch failed status=%d", resp.status_code)
+            return None
+        data = resp.json()
+        return data if isinstance(data, list) else None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Past orders fetch failed: %s", type(exc).__name__)
+        return None
+
+
+async def fetch_item_pairings(
+    user_id: str,
+    *,
+    item_id: str,
+    restaurant_id: str | None = None,
+    limits_config: AgentLimitsConfig | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]] | None:
+    """Fetch GET /api/internal/pairings/{user_id}; returns None on failure (fail-soft)."""
+    numeric_user_id = parse_numeric_user_id(user_id)
+    if numeric_user_id is None or not item_id.strip():
+        return None
+    cfg = limits_config or AgentLimitsConfig.from_env()
+    secret = cfg.agent_secret.get_secret_value()
+    if not secret:
+        return None
+    params: dict[str, str] = {"item_id": item_id.strip()}
+    if restaurant_id and restaurant_id.strip():
+        params["restaurant_id"] = restaurant_id.strip()
+    try:
+        client = http_client or get_shared_http_client()
+        resp = await client.get(
+            f"{cfg.backend_url}/api/internal/pairings/{numeric_user_id}",
+            params=params,
+            headers={"X-Agent-Secret": secret},
+        )
+        if resp.status_code != 200:
+            logger.warning("Pairings fetch failed status=%d", resp.status_code)
+            return None
+        data = resp.json()
+        return data if isinstance(data, list) else None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Pairings fetch failed: %s", type(exc).__name__)
+        return None

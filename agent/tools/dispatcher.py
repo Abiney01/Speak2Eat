@@ -11,10 +11,12 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from gate import CheckoutState, render_cart_summary
+from menu_match import match_menu_item
 from recommender import (
     FavoriteDishRef,
     FavoriteRestaurantRef,
     TasteProfile,
+    check_safety_conflict,
     recommend_dishes,
 )
 from settings import get_agent_settings
@@ -28,7 +30,10 @@ from tools.schemas import (
     CartItemRemoveArgs,
     CartItemSetArgs,
     GetMenuArgs,
+    GetPairingsArgs,
+    GetPastOrdersArgs,
     GetRecommendationsArgs,
+    GetUsualOrderArgs,
     SaveFavoriteArgs,
     SearchRestaurantsArgs,
     SetPreferenceArgs,
@@ -153,6 +158,9 @@ class ToolDispatcher:
         on_save_favorite: Callable[[str, dict[str, Any]], Awaitable[bool]] | None = None,
         on_save_preference: Callable[[str, str], Awaitable[bool]] | None = None,
         on_mood_selected: Callable[[str], None] | None = None,
+        on_get_usual: Callable[[str | None], Awaitable[dict[str, Any] | None]] | None = None,
+        on_get_past_orders: Callable[[str | None], Awaitable[list[dict[str, Any]] | None]] | None = None,
+        on_get_pairings: Callable[[str, str | None], Awaitable[list[dict[str, Any]] | None]] | None = None,
     ) -> None:
         self._provider = provider
         self._checkout_state = checkout_state
@@ -160,6 +168,9 @@ class ToolDispatcher:
         self._on_save_favorite = on_save_favorite
         self._on_save_preference = on_save_preference
         self._on_mood_selected = on_mood_selected
+        self._on_get_usual = on_get_usual
+        self._on_get_past_orders = on_get_past_orders
+        self._on_get_pairings = on_get_pairings
         self._calls_this_turn = 0
         self._all_restaurants: list[dict[str, Any]] | None = None
         self._last_searched_restaurants: list[dict[str, Any]] = []
@@ -341,6 +352,18 @@ class ToolDispatcher:
             resolved_id, err = await self.resolve_item(args.item_id)
             if err is not None or resolved_id is None:
                 return err or "Tool error: unknown item."
+            menu_item = next(
+                (i for i in self._current_menu_items if str(i.get("id") or "") == resolved_id),
+                None,
+            )
+            if menu_item is not None:
+                conflict = check_safety_conflict(menu_item, self._taste_profile)
+                if conflict is not None:
+                    item_name = wrap_untrusted_text(str(menu_item.get("name") or resolved_id), field="dish_name")
+                    return (
+                        f"Cannot add {item_name} to the cart because it {conflict}. "
+                        "Explain this reason to the user."
+                    )
             current_cart = await self._provider.get_cart()
             current_items = current_cart.get("items", [])
             existing_ids = {str(i.get("id", "")) for i in current_items}
@@ -381,27 +404,233 @@ class ToolDispatcher:
             assert isinstance(args, GetRecommendationsArgs)
             if args.mood is not None and self._on_mood_selected is not None:
                 self._on_mood_selected(args.mood)
-            candidates = list(self._current_menu_items)
-            if not candidates:
-                restaurants = (
-                    list(self._last_searched_restaurants)
-                    if self._last_searched_restaurants
-                    else await self._provider.search_restaurants("", None)
-                )
-                for r in restaurants[:3]:
+
+            # Build candidate pool: history + live menus (favorites, recent orders, current search)
+            rest_ids_to_fetch: list[str] = []
+            if args.restaurant_id:
+                resolved_rid, err = await self.resolve_restaurant(args.restaurant_id)
+                if err is not None or resolved_rid is None:
+                    return err or "Tool error: unknown restaurant."
+                rest_ids_to_fetch.append(resolved_rid)
+            else:
+                for fav_r in self._taste_profile.favorite_restaurants[:2]:
+                    if fav_r.restaurant_id and fav_r.restaurant_id not in rest_ids_to_fetch:
+                        rest_ids_to_fetch.append(fav_r.restaurant_id)
+                if self._last_order_restaurant and self._last_order_restaurant.get("id"):
+                    rid = str(self._last_order_restaurant["id"])
+                    if rid not in rest_ids_to_fetch:
+                        rest_ids_to_fetch.append(rid)
+                for r in self._last_searched_restaurants[:3]:
                     rid = str(r.get("id") or "")
-                    if rid:
-                        candidates.extend(await self._provider.get_menu(rid))
-            recs = recommend_dishes(candidates, self._taste_profile, mood=args.mood, limit=2)
+                    if rid and rid not in rest_ids_to_fetch:
+                        rest_ids_to_fetch.append(rid)
+                if not rest_ids_to_fetch and not self._current_menu_items:
+                    restaurants = await self._provider.search_restaurants("", None)
+                    for r in restaurants[:3]:
+                        rid = str(r.get("id") or "")
+                        if rid and rid not in rest_ids_to_fetch:
+                            rest_ids_to_fetch.append(rid)
+
+            candidates_by_id: dict[str, dict[str, Any]] = {}
+            for item in self._current_menu_items:
+                iid = str(item.get("id") or "")
+                if iid and (not args.restaurant_id or str(item.get("restaurant_id") or "") in rest_ids_to_fetch):
+                    candidates_by_id[iid] = item
+
+            for rid in rest_ids_to_fetch[:3]:
+                if rid == self._current_menu_restaurant_id and self._current_menu_items:
+                    continue
+                try:
+                    menu_items = await self._provider.get_menu(rid)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Skipping menu fetch for restaurant %s: %s", rid, type(exc).__name__)
+                    continue
+                for item in menu_items:
+                    iid = str(item.get("id") or "")
+                    if iid and iid not in candidates_by_id:
+                        candidates_by_id[iid] = item
+
+            # Also track history IDs for familiar vs new split
+            history_item_ids: set[str] = {d.item_id for d in self._taste_profile.favorite_dishes}
+            for order_item in self._last_order_items:
+                oid = str(order_item.get("id") or "")
+                if oid:
+                    history_item_ids.add(oid)
+
+            # Pairing bonus from current cart items if available
+            pairing_counts: dict[str, int] = {}
+            if self._on_get_pairings is not None:
+                try:
+                    cart = await self._provider.get_cart()
+                    cart_items = cart.get("items") or []
+                    for ci in cart_items[:2]:
+                        cid = str(ci.get("id") or "")
+                        if not cid:
+                            continue
+                        pairs = await self._on_get_pairings(cid, args.restaurant_id)
+                        for p in pairs or []:
+                            pid = str(p.get("itemId") or p.get("item_id") or "")
+                            cnt = int(p.get("coOccurrenceCount") or p.get("co_occurrence_count") or 0)
+                            if pid and cnt >= 2:
+                                pairing_counts[pid] = max(pairing_counts.get(pid, 0), cnt)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Pairing lookup skipped: %s", type(exc).__name__)
+
+            recs = recommend_dishes(
+                list(candidates_by_id.values()),
+                self._taste_profile,
+                mood=args.mood,
+                pairing_counts=pairing_counts or None,
+                history_item_ids=history_item_ids,
+                limit=2,
+            )
             if not recs:
                 return "No matching dishes found within your dietary preferences and budget."
             formatted_recs = [
                 f"{wrap_untrusted_text(rec.name, field='dish_name')} "
                 f"(id={rec.item_id}, restaurant_id={rec.restaurant_id}, "
-                f"price={_format_paise_rupees(rec.price_paise)}, reason={rec.reason_code})"
+                f"price={_format_paise_rupees(rec.price_paise)}, reason={rec.reason_code}, "
+                f"pick={'familiar' if rec.is_familiar else 'new'}, "
+                f"allergen_status={rec.allergen_status})"
                 for rec in recs
             ]
             return "; ".join(formatted_recs)
+
+        if tool_name == "get_usual_order":
+            assert isinstance(args, GetUsualOrderArgs)
+            if self._on_get_usual is None:
+                return "I can't check your history right now."
+            try:
+                usual = await self._on_get_usual(args.restaurant_name)
+            except Exception:  # noqa: BLE001
+                return "I can't check your history right now."
+            if usual is None:
+                return "I can't check your history right now."
+            confidence = str(usual.get("confidence") or "none")
+            rest_id = str(usual.get("restaurantId") or "").strip()
+            rest_name = str(usual.get("restaurantName") or "").strip()
+            raw_items = usual.get("items") or []
+            if confidence == "none" or not rest_id or not raw_items:
+                return "No usual order found yet."
+
+            # Always fetch fresh live menu for current price and availability
+            try:
+                live_menu = await self._provider.get_menu(rest_id)
+            except Exception:  # noqa: BLE001
+                return f"Could not load the live menu for {wrap_untrusted_text(rest_name, field='restaurant_name')} right now."
+
+            self._current_menu_restaurant_id = rest_id
+            self._current_menu_items = list(live_menu)
+            fav_price_by_id = {
+                d.item_id: d.price_paise
+                for d in self._taste_profile.favorite_dishes
+                if d.price_paise > 0
+            }
+
+            available_parts: list[str] = []
+            fuzzy_parts: list[str] = []
+            unavailable_parts: list[str] = []
+            for stored in raw_items:
+                if not isinstance(stored, dict):
+                    continue
+                qty = int(stored.get("quantity") or 1)
+                stored_name = str(stored.get("name") or "")
+                match = match_menu_item(stored, live_menu, restaurant_id=rest_id)
+                status = match["status"]
+                live_item = match["menu_item"]
+                if status == "exact" and live_item is not None:
+                    live_id = str(live_item.get("id") or "")
+                    live_price = int(live_item.get("price_paise", 0))
+                    prev_price = fav_price_by_id.get(live_id)
+                    price_changed = (
+                        live_item.get("price_changed") is True
+                        or (prev_price is not None and prev_price != live_price)
+                    )
+                    changed_flag = ", price_changed=true" if price_changed else ""
+                    available_parts.append(
+                        f"{wrap_untrusted_text(str(live_item.get('name', stored_name)), field='dish_name')} "
+                        f"x{qty} (id={live_id}, price={_format_paise_rupees(live_price)}, "
+                        f"status=available{changed_flag})"
+                    )
+                elif status == "fuzzy" and live_item is not None:
+                    live_id = str(live_item.get("id") or "")
+                    live_price = int(live_item.get("price_paise", 0))
+                    fuzzy_parts.append(
+                        f"{wrap_untrusted_text(stored_name, field='dish_name')} -> "
+                        f"Did you mean {wrap_untrusted_text(str(live_item.get('name', '')), field='dish_name')}? "
+                        f"(id={live_id}, qty={qty}, price={_format_paise_rupees(live_price)}, score={match['score']})"
+                    )
+                else:
+                    unavailable_parts.append(
+                        f"{wrap_untrusted_text(stored_name, field='dish_name')} (unavailable)"
+                    )
+
+            sections: list[str] = [
+                (
+                    f"Usual from {wrap_untrusted_text(rest_name, field='restaurant_name')} "
+                    f"(restaurant_id={rest_id}, confidence={confidence}, "
+                    f"times_ordered={int(usual.get('timesOrdered') or 0)}):"
+                )
+            ]
+            if available_parts:
+                sections.append("Available: " + "; ".join(available_parts))
+            if fuzzy_parts:
+                sections.append("Confirm before adding: " + "; ".join(fuzzy_parts))
+            if unavailable_parts:
+                sections.append("Unavailable: " + "; ".join(unavailable_parts))
+            sections.append("Do not add anything to the cart until the user confirms.")
+            return " ".join(sections)
+
+        if tool_name == "get_past_orders":
+            assert isinstance(args, GetPastOrdersArgs)
+            if self._on_get_past_orders is None:
+                return "I can't check your history right now."
+            rest_id_filter: str | None = None
+            if args.restaurant_name:
+                rid, _ = await self.resolve_restaurant(args.restaurant_name)
+                if rid:
+                    rest_id_filter = rid
+            try:
+                orders = await self._on_get_past_orders(rest_id_filter)
+            except Exception:  # noqa: BLE001
+                return "I can't check your history right now."
+            if orders is None:
+                return "I can't check your history right now."
+            if not orders:
+                return "No past orders found."
+            lines: list[str] = []
+            for order in orders[:5]:
+                if not isinstance(order, dict):
+                    continue
+                rname = wrap_untrusted_text(str(order.get("restaurantName") or ""), field="restaurant_name")
+                items_str = ", ".join(
+                    f"{wrap_untrusted_text(str(i.get('name') or ''), field='dish_name')} x{int(i.get('quantity') or 1)}"
+                    for i in (order.get("items") or [])
+                    if isinstance(i, dict)
+                )
+                placed_at = str(order.get("placedAt") or "")[:10]
+                lines.append(f"{rname} ({placed_at}): {items_str}")
+            return "; ".join(lines) if lines else "No past orders found."
+
+        if tool_name == "get_pairings":
+            assert isinstance(args, GetPairingsArgs)
+            if self._on_get_pairings is None:
+                return "I can't check your history right now."
+            try:
+                pairs = await self._on_get_pairings(args.item_id, self._current_menu_restaurant_id)
+            except Exception:  # noqa: BLE001
+                return "I can't check your history right now."
+            if pairs is None:
+                return "I can't check your history right now."
+            if not pairs:
+                return "No frequent pairings found for that item."
+            formatted_pairs = [
+                f"{wrap_untrusted_text(str(p.get('name') or ''), field='dish_name')} "
+                f"(id={p.get('itemId', '')}, count={int(p.get('coOccurrenceCount') or 0)})"
+                for p in pairs[:5]
+                if isinstance(p, dict)
+            ]
+            return "; ".join(formatted_pairs) if formatted_pairs else "No frequent pairings found for that item."
 
         if tool_name == "save_favorite":
             assert isinstance(args, SaveFavoriteArgs)
@@ -474,35 +703,74 @@ class ToolDispatcher:
         if tool_name == "set_preference":
             assert isinstance(args, SetPreferenceArgs)
             if not args.confirmed:
+                verb = "removing" if args.action == "remove" else "setting"
                 return (
-                    f"Read-back required before saving: ask the user to confirm setting "
-                    f"{args.field} to {args.value}, then call set_preference with confirmed=True."
+                    f"Read-back required before saving: ask the user to confirm {verb} "
+                    f"{args.field} ({args.value}), then call set_preference with confirmed=True."
                 )
-            self._apply_preference_to_profile(args.field, args.value)
+            merged_value = self._apply_preference_to_profile(
+                args.field, args.value, action=args.action
+            )
+            # If preferences change while a cart exists, flag cart as changed (do not silently remove items)
+            cart_changed_note = ""
+            try:
+                cart = await self._provider.get_cart()
+                if cart.get("items"):
+                    self._checkout_state.last_heard_summary_hash = None
+                    self._checkout_state.active_token = None
+                    self._checkout_state.awaiting_confirm = False
+                    cart_changed_note = (
+                        " Your cart may need review after this preference change; "
+                        "do not remove items automatically."
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Cart check after preference change failed: %s", type(exc).__name__)
             if self._on_save_preference is not None:
-                ok = await self._on_save_preference(args.field, args.value)
+                ok = await self._on_save_preference(args.field, merged_value)
                 if not ok:
-                    return "Preference noted for this session, but could not be saved right now."
-            return f"Saved {args.field}={args.value}."
+                    return (
+                        "Preference noted for this session, but could not be saved right now."
+                        + cart_changed_note
+                    )
+            return f"Saved {args.field}={merged_value}.{cart_changed_note}"
 
         # request_checkout: summary only, never places an order
         cart = await self._provider.get_cart()
         self._checkout_state.issue_confirm_token(cart)
         return f"{render_cart_summary(cart)} Tap Confirm in the app to place the order."
 
-    def _apply_preference_to_profile(self, field: str, value: str) -> None:
+    def _apply_preference_to_profile(
+        self, field: str, value: str, *, action: str = "add"
+    ) -> str:
+        """Apply a preference update using merge semantics for list fields.
+
+        Returns the resulting canonical string value (comma-separated for list fields).
+        """
         if field == "diet":
             self._taste_profile = replace(self._taste_profile, diet=value)
-        elif field == "spice_level":
+            return value
+        if field == "spice_level":
             self._taste_profile = replace(self._taste_profile, spice_level=value)
-        elif field == "allergies":
-            parts = tuple(p.strip() for p in value.split(",") if p.strip())
-            self._taste_profile = replace(self._taste_profile, allergies=parts)
-        elif field == "cuisines":
-            parts = tuple(p.strip() for p in value.split(",") if p.strip())
-            self._taste_profile = replace(self._taste_profile, cuisines=parts)
-        elif field == "budget_max_inr":
+            return value
+        if field in {"allergies", "cuisines", "dislikes"}:
+            existing = list(getattr(self._taste_profile, field))
+            entries = [p.strip() for p in value.split(",") if p.strip()]
+            if action == "remove":
+                merged = [item for item in existing if item not in entries]
+            else:
+                merged = list(existing)
+                for entry in entries:
+                    if entry not in merged:
+                        merged.append(entry)
+            self._taste_profile = replace(self._taste_profile, **{field: tuple(merged)})
+            return ",".join(merged)
+        if field == "budget_min_paise":
+            self._taste_profile = replace(self._taste_profile, budget_min_paise=int(value))
+            return value
+        if field == "budget_max_paise":
+            self._taste_profile = replace(self._taste_profile, budget_max_paise=int(value))
+            return value
+        if field == "budget_max_inr":
             self._taste_profile = replace(self._taste_profile, budget_max_paise=int(value) * 100)
-        elif field == "dislikes":
-            parts = tuple(p.strip() for p in value.split(",") if p.strip())
-            self._taste_profile = replace(self._taste_profile, dislikes=parts)
+            return value
+        return value

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from untrusted import _strip_control_and_invisible
@@ -181,6 +183,8 @@ class Recommendation:
     reason_code: str
     score: float
     tags: tuple[str, ...] = field(default_factory=tuple)
+    is_familiar: bool = False
+    allergen_status: str = "unknown"  # "verified_safe" | "unknown"
 
 
 def dish_text_hash(name: str, description: str = "") -> str:
@@ -210,6 +214,81 @@ def _contains_phrase(text: str, phrase: str) -> bool:
         return False
     pattern = re.compile(rf"(?<![a-z0-9]){re.escape(cleaned)}(?![a-z0-9])", re.IGNORECASE)
     return bool(pattern.search(text))
+
+
+def check_safety_conflict(item: dict[str, Any], profile: TasteProfile) -> str | None:
+    """Return a short conflict reason if item violates diet, allergies, or dislikes; else None."""
+    if not isinstance(item, dict):
+        return "invalid item"
+
+    text = _normalized_item_text(item)
+    raw_tags = item.get("tags") or []
+    tag_set = (
+        {str(t).strip().lower() for t in raw_tags}
+        if isinstance(raw_tags, (list, tuple))
+        else set()
+    )
+    item_diet = str(item.get("diet") or "").strip().lower()
+    is_veg = item.get("veg")
+
+    # 1. Diet
+    diet = (profile.diet or "").strip().lower()
+    if diet in {"veg", "vegan", "jain"}:
+        if is_veg is False or item_diet in {"non_veg", "eggetarian", "egg"}:
+            return f"conflicts with your {diet} diet"
+        if _contains_any_word(text, _NON_VEG_KEYWORDS):
+            return f"conflicts with your {diet} diet"
+        if (is_veg is None and not item_diet) or item.get("inferred") is True:
+            return f"has an unverified diet tag for your {diet} preference; ask the user before adding"
+        if (
+            diet == "vegan"
+            and "vegan" not in tag_set
+            and item_diet != "vegan"
+            and _contains_any_word(text, _VEGAN_EXCLUDED_KEYWORDS)
+        ):
+            return "conflicts with your vegan diet"
+        if (
+            diet == "jain"
+            and "jain" not in tag_set
+            and item_diet != "jain"
+            and _contains_any_word(text, _JAIN_EXCLUDED_KEYWORDS)
+        ):
+            return "conflicts with your jain diet"
+    elif diet == "eggetarian":
+        if _contains_any_word(text, _NON_VEG_KEYWORDS):
+            return "conflicts with your eggetarian diet"
+        if (
+            is_veg is False
+            and item_diet not in {"eggetarian", "egg"}
+            and not _contains_any_word(text, _ALLERGEN_KEYWORDS["eggs"])
+        ):
+            return "conflicts with your eggetarian diet"
+        if (is_veg is None and not item_diet) or item.get("inferred") is True:
+            return "has an unverified diet tag for your eggetarian preference; ask the user before adding"
+
+    # 2. Allergies
+    raw_allergens = item.get("allergens") or []
+    item_allergens = (
+        {str(a).strip().lower() for a in raw_allergens}
+        if isinstance(raw_allergens, (list, tuple))
+        else set()
+    )
+    for allergy in profile.allergies:
+        norm_allergy = allergy.strip().lower()
+        if not norm_allergy:
+            continue
+        if norm_allergy in item_allergens:
+            return f"contains {norm_allergy}, which conflicts with your allergy"
+        keywords = _ALLERGEN_KEYWORDS.get(norm_allergy)
+        if keywords and _contains_any_word(text, keywords):
+            return f"may contain {norm_allergy}, which conflicts with your allergy"
+
+    # 3. Dislikes
+    for dislike in profile.dislikes:
+        if _contains_phrase(text, dislike):
+            return f"contains {dislike}, which is on your dislikes list"
+
+    return None
 
 
 def passes_hard_filters(
@@ -243,68 +322,8 @@ def passes_hard_filters(
     if profile.budget_min_paise is not None and price_paise < profile.budget_min_paise:
         return False
 
-    text = _normalized_item_text(item)
-    raw_tags = item.get("tags") or []
-    tag_set = (
-        {str(t).strip().lower() for t in raw_tags}
-        if isinstance(raw_tags, (list, tuple))
-        else set()
-    )
-    item_diet = str(item.get("diet") or "").strip().lower()
-    is_veg = item.get("veg")
-
-    # 3. Diet
-    diet = (profile.diet or "").strip().lower()
-    if diet in {"veg", "vegan", "jain"}:
-        if is_veg is False or item_diet in {"non_veg", "eggetarian"}:
-            return False
-        if _contains_any_word(text, _NON_VEG_KEYWORDS):
-            return False
-        if (
-            diet == "vegan"
-            and "vegan" not in tag_set
-            and item_diet != "vegan"
-            and _contains_any_word(text, _VEGAN_EXCLUDED_KEYWORDS)
-        ):
-            return False
-        if (
-            diet == "jain"
-            and "jain" not in tag_set
-            and item_diet != "jain"
-            and _contains_any_word(text, _JAIN_EXCLUDED_KEYWORDS)
-        ):
-            return False
-    elif diet == "eggetarian":
-        if _contains_any_word(text, _NON_VEG_KEYWORDS):
-            return False
-        if is_veg is False and item_diet != "eggetarian" and not _contains_any_word(
-            text, _ALLERGEN_KEYWORDS["eggs"]
-        ):
-            return False
-
-    # 4. Allergies
-    raw_allergens = item.get("allergens") or []
-    item_allergens = (
-        {str(a).strip().lower() for a in raw_allergens}
-        if isinstance(raw_allergens, (list, tuple))
-        else set()
-    )
-    for allergy in profile.allergies:
-        norm_allergy = allergy.strip().lower()
-        if not norm_allergy:
-            continue
-        if norm_allergy in item_allergens:
-            return False
-        keywords = _ALLERGEN_KEYWORDS.get(norm_allergy)
-        if keywords and _contains_any_word(text, keywords):
-            return False
-
-    # 5. Dislikes
-    for dislike in profile.dislikes:
-        if _contains_phrase(text, dislike):
-            return False
-
-    return True
+    # 3-5. Diet, allergies, dislikes
+    return check_safety_conflict(item, profile) is None
 
 
 def filter_menu_items(
@@ -321,15 +340,53 @@ def filter_menu_items(
     ]
 
 
+def _recency_weight(last_ordered_at: str | None, *, half_life_days: float = 30.0) -> float:
+    """Return exponential decay weight in (0.1, 1.0] based on age in days."""
+    if not last_ordered_at:
+        return 0.5
+    try:
+        dt = datetime.fromisoformat(str(last_ordered_at))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        age_days = max(0.0, (datetime.now(UTC) - dt.astimezone(UTC)).total_seconds() / 86400.0)
+        return max(0.1, math.exp(-math.log(2) * age_days / half_life_days))
+    except (ValueError, TypeError, OverflowError):
+        return 0.5
+
+
+def _allergen_status(item: dict[str, Any], profile: TasteProfile) -> str:
+    """Return 'unknown' whenever the user has allergies and the item lacks explicit allergen tags."""
+    if not profile.allergies:
+        return "verified_safe" if isinstance(item.get("allergens"), list) else "unknown"
+    raw = item.get("allergens")
+    if not isinstance(raw, list):
+        return "unknown"
+    if item.get("allergens_inferred") is True:
+        return "unknown"
+    return "verified_safe"
+
+
 def rank_menu_items(
     eligible_items: list[dict[str, Any]],
     profile: TasteProfile,
     *,
     mood: str | None = None,
     similarity_scores: dict[str, float] | None = None,
+    pairing_counts: dict[str, int] | None = None,
+    history_item_ids: set[str] | frozenset[str] | None = None,
     limit: int = MAX_RECOMMENDATIONS,
 ) -> list[Recommendation]:
-    """Stage 2: rank already-filtered items and return at most `limit` (<= 2) suggestions."""
+    """Stage 2: rank already-filtered items and return at most `limit` (<= 2) suggestions.
+
+    Scores combine:
+    - recency-decayed history frequency (favorite dishes + order history)
+    - preference match (cuisine, spice, budget, mood)
+    - per-user pairing bonus (co-occurrence counts)
+    - optional embedding similarity (when supplied)
+
+    When `limit >= 2` and both familiar (history) and new (no history) candidates exist,
+    returns one familiar pick and one new pick.
+    """
     if not eligible_items or limit <= 0:
         return []
     capped_limit = min(limit, MAX_RECOMMENDATIONS)
@@ -339,6 +396,8 @@ def rank_menu_items(
 
     fav_rest_ids = {r.restaurant_id for r in profile.favorite_restaurants}
     fav_dish_by_id: dict[str, FavoriteDishRef] = {d.item_id: d for d in profile.favorite_dishes}
+    pref_cuisines = {c.strip().lower() for c in profile.cuisines if c.strip()}
+    pref_spice = (profile.spice_level or "").strip().lower()
     mood_dish_by_id: dict[str, MoodDishRef] = {}
     if norm_mood:
         for md in profile.mood_dishes:
@@ -346,6 +405,8 @@ def rank_menu_items(
                 mood_dish_by_id[md.item_id] = md
 
     sim_map = similarity_scores or {}
+    pair_map = pairing_counts or {}
+    hist_ids = set(history_item_ids or ())
     scored: list[tuple[float, int, Recommendation]] = []
 
     for idx, item in enumerate(eligible_items):
@@ -361,11 +422,13 @@ def rank_menu_items(
         signals: list[tuple[float, str]] = []
         total_score = 0.0
 
-        # Favorite dish + order count
+        # Favorite dish + recency-decayed order count
         fav_dish = fav_dish_by_id.get(item_id)
+        is_familiar = fav_dish is not None or item_id in hist_ids
         if fav_dish is not None:
             count = max(0, fav_dish.order_count)
-            boost = 3.0 + min(count, 10) * 0.5
+            decay = _recency_weight(fav_dish.last_ordered_at)
+            boost = (3.0 + min(count, 10) * 0.5) * (0.6 + 0.4 * decay)
             total_score += boost
             if count >= 2:
                 signals.append((boost, f"ordered_{count}_times"))
@@ -373,6 +436,36 @@ def rank_menu_items(
                 signals.append((boost, "ordered_before"))
             else:
                 signals.append((boost, "favorite_dish"))
+        elif item_id in hist_ids:
+            boost = 2.5
+            total_score += boost
+            signals.append((boost, "ordered_before"))
+
+        # Preference match: cuisine
+        item_cuisine = str(item.get("cuisine") or "").strip().lower()
+        if pref_cuisines and item_cuisine and item_cuisine in pref_cuisines:
+            c_boost = 1.6
+            total_score += c_boost
+            signals.append((c_boost, "matches_cuisine"))
+
+        # Preference match: spice
+        item_spice = str(item.get("spice") or "").strip().lower()
+        if pref_spice and item_spice:
+            # Map agent spice prefs ("spicy"/"extra_spicy") to dish spice tag ("hot")
+            norm_pref_spice = "hot" if pref_spice in {"spicy", "extra_spicy"} else pref_spice
+            norm_item_spice = "hot" if item_spice in {"spicy", "extra_spicy"} else item_spice
+            if norm_pref_spice == norm_item_spice:
+                sp_boost = 1.2
+                total_score += sp_boost
+                signals.append((sp_boost, "matches_spice"))
+
+        # Preference match: budget midpoint bonus (rewards items comfortably within budget)
+        if profile.budget_max_paise is not None and profile.budget_max_paise > 0:
+            ratio = price_paise / profile.budget_max_paise
+            if 0.0 < ratio <= 1.0:
+                b_boost = 0.6 if ratio <= 0.85 else 0.3
+                total_score += b_boost
+                signals.append((b_boost, "within_budget"))
 
         # Mood tag affinity from past orders (or mild heuristic)
         if norm_mood is not None:
@@ -394,6 +487,13 @@ def rank_menu_items(
             total_score += r_boost
             signals.append((r_boost, "favorite_restaurant"))
 
+        # Pairing bonus (per-user co-occurrence from OrderItem)
+        co_count = pair_map.get(item_id, 0)
+        if isinstance(co_count, int) and co_count >= 2:
+            p_boost = min(co_count, 5) * 0.6
+            total_score += p_boost
+            signals.append((p_boost, "pairs_with_order"))
+
         # Embedding similarity (keyed by dish text hash or item_id)
         text_hash = dish_text_hash(name, desc)
         sim = sim_map.get(text_hash, sim_map.get(item_id, 0.0))
@@ -402,12 +502,22 @@ def rank_menu_items(
             total_score += s_boost
             signals.append((s_boost, "matches_taste"))
 
+        # Small featured bonus for cold-start discovery
+        if not is_familiar and item.get("is_featured") is True:
+            total_score += 0.4
+            if not signals:
+                signals.append((0.4, "featured_pick"))
+
         if signals:
             signals.sort(key=lambda pair: pair[0], reverse=True)
             reason_code = signals[0][1]
         else:
             reason_code = "popular_pick"
 
+        raw_tags = item.get("tags") or ()
+        tags_tuple = (
+            tuple(str(t) for t in raw_tags) if isinstance(raw_tags, (list, tuple)) else ()
+        )
         scored.append(
             (
                 total_score,
@@ -420,11 +530,22 @@ def rank_menu_items(
                     veg=veg,
                     reason_code=reason_code,
                     score=round(total_score, 4),
+                    tags=tags_tuple,
+                    is_familiar=is_familiar,
+                    allergen_status=_allergen_status(item, profile),
                 ),
             )
         )
 
     scored.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+
+    if capped_limit == 2:
+        familiar = [entry for entry in scored if entry[2].is_familiar]
+        novel = [entry for entry in scored if not entry[2].is_familiar]
+        if familiar and novel:
+            pair = sorted([familiar[0], novel[0]], key=lambda entry: (entry[0], entry[1]), reverse=True)
+            return [entry[2] for entry in pair]
+
     return [entry[2] for entry in scored[:capped_limit]]
 
 
@@ -435,6 +556,8 @@ def recommend_dishes(
     mood: str | None = None,
     open_restaurant_ids: set[str] | frozenset[str] | None = None,
     similarity_scores: dict[str, float] | None = None,
+    pairing_counts: dict[str, int] | None = None,
+    history_item_ids: set[str] | frozenset[str] | None = None,
     limit: int = MAX_RECOMMENDATIONS,
 ) -> list[Recommendation]:
     """Run Stage 1 hard filters followed by Stage 2 ranking."""
@@ -448,6 +571,8 @@ def recommend_dishes(
         profile,
         mood=mood,
         similarity_scores=similarity_scores,
+        pairing_counts=pairing_counts,
+        history_item_ids=history_item_ids,
         limit=limit,
     )
 
