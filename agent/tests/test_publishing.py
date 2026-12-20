@@ -381,3 +381,37 @@ def test_agent_get_ordering_mode_fail_closed(monkeypatch: pytest.MonkeyPatch) ->
     get_agent_settings.cache_clear()
     assert get_ordering_mode() == "live"
     get_agent_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_publish_skips_disconnected_room_and_handles_publish_data_error() -> None:
+    from livekit.rtc.participant import PublishDataError
+
+    disconnected_room = _FakeRoom()
+    disconnected_room.isconnected = lambda: False  # type: ignore[attr-defined]
+    publisher = RoomDataPublisher(disconnected_room, target_identity="user-42")
+
+    res = await publisher.publish_chat_reply(
+        session_id="sess-1",
+        in_reply_to="msg-1",
+        text="hello",
+        final=True,
+    )
+    assert res is None
+    assert disconnected_room.local_participant.published == []
+
+    closing_room = _FakeRoom()
+
+    async def _raise_closed(*_args: Any, **_kwargs: Any) -> None:
+        raise PublishDataError("failed to send data, room closed: channel closed")
+
+    closing_room.local_participant.publish_data = _raise_closed  # type: ignore[method-assign]
+    closing_publisher = RoomDataPublisher(closing_room, target_identity="user-42")
+
+    res2 = await closing_publisher.publish_chat_reply(
+        session_id="sess-1",
+        in_reply_to="msg-2",
+        text="hello",
+        final=True,
+    )
+    assert res2 is None

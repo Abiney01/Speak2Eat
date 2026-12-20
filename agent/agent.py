@@ -111,8 +111,15 @@ async def entrypoint(ctx: JobContext) -> None:
         limits=limits,
     )
 
+    def _log_task_exception(task: asyncio.Task[Any]) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.warning("Data packet task failed: %s", type(exc).__name__)
+
     def _on_data_received(packet: object) -> None:
-        asyncio.create_task(
+        task = asyncio.create_task(
             handle_user_data_packet(
                 packet,
                 provider=provider,
@@ -125,6 +132,7 @@ async def entrypoint(ctx: JobContext) -> None:
                 speak_fn=lambda text: session.say(text, add_to_chat_ctx=True),
             )
         )
+        task.add_done_callback(_log_task_exception)
 
     ctx.room.on("data_received", _on_data_received)
 

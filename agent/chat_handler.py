@@ -272,13 +272,15 @@ class ChatSessionController:
             if not verified_reply.strip():
                 verified_reply = CHAT_ERROR_REPLY
 
-            await self._publisher.publish_chat_reply(
+            sent = await self._publisher.publish_chat_reply(
                 session_id=self._checkout_state.session_id,
                 in_reply_to=message_id,
                 message_id=reply_id,
                 text=verified_reply,
                 final=True,
             )
+            if sent is None:
+                return "dropped:disconnected"
             t_last_token = time.monotonic()
             logger.info(
                 "CHAT_TURN message_id=%s length=%d recv_to_first_ms=%.1f recv_to_last_ms=%.1f",

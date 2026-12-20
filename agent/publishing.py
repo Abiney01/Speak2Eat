@@ -11,6 +11,15 @@ from env import OrderingMode
 from gate import ConfirmToken, summary_hash
 from settings import get_agent_settings
 
+try:
+    from livekit.rtc.participant import PublishDataError as _PublishDataError
+except ImportError:  # pragma: no cover
+    _PublishDataError = None  # type: ignore[assignment]
+
+_PUBLISH_ERROR_TYPES: tuple[type[BaseException], ...] = (
+    (_PublishDataError, RuntimeError) if _PublishDataError is not None else (RuntimeError,)
+)
+
 logger = logging.getLogger("speak2eat.publishing")
 
 TOPIC_CART = "s2e.cart"
@@ -266,14 +275,28 @@ class RoomDataPublisher:
         if not self._target_identity:
             logger.warning("Skipping %s publish: missing target user identity", topic)
             return False
+        is_connected = getattr(self._room, "isconnected", None)
+        if callable(is_connected) and not is_connected():
+            logger.info("Skipping %s publish: room is disconnected", topic)
+            return False
         local_participant = getattr(self._room, "local_participant", None)
         if local_participant is None:
             return False
         encoded = json.dumps(payload, separators=(",", ":"))
-        await local_participant.publish_data(
-            encoded,
-            reliable=True,
-            destination_identities=[self._target_identity],
-            topic=topic,
-        )
+        try:
+            await local_participant.publish_data(
+                encoded,
+                reliable=True,
+                destination_identities=[self._target_identity],
+                topic=topic,
+            )
+        except _PUBLISH_ERROR_TYPES as exc:
+            msg = str(exc).lower()
+            if "closed" in msg or "disconnect" in msg:
+                logger.info("Skipping %s publish: room closed (%s)", topic, type(exc).__name__)
+                return False
+            if _PublishDataError is not None and isinstance(exc, _PublishDataError):
+                logger.warning("Failed to publish %s: %s", topic, exc)
+                return False
+            raise
         return True
