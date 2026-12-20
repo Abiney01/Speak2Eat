@@ -227,6 +227,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     clearPersistSpeechSuppression();
     cancelOrderRedirect();
     orderRedirectFiredRef.current = false;
+    clearConversation();
+    resetChatRef.current();
     stopAndCleanupRoom(roomRef.current, audioContainerRef.current);
     roomRef.current = null;
     if (!isUnmountedRef.current) {
@@ -234,7 +236,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setSessionId(null);
       setState("disconnected");
     }
-  }, [cancelOrderRedirect, clearPersistSpeechSuppression]);
+  }, [cancelOrderRedirect, clearConversation, clearPersistSpeechSuppression]);
 
   const connect = useCallback(
     async (initialMode: SessionMode = "voice") => {
@@ -433,6 +435,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         clearPersistSpeechSuppression();
         cancelOrderRedirect();
         orderRedirectFiredRef.current = false;
+        clearConversation();
+        resetChatRef.current();
         nextRoom.removeAllListeners();
         nextRoom.unregisterTextStreamHandler("lk.transcription");
         if (roomRef.current === nextRoom) {

@@ -439,6 +439,31 @@ describe("VoiceSessionProvider post-order clear", () => {
       "Your order was placed, and now I added one idli.",
     );
   });
+
+  it("clears conversation entries and chat state on disconnect", async () => {
+    const { result } = renderHook(() => useVoiceSession(), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await result.current.connect("chat");
+    });
+
+    await act(async () => {
+      await result.current.sendMessage("One masala dosa");
+    });
+    expect(result.current.entries).toHaveLength(1);
+    expect(result.current.isThinking).toBe(true);
+
+    act(() => {
+      result.current.disconnect();
+    });
+
+    expect(result.current.entries).toHaveLength(0);
+    expect(result.current.isThinking).toBe(false);
+    expect(result.current.isSending).toBe(false);
+    expect(result.current.state).toBe("disconnected");
+  });
 });
 
 describe("VoiceSessionProvider post-order redirect timer", () => {

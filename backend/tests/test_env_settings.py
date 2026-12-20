@@ -111,15 +111,13 @@ def test_production_startup_validation() -> None:
     assert s_empty.ordering_mode == "disabled"
     s_empty.validate_production_startup()
 
-    # Simulated, unrecognized mode, MOCK_SCENARIO, LOG_TOOL_RESULTS all refuse boot
+    # Simulated, unrecognized mode, and MOCK_SCENARIO all refuse boot
     with pytest.raises(RuntimeError, match="simulated"):
         Settings(ordering_mode="simulated", **prod_base).validate_production_startup()
     with pytest.raises(RuntimeError, match="ORDERING_MODE"):
         Settings(ordering_mode="typo", **prod_base).validate_production_startup()
     with pytest.raises(RuntimeError, match="MOCK_SCENARIO"):
         Settings(mock_scenario="timeout", **prod_base).validate_production_startup()
-    with pytest.raises(RuntimeError, match="LOG_TOOL_RESULTS"):
-        Settings(log_tool_results="true", **prod_base).validate_production_startup()
 
     # Unrecognized APP_ENV fails closed to production and names APP_ENV explicitly
     with pytest.raises(ValueError, match="APP_ENV"):
@@ -331,7 +329,6 @@ def test_check_env_and_validate_production_parity(tmp_path: Path, capsys: pytest
         "ORDERING_MODE": "disabled",
         "SWIGGY_LIVE_ENABLED": "false",
         "MOCK_SCENARIO": "",
-        "LOG_TOOL_RESULTS": "false",
         "SESSION_SECRETS": json.dumps([valid_session]),
         "TOKEN_ENCRYPTION_KEYS": json.dumps([valid_fernet]),
         "LIVEKIT_API_KEY": "prodkey",
@@ -346,7 +343,6 @@ def test_check_env_and_validate_production_parity(tmp_path: Path, capsys: pytest
         ({**base_prod, "ORDERING_MODE": "simulated"}, False),
         ({**base_prod, "ORDERING_MODE": "live", "SWIGGY_LIVE_ENABLED": "false"}, False),
         ({**base_prod, "MOCK_SCENARIO": "timeout"}, False),
-        ({**base_prod, "LOG_TOOL_RESULTS": "true"}, False),
         ({**base_prod, "LIVEKIT_API_SECRET": "secret"}, False),
         ({**base_prod, "AGENT_INTERNAL_SECRET": ""}, False),
         ({**base_prod, "AGENT_INTERNAL_SECRET": "change-me-please"}, False),

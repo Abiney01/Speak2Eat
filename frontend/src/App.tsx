@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import type { OrderListResponse } from "./api";
 import { AddressChip } from "./components/AddressChip";
 import { AppShell } from "./components/AppShell";
 import { CartPanel } from "./components/CartPanel";
@@ -19,7 +17,6 @@ import {
 import { useCart } from "./hooks/useCart";
 import { useCheckout } from "./hooks/useCheckout";
 import { useOperator } from "./hooks/useOperators";
-import { ordersQueryKey } from "./hooks/useOrders";
 import { useProfile } from "./hooks/useProfile";
 import {
   VoiceSessionProvider,
@@ -40,7 +37,6 @@ function HomeSessionView({
   const { selectedOperator } = useOperator();
   const logoutMutation = useLogout();
   const deleteAccountMutation = useDeleteAccount();
-  const queryClient = useQueryClient();
   const { disconnect, cancelOrderRedirect, registerOrderRedirectHandler } =
     useVoiceSession();
   const { showToast } = useToast();
@@ -98,32 +94,17 @@ function HomeSessionView({
     [cancelOrderRedirect],
   );
 
-  const openOrdersFromPlaced = useCallback(
-    (orderRef: string | null) => {
-      const cached = queryClient.getQueryData<InfiniteData<OrderListResponse>>(
-        ordersQueryKey(user?.user_id ?? null),
-      );
-      const firstPageItems = cached?.pages[0]?.items;
-      const topId = firstPageItems?.[0]?.id ?? null;
-      const wasEmptyBefore =
-        cached !== undefined && (firstPageItems?.length ?? 0) === 0;
-      clearCheckout();
-      setHighlightState({
-        active: orderRef !== null,
-        previousTopOrderId: topId,
-        wasEmptyBefore,
-      });
-      navigate("/history");
-    },
-    [clearCheckout, navigate, queryClient, user?.user_id],
-  );
+  const openHomeFromPlaced = useCallback(() => {
+    clearCheckout();
+    navigate("/");
+  }, [clearCheckout, navigate]);
 
   useEffect(() => {
-    return registerOrderRedirectHandler((orderRef) => {
+    return registerOrderRedirectHandler(() => {
       if (pathnameRef.current !== "/checkout") return;
-      openOrdersFromPlaced(orderRef);
+      openHomeFromPlaced();
     });
-  }, [openOrdersFromPlaced, registerOrderRedirectHandler]);
+  }, [openHomeFromPlaced, registerOrderRedirectHandler]);
 
   useEffect(() => {
     if (pendingCheckoutNav && checkout) {
@@ -232,7 +213,7 @@ function HomeSessionView({
         }}
         onViewOrdersNow={() => {
           cancelOrderRedirect();
-          openOrdersFromPlaced(orderResult?.order_ref ?? null);
+          openHomeFromPlaced();
         }}
       />
     );

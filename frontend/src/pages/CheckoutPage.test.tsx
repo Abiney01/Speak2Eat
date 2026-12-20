@@ -278,7 +278,7 @@ describe("CheckoutPage", () => {
     expect(screen.getByText("Order reference: sim-3.")).toBeInTheDocument();
   });
 
-  it("renders placed banner with Taking you to your orders, View orders now (go/lg), and no countdown animation", async () => {
+  it("renders placed banner with Taking you back home, Go home now (go/lg), and no countdown animation", async () => {
     const user = userEvent.setup();
     const onViewOrdersNow = vi.fn();
     renderCheckout({
@@ -294,13 +294,13 @@ describe("CheckoutPage", () => {
     });
 
     expect(screen.getByText("Practice order placed")).toBeInTheDocument();
-    expect(screen.getByText("Taking you to your orders.")).toBeInTheDocument();
+    expect(screen.getByText("Taking you back home.")).toBeInTheDocument();
 
-    const viewOrdersBtn = screen.getByRole("button", { name: "View orders now" });
-    expect(viewOrdersBtn).toHaveClass("bg-go", "min-h-14");
-    expect(viewOrdersBtn.closest("[role='status']")?.innerHTML ?? "").not.toMatch(/animate-/);
+    const goHomeBtn = screen.getByRole("button", { name: "Go home now" });
+    expect(goHomeBtn).toHaveClass("bg-go", "min-h-14");
+    expect(goHomeBtn.closest("[role='status']")?.innerHTML ?? "").not.toMatch(/animate-/);
 
-    await user.click(viewOrdersBtn);
+    await user.click(goHomeBtn);
     expect(onViewOrdersNow).toHaveBeenCalledTimes(1);
   });
 
@@ -326,7 +326,7 @@ describe("CheckoutPage", () => {
     expect(
       screen.getByText("Order reference: live-1. Could not be saved to your history."),
     ).toBeInTheDocument();
-    expect(screen.getByText("Taking you to your orders.")).toBeInTheDocument();
+    expect(screen.getByText("Taking you back home.")).toBeInTheDocument();
 
     for (const status of ["failed", "rejected", "timeout", "ordering_disabled"] as const) {
       rerender(
@@ -349,8 +349,8 @@ describe("CheckoutPage", () => {
           />
         </QueryClientProvider>,
       );
-      expect(screen.queryByText("Taking you to your orders.")).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "View orders now" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Taking you back home.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Go home now" })).not.toBeInTheDocument();
     }
   });
 });

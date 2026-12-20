@@ -61,10 +61,10 @@ CLOSING_LINE_DAILY_BUDGET = (
 class AgentLimitsConfig:
     """Limits and budgets loaded from cached AgentSettings."""
 
-    max_session_duration_seconds: int = 900
-    session_idle_timeout_seconds: int = 120
-    max_turns_per_minute: int = 12
-    max_chat_turns_per_minute: int = 20
+    max_session_duration_seconds: int = 1800
+    session_idle_timeout_seconds: int = 300
+    max_turns_per_minute: int = 30
+    max_chat_turns_per_minute: int = 60
     max_history_turns: int = 12
     llm_max_output_tokens: int = 300
     max_session_tokens: int = 16000

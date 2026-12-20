@@ -17,7 +17,7 @@ def test_agent_settings_no_import_time_env_reads() -> None:
     clean_env = {
         k: v
         for k, v in os.environ.items()
-        if k not in {"APP_ENV", "ORDERING_MODE", "OPENAI_API_KEY", "MOCK_SCENARIO", "LOG_TOOL_RESULTS"}
+        if k not in {"APP_ENV", "ORDERING_MODE", "OPENAI_API_KEY", "MOCK_SCENARIO"}
     }
     proc = subprocess.run(
         [
@@ -87,12 +87,7 @@ def test_agent_production_startup_validation(monkeypatch: pytest.MonkeyPatch) ->
         validate_agent_startup_settings(AgentSettings.from_env())
 
     monkeypatch.delenv("MOCK_SCENARIO", raising=False)
-    monkeypatch.setenv("LOG_TOOL_RESULTS", "true")
-    with pytest.raises(RuntimeError, match="LOG_TOOL_RESULTS"):
-        validate_agent_startup_settings(AgentSettings.from_env())
-
     # Live with every guard passing still refuses to boot until SwiggyProvider ships
-    monkeypatch.delenv("LOG_TOOL_RESULTS", raising=False)
     monkeypatch.setenv("ORDERING_MODE", "live")
     monkeypatch.setenv("SWIGGY_LIVE_ENABLED", "true")
     monkeypatch.setenv("SWIGGY_OAUTH_CLIENT_ID", "cid-123")

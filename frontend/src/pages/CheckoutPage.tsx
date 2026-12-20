@@ -392,10 +392,10 @@ export function CheckoutPage({
                 </span>
                 {orderResult.status === "placed" && (
                   <>
-                    <span className="text-ink-soft">Taking you to your orders.</span>
+                    <span className="text-ink-soft">Taking you back home.</span>
                     <div>
                       <Button variant="go" size="lg" onClick={onViewOrdersNow}>
-                        View orders now
+                        Go home now
                       </Button>
                     </div>
                   </>

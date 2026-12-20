@@ -89,7 +89,7 @@ def check_env_dict(env: dict[str, str], *, profile: str) -> list[tuple[str, bool
     # 2. Boolean flag syntax check (must match is_truthy_flag allowlist)
     bad_bools = [
         name
-        for name in ("SWIGGY_LIVE_ENABLED", "LOG_TOOL_RESULTS", "TRUSTED_PROXY")
+        for name in ("SWIGGY_LIVE_ENABLED", "TRUSTED_PROXY")
         if name in env and env[name].strip() and env[name].strip().lower() not in _VALID_BOOLS
     ]
     _record(
@@ -153,13 +153,6 @@ def check_env_dict(env: dict[str, str], *, profile: str) -> list[tuple[str, bool
         "prod_no_mock_scenario",
         mock_ok,
         "MOCK_SCENARIO is forbidden in production" if not mock_ok else "MOCK_SCENARIO unset",
-    )
-
-    log_tools_ok = not _s2e_env.is_truthy_flag(env.get("LOG_TOOL_RESULTS", ""))
-    _record(
-        "prod_no_log_tool_results",
-        log_tools_ok,
-        "LOG_TOOL_RESULTS is forbidden in production" if not log_tools_ok else "LOG_TOOL_RESULTS disabled",
     )
 
     if norm_mode in {"", "disabled"}:
