@@ -40,7 +40,21 @@ function HomeSessionView({
   const { disconnect, cancelOrderRedirect, registerOrderRedirectHandler } =
     useVoiceSession();
   const { showToast } = useToast();
-  const { orderingMode } = useAgentStatus();
+  const { orderingMode, agentState, message: agentMessage } = useAgentStatus();
+  const limitToastShownRef = useRef(false);
+
+  useEffect(() => {
+    if (agentState === "session_limit") {
+      if (!limitToastShownRef.current) {
+        limitToastShownRef.current = true;
+        showToast(
+          agentMessage || "Session limit crossed. Try again with a new session.",
+        );
+      }
+    } else if (agentState !== null) {
+      limitToastShownRef.current = false;
+    }
+  }, [agentState, agentMessage, showToast]);
   const cart = useCart();
   const {
     checkout,

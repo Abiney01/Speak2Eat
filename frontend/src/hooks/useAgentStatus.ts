@@ -11,18 +11,21 @@ interface AgentStatusState {
   orderingMode: OrderingMode | null;
   agentState: string | null;
   scenario: string | null;
+  message?: string | null;
 }
 
 const INITIAL_STATUS: AgentStatusState = {
   orderingMode: null,
   agentState: null,
   scenario: null,
+  message: null,
 };
 
 interface RawStatusPayload {
   ordering_mode: OrderingMode;
   agent_state: string;
   scenario?: string;
+  message?: string;
 }
 
 function isValidStatusPayload(value: unknown): value is RawStatusPayload {
@@ -35,7 +38,8 @@ function isValidStatusPayload(value: unknown): value is RawStatusPayload {
   return (
     modeValid &&
     typeof record.agent_state === "string" &&
-    (record.scenario === undefined || typeof record.scenario === "string")
+    (record.scenario === undefined || typeof record.scenario === "string") &&
+    (record.message === undefined || typeof record.message === "string")
   );
 }
 
@@ -66,6 +70,7 @@ export function useAgentStatus(roomOverride?: Room | null): AgentStatusState {
         orderingMode: parsed.ordering_mode,
         agentState: parsed.agent_state,
         scenario: typeof parsed.scenario === "string" ? parsed.scenario : null,
+        message: typeof parsed.message === "string" ? parsed.message : null,
       });
     };
 

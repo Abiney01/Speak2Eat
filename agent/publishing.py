@@ -104,6 +104,7 @@ def build_status_payload(
     ordering_mode: str,
     agent_state: str,
     scenario: str | None = None,
+    message: str | None = None,
 ) -> dict[str, Any]:
     """Build an s2e.status payload (includes scenario in dev builds only)."""
     payload: dict[str, Any] = {
@@ -112,6 +113,8 @@ def build_status_payload(
     }
     if scenario is not None and is_dev_build():
         payload["scenario"] = str(scenario)
+    if message is not None and message.strip():
+        payload["message"] = message.strip()
     return payload
 
 
@@ -203,6 +206,7 @@ class RoomDataPublisher:
         ordering_mode: str,
         agent_state: str,
         scenario: str | None = None,
+        message: str | None = None,
         force: bool = False,
     ) -> dict[str, Any] | None:
         """Publish s2e.status on join or when (ordering_mode, agent_state, scenario) changes."""
@@ -215,6 +219,7 @@ class RoomDataPublisher:
             ordering_mode=key[0],
             agent_state=key[1],
             scenario=key[2],
+            message=message,
         )
         sent = await self._publish(TOPIC_STATUS, payload)
         return payload if sent else None

@@ -141,6 +141,15 @@ async def entrypoint(ctx: JobContext) -> None:
             return
         limits.ended = True
         try:
+            await publisher.publish_status(
+                ordering_mode=ordering_mode,
+                agent_state="session_limit",
+                message="Session limit crossed. Try again with a new session.",
+                force=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to publish session_limit status: %s", type(exc).__name__)
+        try:
             await session.say(closing_line, allow_interruptions=False)
         except (RuntimeError, OSError) as exc:
             logger.warning("Failed to speak closing line: %s", type(exc).__name__)

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useAgentStatus } from "../hooks/useAgentStatus";
 import { useVoiceSession } from "../hooks/useVoiceSession";
 import { ChatComposer } from "./ChatComposer";
 import { PlateIndicator } from "./PlateIndicator";
@@ -44,7 +45,9 @@ export function VoicePanel({ footer, onReviewOrder }: VoicePanelProps) {
     sendMessage,
     retryMessage,
   } = useVoiceSession();
+  const { agentState, message: agentMessage } = useAgentStatus();
 
+  const [sessionLimitNotice, setSessionLimitNotice] = useState<string | null>(null);
   const [showTranscript, setShowTranscript] = useState<boolean>(readTranscriptPref);
   const switchToChatBtnRef = useRef<HTMLButtonElement>(null);
   const continueWithChatBtnRef = useRef<HTMLButtonElement>(null);
@@ -54,6 +57,16 @@ export function VoicePanel({ footer, onReviewOrder }: VoicePanelProps) {
   const isConnecting = state === "connecting";
   const isActive =
     state === "listening" || state === "thinking" || state === "speaking";
+
+  useEffect(() => {
+    if (agentState === "session_limit") {
+      setSessionLimitNotice(
+        agentMessage || "Session limit crossed. Try again with a new session.",
+      );
+    } else if (isConnecting) {
+      setSessionLimitNotice(null);
+    }
+  }, [agentState, agentMessage, isConnecting]);
 
   useEffect(() => {
     const wasChat = prevModeRef.current === "chat" && prevActiveRef.current;
@@ -199,6 +212,10 @@ export function VoicePanel({ footer, onReviewOrder }: VoicePanelProps) {
             />
           )}
         </section>
+      )}
+
+      {sessionLimitNotice && (
+        <Banner variant="alert">{sessionLimitNotice}</Banner>
       )}
 
       {error && mode === "chat" && <Banner variant="alert">{error}</Banner>}

@@ -309,6 +309,7 @@ describe("CheckoutPage", () => {
       orderingMode: "live",
       agentState: "listening",
       scenario: null,
+      message: null,
     });
 
     const { rerender } = renderCheckout({
