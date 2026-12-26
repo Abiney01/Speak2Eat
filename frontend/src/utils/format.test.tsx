@@ -40,25 +40,27 @@ describe("INR money formatting", () => {
 describe("OrderRow relative date formatting", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 11, 13, 12, 0, 0));
+    // 2026-12-13 12:00 IST (06:30 UTC)
+    vi.setSystemTime(new Date("2026-12-13T06:30:00Z"));
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("formats today, yesterday, recent days, older dates, and invalid dates", () => {
+  it("formats today, yesterday, older dates in IST, and invalid dates", () => {
     const cases: Array<[string, string]> = [
-      [new Date(2026, 11, 13, 9, 30, 0).toISOString(), "Today"],
-      [new Date(2026, 11, 12, 20, 0, 0).toISOString(), "Yesterday"],
-      [new Date(2026, 11, 10, 14, 0, 0).toISOString(), "3 days ago"],
-      [new Date(2026, 10, 1, 10, 0, 0).toISOString(), "1 Nov 2026"],
-      ["not-a-date", "not-a-date"],
+      ["2026-12-13T04:00:00Z", "Today · Swiggy"],
+      ["2026-12-12T18:30:00Z", "Today · Swiggy"],
+      ["2026-12-12T18:29:00Z", "Yesterday · Swiggy"],
+      ["2026-12-10T08:30:00Z", "10 Dec 2026 · Swiggy"],
+      ["2026-11-01T04:30:00Z", "1 Nov 2026 · Swiggy"],
+      ["not-a-date", "not-a-date · Swiggy"],
     ];
 
     for (const [iso, expected] of cases) {
       const { unmount } = render(<OrderRow order={makeOrderWithDate(iso)} />);
-      expect(screen.getByText(new RegExp(expected))).toBeInTheDocument();
+      expect(screen.getByText(expected)).toBeInTheDocument();
       unmount();
     }
   });

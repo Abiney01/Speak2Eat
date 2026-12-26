@@ -213,7 +213,19 @@ class InternalCreateOrderRequest(BaseModel):
     restaurant_id: str = Field(min_length=1, max_length=128)
     restaurant_name: str = Field(min_length=1, max_length=MAX_RESTAURANT_NAME_LENGTH)
     placed_at: datetime
+    mood_tag: Literal["COMFORT", "LIGHT", "SPICY_CRAVING", "CELEBRATE", "QUICK", "HEALTHY"] | None = None
     items: list[InternalOrderItemInput] = Field(min_length=1, max_length=MAX_ORDER_ITEMS)
+
+    @field_validator("mood_tag", mode="before")
+    @classmethod
+    def _normalize_mood_tag(cls, value: object) -> str | None:
+        """Accept known mood tags case-insensitively; drop unknown values so orders never fail."""
+        if not isinstance(value, str):
+            return None
+        cleaned = value.strip().upper()
+        if cleaned in {"COMFORT", "LIGHT", "SPICY_CRAVING", "CELEBRATE", "QUICK", "HEALTHY"}:
+            return cleaned
+        return None
 
     @field_validator("idempotency_key", "restaurant_id", "restaurant_name")
     @classmethod
@@ -286,6 +298,7 @@ async def create_order_internal(
             restaurant_name=body.restaurant_name,
             items=[(item.item_id, item.name, item.quantity, item.price_paise) for item in body.items],
             placed_at=body.placed_at,
+            mood_tags=[body.mood_tag] if body.mood_tag else None,
         )
     except IdempotencyConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc

@@ -4,15 +4,12 @@ import { useAddresses } from "../hooks/useProfile";
 import { AddressSheet } from "./AddressSheet";
 import { ChevronDownIcon, Icon, MapPinIcon } from "./ui";
 
-function formatAddressLine(address: DeliveryAddress): string {
+function formatAddressLabel(address: DeliveryAddress): string {
   const label = address.label?.trim();
-  const line1 = address.line1?.trim();
+  if (label) return label;
   const city = address.city?.trim();
-  const location = [line1, city].filter(Boolean).join(", ");
-  if (label && location) {
-    return `${label} · ${location}`;
-  }
-  return label || location;
+  const line1 = address.line1?.trim();
+  return city || line1 || "Address";
 }
 
 function formatAddressAriaLabel(address: DeliveryAddress): string {
@@ -32,10 +29,10 @@ export function AddressChip() {
     addresses.find((addr) => addr.is_default) ?? addresses[0] ?? null;
 
   const chipText = isLoading
-    ? "Loading address"
+    ? "Loading"
     : defaultAddress
-      ? formatAddressLine(defaultAddress)
-      : "Add delivery address";
+      ? formatAddressLabel(defaultAddress)
+      : "Add address";
 
   const ariaLabel = isLoading
     ? "Loading address"
@@ -51,9 +48,9 @@ export function AddressChip() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={ariaLabel}
-        className="inline-flex min-h-12 w-full max-w-full min-w-0 cursor-pointer items-center gap-3 rounded-pill border border-tint-strong bg-tint py-1.5 pr-2 pl-3.5 text-left transition-colors motion-reduce:transition-none hover:bg-tint-strong/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:w-auto sm:min-w-64 sm:max-w-md"
+        className="inline-flex min-h-12 w-full max-w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-pill border border-tint-strong bg-tint px-4 py-1.5 text-left transition-colors motion-reduce:transition-none hover:bg-tint-strong/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:w-auto sm:max-w-48"
       >
-        <Icon size="md" className="text-accent">
+        <Icon size="md" className="shrink-0 text-accent">
           <MapPinIcon />
         </Icon>
         <span className="min-w-0 flex-1">
@@ -64,15 +61,10 @@ export function AddressChip() {
             {chipText}
           </span>
         </span>
-        <span
-          aria-hidden="true"
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-pill bg-surface text-ink"
-        >
-          <ChevronDownIcon
-            strokeWidth="1.6"
-            className={`h-5 w-5 transition-transform duration-(--dur-fast) motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
-          />
-        </span>
+        <ChevronDownIcon
+          strokeWidth="1.8"
+          className={`h-4 w-4 shrink-0 text-ink transition-transform duration-(--dur-fast) motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
+        />
       </button>
 
       <AddressSheet open={open} onClose={() => setOpen(false)} />

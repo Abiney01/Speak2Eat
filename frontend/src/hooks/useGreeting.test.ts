@@ -3,32 +3,44 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getGreeting, useGreeting } from "./useGreeting";
 
 describe("getGreeting", () => {
-  it("returns morning before 12, afternoon 12-16, and evening from 17", () => {
-    expect(getGreeting(null, new Date(2026, 11, 13, 0, 0)).title).toBe(
-      "Good morning!",
-    );
-    expect(getGreeting(null, new Date(2026, 11, 13, 11, 59)).title).toBe(
-      "Good morning!",
-    );
-    expect(getGreeting(null, new Date(2026, 11, 13, 12, 0)).title).toBe(
-      "Good afternoon!",
-    );
-    expect(getGreeting(null, new Date(2026, 11, 13, 16, 59)).title).toBe(
-      "Good afternoon!",
-    );
-    expect(getGreeting(null, new Date(2026, 11, 13, 17, 0)).title).toBe(
+  it("returns morning 05-11, afternoon 12-16, and evening 17-04 in IST", () => {
+    // 00:00 IST == 18:30 UTC previous day
+    expect(getGreeting(null, new Date("2026-12-12T18:30:00Z")).title).toBe(
       "Good evening!",
     );
-    expect(getGreeting(null, new Date(2026, 11, 13, 23, 59)).title).toBe(
+    // 05:00 IST == 23:30 UTC previous day
+    expect(getGreeting(null, new Date("2026-12-12T23:30:00Z")).title).toBe(
+      "Good morning!",
+    );
+    // 11:59 IST == 06:29 UTC
+    expect(getGreeting(null, new Date("2026-12-13T06:29:00Z")).title).toBe(
+      "Good morning!",
+    );
+    // 12:00 IST == 06:30 UTC
+    expect(getGreeting(null, new Date("2026-12-13T06:30:00Z")).title).toBe(
+      "Good afternoon!",
+    );
+    // 16:59 IST == 11:29 UTC
+    expect(getGreeting(null, new Date("2026-12-13T11:29:00Z")).title).toBe(
+      "Good afternoon!",
+    );
+    // 17:00 IST == 11:30 UTC
+    expect(getGreeting(null, new Date("2026-12-13T11:30:00Z")).title).toBe(
+      "Good evening!",
+    );
+    // 23:59 IST == 18:29 UTC
+    expect(getGreeting(null, new Date("2026-12-13T18:29:00Z")).title).toBe(
       "Good evening!",
     );
   });
 
   it("includes first name when present and omits it when blank", () => {
-    const morning = new Date(2026, 11, 13, 9, 30);
+    // 09:30 IST == 04:00 UTC
+    const morning = new Date("2026-12-13T04:00:00Z");
     expect(getGreeting("Asha Rao", morning)).toEqual({
       title: "Good morning, Asha!",
       subtitle: "Craving something delicious today?",
+      period: "morning",
     });
     expect(getGreeting("   ", morning).title).toBe("Good morning!");
   });
@@ -39,16 +51,19 @@ describe("useGreeting", () => {
     vi.useRealTimers();
   });
 
-  it("updates when local time crosses a greeting boundary", () => {
+  it("updates when IST time crosses a greeting boundary", () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 11, 13, 11, 59, 30));
+    // 11:59:30 IST == 06:29:30 UTC
+    vi.setSystemTime(new Date("2026-12-13T06:29:30Z"));
 
     const { result } = renderHook(() => useGreeting("Bala Iyer"));
     expect(result.current.title).toBe("Good morning, Bala!");
+    expect(result.current.period).toBe("morning");
 
     act(() => {
       vi.advanceTimersByTime(60_000);
     });
     expect(result.current.title).toBe("Good afternoon, Bala!");
+    expect(result.current.period).toBe("afternoon");
   });
 });

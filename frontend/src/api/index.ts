@@ -29,6 +29,12 @@ export {
   type UserProfile,
 } from "./profile";
 export {
+  fetchHeaderInsight,
+  parseHeaderInsightResponse,
+  type HeaderInsightCardData,
+  type HeaderInsightResponse,
+} from "./headerInsight";
+export {
   fetchOrders,
   parseOrderListResponse,
   type OrderItemRecord,

@@ -10,6 +10,7 @@ from app.db.repositories.favorites import (
 )
 from app.db.repositories.orders import get_order_repository
 from app.db.repositories.preferences import PreferenceRecord, get_preference_repository
+from app.services.header_insight import invalidate_header_insight_cache
 
 
 class VerifiedOrderNotFoundError(Exception):
@@ -155,3 +156,4 @@ async def wipe_user_taste_data(user_id: int) -> None:
     await get_preference_repository().delete_by_user(user_id)
     await get_favorite_repository().delete_all_by_user(user_id)
     await get_order_repository().clear_mood_tags_by_user(user_id)
+    invalidate_header_insight_cache(user_id)

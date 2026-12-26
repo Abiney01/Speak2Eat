@@ -18,6 +18,7 @@ import {
 } from "./hooks/useAuth";
 import { useCart } from "./hooks/useCart";
 import { useCheckout } from "./hooks/useCheckout";
+import { useHeaderInsight } from "./hooks/useHeaderInsight";
 import { useOperator } from "./hooks/useOperators";
 import { ordersQueryKey } from "./hooks/useOrders";
 import { useProfile } from "./hooks/useProfile";
@@ -78,6 +79,10 @@ function HomeSessionView({
     wasEmptyBefore: boolean;
   }>({ active: false, previousTopOrderId: null, wasEmptyBefore: false });
   const [pendingCheckoutNav, setPendingCheckoutNav] = useState(false);
+  const headerInsightQuery = useHeaderInsight(
+    user?.user_id ?? null,
+    pathname === "/",
+  );
 
   useEffect(() => {
     pathnameRef.current = pathname;
@@ -271,6 +276,10 @@ function HomeSessionView({
       right={headerRight}
       userName={profile?.name}
       onLogoClick={() => navigate("/")}
+      showInsight={Boolean(user)}
+      insightCards={headerInsightQuery.data?.cards}
+      insightLoading={headerInsightQuery.isLoading}
+      insightError={headerInsightQuery.isError}
       footer={
         <div className="flex justify-center border-t border-line pt-4 pb-20 md:pb-0">
           <div className="flex max-w-2xl items-start gap-2 text-left text-sm text-ink-soft">

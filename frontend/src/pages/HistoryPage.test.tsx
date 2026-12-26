@@ -177,6 +177,7 @@ describe("/history route and auth/operator guards", () => {
       requestCheckout: vi.fn().mockResolvedValue(true),
       sendConfirm: vi.fn().mockResolvedValue(true),
       sendCancel: vi.fn().mockResolvedValue(true),
+      removeItem: vi.fn().mockResolvedValue(true),
       clearCheckout: vi.fn(),
     };
     vi.spyOn(useCheckoutHook, "useCheckout").mockImplementation(() => checkoutState);
@@ -336,6 +337,7 @@ describe("/history route and auth/operator guards", () => {
       requestCheckout: vi.fn().mockResolvedValue(true),
       sendConfirm: vi.fn().mockResolvedValue(true),
       sendCancel: vi.fn().mockResolvedValue(true),
+      removeItem: vi.fn().mockResolvedValue(true),
       clearCheckout: vi.fn(),
     });
 

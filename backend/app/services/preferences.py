@@ -8,6 +8,7 @@ from app.db.repositories.preferences import (
     PreferenceRecord,
     get_preference_repository,
 )
+from app.services.header_insight import invalidate_header_insight_cache
 
 MAX_CUISINES = 5
 MAX_DISLIKES = 8
@@ -101,7 +102,7 @@ async def upsert_user_preferences(
 ) -> PreferenceRecord:
     """Create or update preferences for user_id."""
     repo = get_preference_repository()
-    return await repo.upsert_by_user(
+    record = await repo.upsert_by_user(
         user_id,
         cuisines=cuisines,
         spice_level=spice_level,
@@ -111,8 +112,11 @@ async def upsert_user_preferences(
         budget_max_paise=budget_max_paise,
         dislikes=dislikes,
     )
+    invalidate_header_insight_cache(user_id)
+    return record
 
 
 async def delete_user_preferences(user_id: int) -> None:
     """Delete preferences for user_id."""
     await get_preference_repository().delete_by_user(user_id)
+    invalidate_header_insight_cache(user_id)

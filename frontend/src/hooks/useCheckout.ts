@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { RoomEvent, type Participant, type Room } from "livekit-client";
 import { decodeJsonPayload, isAgentParticipant } from "./livekitData";
+import { HEADER_INSIGHT_QUERY_KEY } from "./useHeaderInsight";
 import { ORDERS_QUERY_KEY } from "./useOrders";
 import { VoiceSessionContext } from "./useVoiceSession";
 
@@ -167,6 +168,9 @@ export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
           setCheckout(null);
           if (queryClient) {
             void queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY });
+            void queryClient.invalidateQueries({
+              queryKey: HEADER_INSIGHT_QUERY_KEY,
+            });
           }
         }
       }

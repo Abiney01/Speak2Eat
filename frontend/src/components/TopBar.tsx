@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
-import { useGreeting } from "../hooks/useGreeting";
+import { useGreeting, type GreetingPeriod } from "../hooks/useGreeting";
 import { useOnlineStatus, type OnlineStatus } from "../hooks/useOnlineStatus";
+import type { HeaderInsightCardData } from "../api";
+import { HeaderInsightCard } from "./HeaderInsightCard";
 import { BrandMark } from "./ui";
 
 interface TopBarProps {
@@ -8,37 +10,90 @@ interface TopBarProps {
   right?: ReactNode;
   userName?: string | null;
   onLogoClick?: () => void;
+  showInsight?: boolean;
+  insightCards?: HeaderInsightCardData[];
+  insightLoading?: boolean;
+  insightError?: boolean;
 }
 
 const STATUS_CONFIG: Record<
   OnlineStatus,
-  { label: string; dotClass: string; textClass: string }
+  { label: string; dotClass: string }
 > = {
   online: {
     label: "Online",
-    dotClass: "bg-online",
-    textClass: "text-online",
+    dotClass: "rounded-pill border-2 border-surface bg-online",
   },
   reconnecting: {
     label: "Reconnecting",
-    dotClass: "bg-line-strong",
-    textClass: "text-ink-soft",
+    dotClass: "rounded-pill border-2 border-line-strong bg-surface",
   },
   offline: {
     label: "Offline",
-    dotClass: "bg-ink",
-    textClass: "font-medium text-ink",
+    dotClass: "rounded-[2px] border-2 border-surface bg-ink",
   },
 };
 
-export function TopBar({ center, right, userName, onLogoClick }: TopBarProps) {
+function GreetingIcon({ period }: { period: GreetingPeriod }) {
+  if (period === "evening") {
+    return (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 20 20"
+        fill="none"
+        className="h-5 w-5 shrink-0 text-accent"
+      >
+        <path
+          d="M14.8 12.6A6 6 0 0 1 7.4 5.2a6.2 6.2 0 1 0 7.4 7.4Z"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 20 20"
+      fill="none"
+      className="h-5 w-5 shrink-0 text-accent"
+    >
+      <circle
+        cx="10"
+        cy="10"
+        r={period === "afternoon" ? "4" : "3.5"}
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <path
+        d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function TopBar({
+  center,
+  right,
+  userName,
+  onLogoClick,
+  showInsight = false,
+  insightCards,
+  insightLoading = false,
+  insightError = false,
+}: TopBarProps) {
   const greeting = useGreeting(userName);
   const onlineStatus = useOnlineStatus();
   const statusInfo = STATUS_CONFIG[onlineStatus];
 
   return (
     <header className="px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:px-8">
-      <div className="mx-auto flex max-w-page flex-col gap-3 rounded-panel border border-line bg-surface px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 lg:min-h-20 lg:gap-4 lg:py-2.5">
+      <div className="mx-auto flex max-w-page flex-col gap-3 rounded-panel border border-line bg-surface px-4 py-3 shadow-card sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-3 sm:gap-y-3 sm:px-5 lg:min-h-24 lg:flex-nowrap lg:gap-4 lg:py-3">
+        {/* Brand + Avatar group */}
         <div className="flex min-h-12 items-center justify-between gap-2 sm:contents">
           {onLogoClick ? (
             <button
@@ -56,70 +111,99 @@ export function TopBar({ center, right, userName, onLogoClick }: TopBarProps) {
           )}
 
           <div className="flex shrink-0 items-center gap-2.5 sm:order-6">
-            <div
-              role="status"
-              aria-live="polite"
-              aria-label={`Connection status: ${statusInfo.label}`}
-              className="inline-flex items-center gap-1.5 text-sm"
-            >
-              <span
-                aria-hidden="true"
-                className={`h-2 w-2 shrink-0 rounded-pill ${statusInfo.dotClass}`}
-              />
-              <span className={`hidden sm:inline ${statusInfo.textClass}`}>
-                {statusInfo.label}
-              </span>
-            </div>
-
             {right && (
               <>
                 <span
                   aria-hidden="true"
-                  className="hidden h-8 w-px shrink-0 bg-line sm:block"
+                  className="hidden h-9 w-px shrink-0 bg-line lg:block"
                 />
-                {right}
+                <div className="relative inline-flex shrink-0 items-center">
+                  {right}
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className="pointer-events-none absolute right-0.5 bottom-0.5 flex items-center justify-center"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-3 w-3 shrink-0 ${statusInfo.dotClass}`}
+                    />
+                    <span className="sr-only">
+                      Connection status: {statusInfo.label}
+                    </span>
+                  </span>
+                </div>
               </>
+            )}
+            {!right && (
+              <span role="status" aria-live="polite" className="inline-flex items-center">
+                <span
+                  aria-hidden="true"
+                  className={`h-3 w-3 shrink-0 ${statusInfo.dotClass}`}
+                />
+                <span className="sr-only">
+                  Connection status: {statusInfo.label}
+                </span>
+              </span>
             )}
           </div>
         </div>
 
         <span
           aria-hidden="true"
-          className="hidden h-8 w-px shrink-0 bg-line lg:order-2 lg:block"
+          className="hidden h-9 w-px shrink-0 bg-line lg:order-2 lg:block"
         />
 
-        <div className="hidden min-w-0 items-center gap-2.5 sm:order-3 sm:flex">
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 20 20"
-            fill="none"
-            className="h-5 w-5 shrink-0 text-accent"
-          >
-            <circle cx="10" cy="10" r="3.5" stroke="currentColor" strokeWidth="1.6" />
-            <path
-              d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-            />
-          </svg>
+        {/* Greeting (IST icon, waving hand emoji, curved accent underline) */}
+        <div className="hidden min-w-0 items-center gap-2.5 sm:order-2 sm:flex lg:order-3">
+          <GreetingIcon period={greeting.period} />
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold leading-tight text-ink lg:text-base">
-              {greeting.title}
+              {greeting.title}{" "}
+              <span aria-hidden="true" role="img">
+                👋
+              </span>
             </p>
-            <p className="hidden truncate text-sm leading-tight text-ink-soft lg:block">
-              {greeting.subtitle}
-            </p>
+            <div className="hidden lg:block">
+              <p className="truncate text-sm leading-tight text-ink-soft">
+                {greeting.subtitle}
+              </p>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 110 8"
+                fill="none"
+                className="mt-0.5 h-2 w-24 text-warm-stroke"
+              >
+                <path
+                  d="M2 6C30 1.5 76 1.5 108 5.5"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </div>
           </div>
         </div>
 
+        {/* Fun Fact / Craving now rotating card (Home only) */}
+        {showInsight && (
+          <div className="min-w-0 w-full sm:order-7 sm:basis-full lg:order-4 lg:flex lg:w-auto lg:basis-auto lg:flex-1 lg:justify-center">
+            <HeaderInsightCard
+              cards={insightCards}
+              isLoading={insightLoading}
+              isError={insightError}
+            />
+          </div>
+        )}
+
         <span
           aria-hidden="true"
-          className="hidden h-8 w-px shrink-0 bg-line sm:order-4 sm:block"
+          className="hidden h-9 w-px shrink-0 bg-line lg:order-5 lg:block"
         />
 
+        {/* Compact address pill */}
         {center && (
-          <div className="min-w-0 sm:order-5 sm:flex sm:flex-1 sm:justify-center">
+          <div className="min-w-0 sm:order-4 sm:flex sm:shrink-0 sm:justify-end lg:order-5">
             {center}
           </div>
         )}

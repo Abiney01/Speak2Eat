@@ -37,9 +37,9 @@ Show a diff and wait for explicit approval before saving changes to:
 - Optional before a release: run `npx knip` in frontend to find unused files and exports (not part of CI).
 
 ## Last verified check results (2026-12-26)
-- Backend: `uv run pytest` → `101 passed, 3 skipped, 7 warnings` (live-Postgres tests skipped); `uv run ruff check .` → `All checks passed!`
-- Agent: `uv run pytest` → `230 passed`; `uv run ruff check .` → `All checks passed!`
-- Frontend: `npm.cmd run build` → passed (chunk > 500 kB warning); `npm.cmd run lint` (`oxlint`) → `0 errors, 9 warnings` across 106 files; `npm.cmd test` (`vitest run`) → `120 passed` across 24 test files.
+- Backend: `uv run pytest` → `111 passed, 3 skipped, 7 warnings` (live-Postgres tests skipped); `uv run ruff check .` → `All checks passed!`
+- Agent: `uv run pytest` → `240 passed`; `uv run ruff check .` → `4 errors` (pre-existing in `guard.py`, `tests/test_cart_safety_replay.py`, `tools/dispatcher.py`; 0 in `tests/test_shared_menu_sync.py`).
+- Frontend: `npm.cmd run build` → passed (`✓ built in 484ms`, chunk > 500 kB warning); `npm.cmd run lint` (`oxlint`) → `0 errors, 9 warnings` across 110 files; `npm.cmd test` (`vitest run`) → `129 passed` across 25 test files.
 
 ---
 
@@ -48,7 +48,7 @@ Show a diff and wait for explicit approval before saving changes to:
 ## Current State
 - Last verified: 2026-12-26
 - Implemented end-to-end in simulated mode:
-  - Backend: auth/sessions, CSRF/CSP, Redis rate limits/budgets, profile/addresses/operators, idempotent internal order persistence + cursor-paginated `/api/orders`, structured `/api/preferences`, `/api/favorites/{restaurants,dishes}`, `/api/me/taste-data`, `/api/internal/users/{user_id}/taste-profile`, `/api/internal/last-order/{user_id}`, `/api/internal/preferences/{user_id}`, `/api/livekit/internal/{release,budget}`, and internal `/api/internal/{usual,past-orders,pairings}/{user_id}` endpoints (no prices, `FAILED` excluded, `SIMULATED` included).
+  - Backend: auth/sessions, CSRF/CSP, Redis rate limits/budgets, profile/addresses/operators, idempotent internal order persistence (now accepting `mood_tag` with unknown values dropped to `null`) + cursor-paginated `/api/orders`, structured `/api/preferences`, `/api/favorites/{restaurants,dishes}`, `/api/me/header-insight` (IST time-slot suggestions from `shared/mock_menu.json`, fail-closed diet/allergy filtering, placeholder-only LLM wording with 3s timeout & Redis cache), `/api/me/taste-data`, `/api/internal/users/{user_id}/taste-profile`, `/api/internal/last-order/{user_id}`, `/api/internal/preferences/{user_id}`, `/api/livekit/internal/{release,budget}`, and internal `/api/internal/{usual,past-orders,pairings}/{user_id}` endpoints (no prices, `FAILED` excluded, `SIMULATED` included).
   - Agent: `MockFoodProvider` (loads `agent/tests/fixtures/mock_menu.json` by default via `include_fixtures=True`, with `fixtures_only=True` option; tagged with `diet`, `cuisine`, `spice`, `allergens`, `course`, `is_featured`), `normalize_dish_tags`, `menu_match.py`, `safety_phrases.py`, fish allergy keywords, confirmation gate (`CheckoutState` + single-use `ConfirmToken`), checkout-only mode after session limit (`CHECKOUT_ONLY_DURATION_SECONDS = 300`, `agent_state="checkout_only"`), voice + chat mode (`chat_handler.py`), simulated order persistence, `get_last_order`/`get_usual_order`/`get_past_orders`/`get_pairings`/`get_preferences`/`set_preference`/`get_recommendations` (`new_only`, `restaurant_count`, `dishes_per_restaurant`, `cuisine`, `distinct_cuisines`, `spice`, `diet`, `max_price_rupees`, `exclude_already_offered`, `reset_filters`), same-turn cuisine relaxation on empty search, and `add_to_cart` diet/allergy/dislike guard.
   - **Budget is per order — it ranks and warns, and never blocks**: `budget_min_paise` and `budget_max_paise` are not per-dish hard filters. Dishes within `budget_max_paise` rank first and dishes above it are marked `over_budget=true`. Cart and checkout emit a one-time edge-triggered over-budget warning in integer paise without blocking adding or ordering.
   - Frontend: Login, Operator, Home (voice + chat mode), `/checkout`, `/history`, and `/profile`. (Note: 2 tests in `src/pages/HistoryPage.test.tsx` currently fail; see above.)

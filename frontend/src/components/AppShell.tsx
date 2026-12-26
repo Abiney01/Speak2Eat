@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { HeaderInsightCardData } from "../api";
 import { TopBar } from "./TopBar";
 
 interface AppShellProps {
@@ -8,6 +9,10 @@ interface AppShellProps {
   footer?: ReactNode;
   userName?: string | null;
   onLogoClick?: () => void;
+  showInsight?: boolean;
+  insightCards?: HeaderInsightCardData[];
+  insightLoading?: boolean;
+  insightError?: boolean;
   children: ReactNode;
 }
 
@@ -18,6 +23,10 @@ export function AppShell({
   footer,
   userName,
   onLogoClick,
+  showInsight = false,
+  insightCards,
+  insightLoading = false,
+  insightError = false,
   children,
 }: AppShellProps) {
   return (
@@ -28,6 +37,10 @@ export function AppShell({
         right={right}
         userName={userName}
         onLogoClick={onLogoClick}
+        showInsight={showInsight}
+        insightCards={insightCards}
+        insightLoading={insightLoading}
+        insightError={insightError}
       />
       <main className="mx-auto flex w-full max-w-page flex-1 flex-col gap-8 px-4 py-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-8">
         {children}

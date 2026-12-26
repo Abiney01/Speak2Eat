@@ -19,6 +19,9 @@
   --tint: #F9E1D2;      /* Soft orange tint: selected cards, info banners, badges */
   --tint-strong: #F3CBB1;
   --online: #15803D;    /* Header online status dot & text */
+  --warm: #F6D98B;        /* Header Fun Fact badge fill ONLY (never --live) */
+  --warm-ink: #3B2800;    /* High-contrast text/icon on --warm */
+  --warm-stroke: #F5B82E; /* Header greeting curved accent stroke ONLY */
   --mark-bars: #1F2428; /* BrandMark bars (theme-independent) */
   --mark-u: #FFFFFF;    /* BrandMark U-shape and stem (theme-independent) */
   --shadow-card: 0 2px 10px -2px rgb(34 31 27 / 0.06), 0 1px 3px 0 rgb(34 31 27 / 0.04);
@@ -51,6 +54,9 @@
   --color-tint: var(--tint);
   --color-tint-strong: var(--tint-strong);
   --color-online: var(--online);
+  --color-warm: var(--warm);
+  --color-warm-ink: var(--warm-ink);
+  --color-warm-stroke: var(--warm-stroke);
   --color-mark-bars: var(--mark-bars);
   --color-mark-u: var(--mark-u);
 

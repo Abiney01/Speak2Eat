@@ -87,7 +87,9 @@ PostgreSQL + pgvector (Prisma)     Redis (sessions, short caches)
 speak2eat/
 ├── README.md
 ├── docker-compose.yml              # Postgres+pgvector, Redis, Kokoro, LiveKit
-├── .env.example                    # Development environment template (copied by init scripts)
+├── shared/
+│   └── mock_menu.json              # Shared canonical mock catalog (8 restaurants, 57 dishes) synced with MockFoodProvider
+├── .env.example                    # Development environment template (includes HEADER_INSIGHT_* settings)
 ├── .env.production.example         # Production profile template (replace change-me values)
 ├── .gitignore
 ├── scripts/
