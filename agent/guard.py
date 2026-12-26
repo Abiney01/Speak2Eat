@@ -47,9 +47,71 @@ _PRICE_RE = re.compile(
     re.IGNORECASE,
 )
 _CART_CLAIM_RE = re.compile(
-    r"\b(in your cart|your cart has|cart total|added .+ to (?:your )?cart)\b",
+    r"\b("
+    r"in your cart"
+    r"|your cart has"
+    r"|cart total"
+    r"|added .+ to (?:your )?cart"
+    r"|(?:set|updated|changed) .+ to \d+"
+    r"|now have \d+"
+    r")\b",
     re.IGNORECASE,
 )
+_CART_SUMMARY_RE = re.compile(
+    r"\b(in your cart|your cart has|cart total)\b",
+    re.IGNORECASE,
+)
+
+_NUMBER_WORDS: dict[str, int] = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
+
+
+def _extract_stated_quantity(text_lower: str, item_name_lower: str) -> int | None:
+    """Return an explicitly stated quantity adjacent to item_name_lower, or None."""
+    # Allow matching the full name or a distinctive leading phrase (>= 2 words)
+    variants = [item_name_lower]
+    words = item_name_lower.split()
+    if len(words) >= 2:
+        variants.append(" ".join(words[:2]))
+    for variant in variants:
+        esc = re.escape(variant)
+        # "<num> (x|of)? <item>"
+        m_before = re.search(
+            rf"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:x\s+|of\s+|more\s+)?{esc}\b",
+            text_lower,
+        )
+        if m_before:
+            raw = m_before.group(1)
+            return int(raw) if raw.isdigit() else _NUMBER_WORDS[raw]
+        # "<item> (x|to|=) <num>"
+        m_after = re.search(
+            rf"\b{esc}(?:[^.,;\n]{{0,24}}?)\s*(?:x\s*|to\s+|=\s*)(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b",
+            text_lower,
+        )
+        if m_after:
+            raw = m_after.group(1)
+            return int(raw) if raw.isdigit() else _NUMBER_WORDS[raw]
+    return None
+
+
+def _item_mentioned(text_lower: str, item_name_lower: str) -> bool:
+    """Return True if the full item name or its first two words appear in text_lower."""
+    if item_name_lower in text_lower:
+        return True
+    words = item_name_lower.split()
+    if len(words) >= 2 and " ".join(words[:2]) in text_lower:
+        return True
+    return False
 
 
 _DEFERRED_ACTION_RE = re.compile(
@@ -149,10 +211,26 @@ def verify_spoken_reply(
         return render_cart_summary(cart)
 
     if claims_cart:
-        if not cart_names:
+        if not cart_items:
             return render_cart_summary(cart)
         lowered = reply_text.lower()
-        if not any(name in lowered for name in cart_names):
+        real_items = [
+            (str(item.get("name", "")).strip().lower(), int(item.get("quantity", 1)))
+            for item in cart_items
+            if str(item.get("name", "")).strip()
+        ]
+        mentioned_items = [
+            (name, qty) for name, qty in real_items if _item_mentioned(lowered, name)
+        ]
+        if not mentioned_items:
             return render_cart_summary(cart)
+        # Full cart summaries must mention every item currently in the cart.
+        if _CART_SUMMARY_RE.search(reply_text) and len(mentioned_items) < len(real_items):
+            return render_cart_summary(cart)
+        # Every mentioned item with an explicit quantity must match the real cart quantity.
+        for name, real_qty in mentioned_items:
+            stated_qty = _extract_stated_quantity(lowered, name)
+            if stated_qty is not None and stated_qty != real_qty:
+                return render_cart_summary(cart)
 
     return reply_text

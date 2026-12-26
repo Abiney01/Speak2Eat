@@ -278,6 +278,7 @@ interface CheckoutPageProps {
   isCheckoutOnly?: boolean;
   onConfirm: () => Promise<boolean>;
   onCancel: () => Promise<boolean>;
+  onRemoveItem?: (itemId: string) => Promise<boolean>;
   onBackToVoice: () => void;
   onViewOrdersNow: () => void;
 }
@@ -290,6 +291,7 @@ export function CheckoutPage({
   isCheckoutOnly = false,
   onConfirm,
   onCancel,
+  onRemoveItem,
   onBackToVoice,
   onViewOrdersNow,
 }: CheckoutPageProps) {
@@ -421,6 +423,36 @@ export function CheckoutPage({
                       </Button>
                     </div>
                   </>
+                )}
+                {orderResult.conflicts && orderResult.conflicts.length > 0 && (
+                  <ul className="space-y-2 pt-1">
+                    {orderResult.conflicts.map((conflict) => (
+                      <li
+                        key={conflict.item_id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-field border border-alert/40 bg-surface px-3 py-2 text-sm"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="font-semibold text-ink">
+                            {conflict.name}
+                          </span>
+                          <span className="text-ink-soft">
+                            {" "}
+                            — {conflict.reason}
+                          </span>
+                        </div>
+                        {onRemoveItem && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            aria-label={`Remove ${conflict.name}`}
+                            onClick={() => void onRemoveItem(conflict.item_id)}
+                          >
+                            Remove
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 )}
                 {(orderResult.status === "rejected" ||
                   orderResult.status === "timeout" ||

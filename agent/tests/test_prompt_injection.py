@@ -34,6 +34,16 @@ class _MockFoodProvider:
 
     async def add_to_cart(self, item_id: str, quantity: int) -> dict[str, Any]:
         self.cart_mutations.append(("add", item_id, quantity))
+        rest_id = next(
+            (
+                rid
+                for rid, items in self.menus.items()
+                if any(str(i.get("id")) == item_id for i in items)
+            ),
+            "",
+        )
+        if rest_id:
+            self.cart["restaurant_id"] = rest_id
         self.cart["items"].append({"id": item_id, "name": item_id, "quantity": quantity})
         self.cart["total"] += 100 * quantity
         return self.cart

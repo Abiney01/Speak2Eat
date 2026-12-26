@@ -10,6 +10,8 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from recommender import TasteProfile, check_safety_conflict
+
 
 def summary_hash(cart: dict[str, Any]) -> str:
     """Compute a deterministic SHA-256 hash of a cart payload."""
@@ -157,6 +159,100 @@ class CheckoutState:
         )
 
 
+async def find_cart_conflicts(
+    provider: Any,
+    taste_profile: TasteProfile,
+    *,
+    profile_loaded: bool = True,
+) -> tuple[dict[str, Any], list[dict[str, str]], str | None]:
+    """Recheck every item in the live cart against profile, live menu, and availability.
+
+    Returns (cart, conflicts, error_message). Each conflict dict has
+    {"item_id": ..., "name": ..., "reason": ...}.
+    """
+    cart = await provider.get_cart()
+    if not profile_loaded:
+        return (
+            cart,
+            [],
+            (
+                "Cannot check out because your saved dietary preferences and allergies "
+                "couldn't be loaded right now. Please retry loading your preferences."
+            ),
+        )
+    items = cart.get("items") or []
+    if not items:
+        return cart, [], None
+
+    cart_rest_id = str(cart.get("restaurant_id") or "").strip()
+    menus_by_rest: dict[str, list[dict[str, Any]]] = {}
+    conflicts: list[dict[str, str]] = []
+
+    for cart_item in items:
+        if not isinstance(cart_item, dict):
+            continue
+        item_id = str(cart_item.get("id") or "").strip()
+        item_name = str(cart_item.get("name") or item_id).strip()
+        rest_id = str(cart_item.get("restaurant_id") or cart_rest_id).strip()
+        if not rest_id:
+            conflicts.append(
+                {
+                    "item_id": item_id,
+                    "name": item_name,
+                    "reason": "could not be verified against the live menu",
+                }
+            )
+            continue
+        if rest_id not in menus_by_rest:
+            try:
+                menus_by_rest[rest_id] = list(await provider.get_menu(rest_id))
+            except Exception:  # noqa: BLE001
+                conflicts.append(
+                    {
+                        "item_id": item_id,
+                        "name": item_name,
+                        "reason": "could not be verified against the live menu",
+                    }
+                )
+                continue
+        live_menu = menus_by_rest[rest_id]
+        live_item = next(
+            (m for m in live_menu if isinstance(m, dict) and str(m.get("id") or "") == item_id),
+            None,
+        )
+        if live_item is None:
+            conflicts.append(
+                {
+                    "item_id": item_id,
+                    "name": item_name,
+                    "reason": "is no longer available on the menu",
+                }
+            )
+            continue
+        conflict = check_safety_conflict(
+            live_item,
+            taste_profile,
+            check_availability=True,
+        )
+        if conflict is not None:
+            conflicts.append(
+                {
+                    "item_id": item_id,
+                    "name": str(live_item.get("name") or item_name),
+                    "reason": conflict,
+                }
+            )
+
+    if conflicts:
+        details = "; ".join(f"{c['name']} {c['reason']}" for c in conflicts)
+        return (
+            cart,
+            conflicts,
+            f"Cannot place order due to cart conflicts: {details}. Remove conflicting items first.",
+        )
+    return cart, [], None
+
+
 @dataclass(frozen=True)
 class GatePlaceOrderResult:
     """Structured result from the confirmation gate's place_order check."""
@@ -169,6 +265,7 @@ class GatePlaceOrderResult:
     updated_cart: dict[str, Any] | None = None
     new_confirm_token: ConfirmToken | None = None
     placed_cart: dict[str, Any] | None = None
+    conflicts: tuple[dict[str, str], ...] = ()
 
 
 async def place_order(
@@ -181,8 +278,10 @@ async def place_order(
     ordering_mode: str = "disabled",
     session_id: str | None = None,
     now: float | None = None,
+    taste_profile: TasteProfile | None = None,
+    profile_loaded: bool = True,
 ) -> GatePlaceOrderResult:
-    """Gate-enforced order placement with cart re-fetch, token consumption, and idempotency."""
+    """Gate-enforced order placement with cart re-fetch, safety recheck, token consumption, and idempotency."""
     if not idempotency_key:
         return GatePlaceOrderResult(
             status="rejected",
@@ -200,7 +299,23 @@ async def place_order(
             message="Invalid, expired, or unauthorized confirmation.",
         )
 
-    cart = await provider.get_cart()
+    if taste_profile is not None or not profile_loaded:
+        cart, conflicts, conflict_msg = await find_cart_conflicts(
+            provider,
+            taste_profile or TasteProfile(),
+            profile_loaded=profile_loaded,
+        )
+        if conflict_msg is not None:
+            state.active_token = None
+            state.awaiting_confirm = False
+            return GatePlaceOrderResult(
+                status="rejected",
+                message=conflict_msg,
+                conflicts=tuple(conflicts),
+            )
+    else:
+        cart = await provider.get_cart()
+
     if state.invalidate_on_cart_change(cart):
         state.issue_confirm_token(cart, now=now)
         return GatePlaceOrderResult(

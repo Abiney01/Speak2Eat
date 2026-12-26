@@ -10,7 +10,7 @@ from dataclasses import replace
 from difflib import SequenceMatcher
 from typing import Any
 
-from gate import CheckoutState, render_cart_summary
+from gate import CheckoutState, find_cart_conflicts, render_cart_summary
 from menu_match import match_menu_item
 from recommender import (
     FavoriteDishRef,
@@ -806,58 +806,29 @@ class ToolDispatcher:
                     "Cannot add items because your saved dietary preferences and allergies "
                     "couldn't be loaded right now. Please ask me to retry loading your preferences."
                 )
-            resolved_id, err = await self.resolve_item(args.item_id)
-            if err is not None or resolved_id is None:
-                return err or "Tool error: could not find item (lookup error, not unavailable)."
-
-            # Determine the item's own restaurant and verify against its fresh live menu
-            known_entry = self._known_items.get(resolved_id)
-            item_rest_id = (
-                str(known_entry.get("restaurant_id") or "")
-                if known_entry is not None
-                else ""
-            )
-            menu_item = next(
-                (i for i in self._current_menu_items if str(i.get("id") or "") == resolved_id),
-                None,
-            )
-            if menu_item is not None and not item_rest_id:
-                item_rest_id = str(menu_item.get("restaurant_id") or self._current_menu_restaurant_id or "")
-
-            if item_rest_id and (menu_item is None or str(menu_item.get("restaurant_id") or "") != item_rest_id):
-                try:
-                    live_menu = await self._provider.get_menu(item_rest_id)
-                except Exception:  # noqa: BLE001
-                    return (
-                        f"Tool error: could not load the live menu for restaurant '{item_rest_id}'. "
-                        "This is a lookup error, not an unavailable item."
-                    )
-                self._menus_by_restaurant[item_rest_id] = list(live_menu)
-                self._record_known_items(live_menu, restaurant_id=item_rest_id)
-                menu_item = next(
-                    (i for i in live_menu if str(i.get("id") or "") == resolved_id),
-                    None,
-                )
-                if menu_item is None:
-                    return (
-                        f"Tool error: could not find item '{resolved_id}' on restaurant '{item_rest_id}' menu. "
-                        "This is a lookup error, not an unavailable item."
-                    )
-
-            if menu_item is not None:
-                conflict = check_safety_conflict(
-                    menu_item,
-                    self._taste_profile,
-                    check_availability=True,
-                )
-                if conflict is not None:
-                    item_name = wrap_untrusted_text(str(menu_item.get("name") or resolved_id), field="dish_name")
-                    return (
-                        f"Cannot add {item_name} to the cart because it {conflict}. "
-                        "Explain this reason to the user."
-                    )
             current_cart = await self._provider.get_cart()
             current_items = current_cart.get("items", [])
+
+            # If the reference is not an exact menu/cart id, try matching items in the cart first
+            # so "add one more parotta" resolves to the matching cart item or asks if ambiguous.
+            cart_resolved_id, cart_ambig_err = self._resolve_cart_item_or_ambiguity(
+                args.item_id, current_items
+            )
+            if cart_ambig_err is not None:
+                return cart_ambig_err
+            if cart_resolved_id is not None:
+                resolved_id = cart_resolved_id
+            else:
+                resolved_id, err = await self.resolve_item(args.item_id)
+                if err is not None or resolved_id is None:
+                    return err or "Tool error: could not find item (lookup error, not unavailable)."
+
+            menu_item, item_rest_id, known_entry, safety_err = await self._validate_item_for_cart(
+                resolved_id, current_cart=current_cart
+            )
+            if safety_err is not None:
+                return safety_err
+
             cart_rest_id = str(current_cart.get("restaurant_id") or "")
             if current_items and item_rest_id and cart_rest_id and cart_rest_id != item_rest_id:
                 cart_rest_name_raw = str(current_cart.get("restaurant_name") or cart_rest_id)
@@ -904,24 +875,52 @@ class ToolDispatcher:
 
         if tool_name == "remove_from_cart":
             assert isinstance(args, CartItemRemoveArgs)
-            resolved_id, err = await self.resolve_item(args.item_id)
-            if err is not None or resolved_id is None:
-                return err or "Tool error: unknown item."
+            current_cart = await self._provider.get_cart()
+            current_items = current_cart.get("items", [])
+            cart_resolved_id, cart_ambig_err = self._resolve_cart_item_or_ambiguity(
+                args.item_id, current_items
+            )
+            if cart_ambig_err is not None:
+                return cart_ambig_err
+            if cart_resolved_id is not None:
+                resolved_id = cart_resolved_id
+            else:
+                resolved_id, err = await self.resolve_item(args.item_id)
+                if err is not None or resolved_id is None:
+                    return err or "Tool error: unknown item."
             updated = await self._provider.remove_from_cart(resolved_id)
             self._checkout_state.invalidate_on_cart_change(updated)
             return _format_cart_result(updated) + self._budget_warning_for_cart(updated)
 
         if tool_name == "set_cart_item_quantity":
             assert isinstance(args, CartItemSetArgs)
-            resolved_id, err = await self.resolve_item(args.item_id)
-            if err is not None or resolved_id is None:
-                return err or "Tool error: unknown item."
             current_cart = await self._provider.get_cart()
             current_items = current_cart.get("items", [])
-            existing_ids = {str(i.get("id", "")) for i in current_items}
-            if resolved_id not in existing_ids and len(current_items) >= MAX_ITEMS_PER_CART:
-                raise ValueError(f"Cart cannot exceed {MAX_ITEMS_PER_CART} distinct items")
-            updated = await self._provider.set_cart_item_quantity(resolved_id, args.quantity)
+            cart_resolved_id, cart_ambig_err = self._resolve_cart_item_or_ambiguity(
+                args.item_id, current_items
+            )
+            if cart_ambig_err is not None:
+                return cart_ambig_err
+            if cart_resolved_id is None:
+                cleaned = _clean_ref(args.item_id)
+                return (
+                    f"Tool error: item '{cleaned}' is not in your cart. "
+                    "set_cart_item_quantity can only change items already in the cart; "
+                    "use add_to_cart to add a new item."
+                )
+            cart_item = next(
+                (i for i in current_items if str(i.get("id") or "") == cart_resolved_id),
+                None,
+            )
+            existing_qty = int(cart_item.get("quantity", 1)) if cart_item is not None else 0
+            new_qty = 1 if args.quantity is None else int(args.quantity)
+            if new_qty > existing_qty:
+                _, _, _, safety_err = await self._validate_item_for_cart(
+                    cart_resolved_id, current_cart=current_cart
+                )
+                if safety_err is not None:
+                    return safety_err
+            updated = await self._provider.set_cart_item_quantity(cart_resolved_id, args.quantity)
             self._checkout_state.invalidate_on_cart_change(updated)
             return _format_cart_result(updated) + self._budget_warning_for_cart(updated)
 
@@ -1807,12 +1806,206 @@ class ToolDispatcher:
             return f"Saved {args.field}={merged_value}.{cart_changed_note}"
 
         # request_checkout: summary only, never places an order
-        cart = await self._provider.get_cart()
+        cart, conflicts, conflict_msg = await find_cart_conflicts(
+            self._provider,
+            self._taste_profile,
+            profile_loaded=self._profile_loaded,
+        )
+        if conflict_msg is not None:
+            self._checkout_state.active_token = None
+            self._checkout_state.awaiting_confirm = False
+            return conflict_msg
         self._checkout_state.issue_confirm_token(cart)
         return (
             f"{render_cart_summary(cart)}{self._budget_warning_for_cart(cart)} "
             "Tap Confirm in the app to place the order."
         )
+
+    def _resolve_cart_item_or_ambiguity(
+        self,
+        ref: str,
+        cart_items: list[dict[str, Any]],
+    ) -> tuple[str | None, str | None]:
+        """Resolve ref against items already in the cart.
+
+        Returns:
+        - (item_id, None) for a unique match in the cart
+        - (None, message) when multiple cart items match (ask the user to clarify)
+        - (None, None) when no cart item matches
+        """
+        if not cart_items:
+            return None, None
+        cleaned = _clean_ref(ref)
+        if not cleaned:
+            return None, None
+
+        # 1. Exact ID in cart
+        for c in cart_items:
+            cid = str(c.get("id") or "")
+            if cid == cleaned:
+                return cid, None
+
+        q_lower = cleaned.lower()
+
+        # 2. Exact name (case-insensitive)
+        exact_names = [
+            c for c in cart_items if str(c.get("name") or "").strip().lower() == q_lower
+        ]
+        if len(exact_names) == 1:
+            return str(exact_names[0].get("id") or ""), None
+        if len(exact_names) > 1:
+            options = ", ".join(
+                f"{wrap_untrusted_text(str(c.get('name') or ''), field='dish_name')} (id={c.get('id', '')})"
+                for c in exact_names[:5]
+            )
+            return None, (
+                f"Multiple items in your cart match '{cleaned}': {options}. "
+                "Ask the user which one they mean before changing the cart."
+            )
+
+        # 3. Normalized substring
+        sub_matches = [
+            c
+            for c in cart_items
+            if q_lower in " ".join(str(c.get("name") or "").lower().split())
+        ]
+        if len(sub_matches) == 1:
+            return str(sub_matches[0].get("id") or ""), None
+        if len(sub_matches) > 1:
+            options = ", ".join(
+                f"{wrap_untrusted_text(str(c.get('name') or ''), field='dish_name')} (id={c.get('id', '')})"
+                for c in sub_matches[:5]
+            )
+            return None, (
+                f"Multiple items in your cart match '{cleaned}': {options}. "
+                "Ask the user which one they mean before changing the cart."
+            )
+
+        # 4. Fuzzy match (difflib ratio >= 0.85)
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for c in cart_items:
+            name_norm = " ".join(str(c.get("name") or "").lower().split())
+            ratio = SequenceMatcher(None, q_lower, name_norm).ratio()
+            scored.append((ratio, c))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        if scored and scored[0][0] >= 0.85:
+            best_score, best_cand = scored[0]
+            runner_up = scored[1][0] if len(scored) > 1 else 0.0
+            if len(scored) == 1 or (best_score - runner_up) >= 0.05:
+                return str(best_cand.get("id") or ""), None
+            close = [c for s, c in scored if s >= 0.85]
+            options = ", ".join(
+                f"{wrap_untrusted_text(str(c.get('name') or ''), field='dish_name')} (id={c.get('id', '')})"
+                for c in close[:5]
+            )
+            return None, (
+                f"Multiple items in your cart are close to '{cleaned}': {options}. "
+                "Ask the user which one they mean before changing the cart."
+            )
+
+        return None, None
+
+    async def _validate_item_for_cart(
+        self,
+        resolved_id: str,
+        *,
+        current_cart: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str, dict[str, Any] | None, str | None]:
+        """Enforce profile-loaded check, live menu lookup, and safety/availability conflict check.
+
+        Returns (menu_item, item_rest_id, known_entry, error_message_or_None).
+        """
+        if not self._profile_loaded:
+            return (
+                None,
+                "",
+                None,
+                (
+                    "Cannot add or increase items because your saved dietary preferences and allergies "
+                    "couldn't be loaded right now. Please ask me to retry loading your preferences."
+                ),
+            )
+
+        known_entry = self._known_items.get(resolved_id)
+        item_rest_id = (
+            str(known_entry.get("restaurant_id") or "")
+            if known_entry is not None
+            else ""
+        )
+        menu_item = next(
+            (i for i in self._current_menu_items if str(i.get("id") or "") == resolved_id),
+            None,
+        )
+        if menu_item is not None and not item_rest_id:
+            item_rest_id = str(
+                menu_item.get("restaurant_id") or self._current_menu_restaurant_id or ""
+            )
+        if not item_rest_id and current_cart is not None:
+            item_rest_id = str(current_cart.get("restaurant_id") or "")
+
+        if item_rest_id and (
+            menu_item is None or str(menu_item.get("restaurant_id") or "") != item_rest_id
+        ):
+            try:
+                live_menu = await self._provider.get_menu(item_rest_id)
+            except Exception:  # noqa: BLE001
+                return (
+                    None,
+                    item_rest_id,
+                    known_entry,
+                    (
+                        f"Tool error: could not load the live menu for restaurant '{item_rest_id}'. "
+                        "This is a lookup error, not an unavailable item."
+                    ),
+                )
+            self._menus_by_restaurant[item_rest_id] = list(live_menu)
+            self._record_known_items(live_menu, restaurant_id=item_rest_id)
+            menu_item = next(
+                (i for i in live_menu if str(i.get("id") or "") == resolved_id),
+                None,
+            )
+            if menu_item is None:
+                return (
+                    None,
+                    item_rest_id,
+                    known_entry,
+                    (
+                        f"Tool error: could not find item '{resolved_id}' on restaurant '{item_rest_id}' menu. "
+                        "This is a lookup error, not an unavailable item."
+                    ),
+                )
+
+        if menu_item is None:
+            return (
+                None,
+                item_rest_id,
+                known_entry,
+                (
+                    f"Tool error: could not verify item '{resolved_id}' against a live menu. "
+                    "Call get_menu first."
+                ),
+            )
+
+        conflict = check_safety_conflict(
+            menu_item,
+            self._taste_profile,
+            check_availability=True,
+        )
+        if conflict is not None:
+            item_name = wrap_untrusted_text(
+                str(menu_item.get("name") or resolved_id), field="dish_name"
+            )
+            return (
+                menu_item,
+                item_rest_id,
+                known_entry,
+                (
+                    f"Cannot add {item_name} to the cart because it {conflict}. "
+                    "Explain this reason to the user."
+                ),
+            )
+
+        return menu_item, item_rest_id, known_entry, None
 
     async def _find_similar_safe_dish(
         self,

@@ -67,6 +67,7 @@ function HomeSessionView({
     requestCheckout,
     sendConfirm,
     sendCancel,
+    removeItem,
     clearCheckout,
   } = useCheckout();
   const [pathname, setPathname] = useState(() => window.location.pathname);
@@ -149,11 +150,11 @@ function HomeSessionView({
   }, [openHomeFromPlaced, registerOrderRedirectHandler]);
 
   useEffect(() => {
-    if (pendingCheckoutNav && checkout) {
+    if (pendingCheckoutNav && (checkout || (orderResult?.conflicts?.length ?? 0) > 0)) {
       setPendingCheckoutNav(false);
       navigate("/checkout");
     }
-  }, [pendingCheckoutNav, checkout, navigate]);
+  }, [pendingCheckoutNav, checkout, orderResult, navigate]);
 
   const handleCheckoutClick = useCallback(() => {
     if (checkout) {
@@ -249,6 +250,7 @@ function HomeSessionView({
           if (ok) showToast("Order cancelled.");
           return ok;
         }}
+        onRemoveItem={removeItem}
         onBackToVoice={() => {
           cancelOrderRedirect();
           clearCheckout();

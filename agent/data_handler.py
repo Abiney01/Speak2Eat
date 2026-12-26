@@ -13,13 +13,14 @@ from backend_client import (
     _persist_placed_order,
     derive_post_order_favorites,
 )
-from gate import CheckoutState, render_cart_summary
+from gate import CheckoutState, find_cart_conflicts, render_cart_summary
 from gate import place_order as gate_place_order
 from publishing import (
     TOPIC_CANCEL,
     TOPIC_CHAT,
     TOPIC_CONFIRM,
     TOPIC_MODE,
+    TOPIC_REMOVE_ITEM,
     TOPIC_REQUEST_CHECKOUT,
     TOPIC_SCENARIO,
     RoomDataPublisher,
@@ -102,12 +103,14 @@ async def handle_user_data_packet(
         TOPIC_CANCEL,
         TOPIC_SCENARIO,
         TOPIC_REQUEST_CHECKOUT,
+        TOPIC_REMOVE_ITEM,
         TOPIC_CHAT,
         TOPIC_MODE,
     ):
         return None
     if persist_state.checkout_only and topic not in (
         TOPIC_REQUEST_CHECKOUT,
+        TOPIC_REMOVE_ITEM,
         TOPIC_CONFIRM,
         TOPIC_CANCEL,
     ):
@@ -163,6 +166,21 @@ async def handle_user_data_packet(
         persist_state.placing_order = True
         gate_result: Any = None
         try:
+            taste_profile = None
+            profile_loaded = True
+            if agent is not None:
+                refresh_fn = getattr(agent, "refresh_profile", None)
+                if callable(refresh_fn):
+                    try:
+                        maybe_coro = refresh_fn()
+                        if asyncio.iscoroutine(maybe_coro):
+                            await maybe_coro
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("Profile refresh on confirm failed: %s", type(exc).__name__)
+                dispatcher = getattr(agent, "_dispatcher", None)
+                if dispatcher is not None:
+                    taste_profile = getattr(dispatcher, "taste_profile", None)
+                    profile_loaded = bool(getattr(dispatcher, "profile_loaded", True))
             gate_result = await gate_place_order(
                 checkout_state,
                 confirm_token=token,
@@ -171,6 +189,8 @@ async def handle_user_data_packet(
                 provider=provider,
                 ordering_mode=ordering_mode,
                 session_id=msg_session_id,
+                taste_profile=taste_profile,
+                profile_loaded=profile_loaded,
             )
             if gate_result.status == "cart_changed" and gate_result.updated_cart is not None:
                 await publisher.publish_cart(
@@ -237,6 +257,7 @@ async def handle_user_data_packet(
                 message=gate_result.message,
                 order_ref=gate_result.order_ref,
                 history_saved=history_saved,
+                conflicts=gate_result.conflicts or None,
             )
             if gate_result.status == "placed":
                 try:
@@ -286,6 +307,25 @@ async def handle_user_data_packet(
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Checkout-only close callback failed: %s", type(exc).__name__)
 
+    if topic == TOPIC_REMOVE_ITEM:
+        if payload.get("type") != "remove_item":
+            return None
+        item_id = payload.get("item_id")
+        if not isinstance(item_id, str) or not item_id.strip():
+            return None
+        try:
+            updated_cart = await provider.remove_from_cart(item_id.strip())
+        except OrderingDisabledError:
+            return None
+        checkout_state.invalidate_on_cart_change(updated_cart)
+        if agent is not None and hasattr(agent, "set_fetched_cart"):
+            agent.set_fetched_cart(updated_cart)  # type: ignore[attr-defined]
+        await publisher.publish_cart(
+            updated_cart,
+            last_heard_summary_hash=checkout_state.last_heard_summary_hash,
+        )
+        return "item_removed"
+
     if topic == TOPIC_REQUEST_CHECKOUT:
         if payload.get("type") != "request_checkout":
             return None
@@ -295,6 +335,38 @@ async def handle_user_data_packet(
             return None
         if not cart.get("items"):
             return None
+        if agent is not None:
+            refresh_fn = getattr(agent, "refresh_profile", None)
+            if callable(refresh_fn):
+                try:
+                    maybe_coro = refresh_fn()
+                    if asyncio.iscoroutine(maybe_coro):
+                        await maybe_coro
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Profile refresh on request_checkout failed: %s", type(exc).__name__)
+            dispatcher = getattr(agent, "_dispatcher", None)
+            if dispatcher is not None:
+                taste_profile = getattr(dispatcher, "taste_profile", None)
+                profile_loaded = bool(getattr(dispatcher, "profile_loaded", True))
+                if taste_profile is not None or not profile_loaded:
+                    cart, conflicts, conflict_msg = await find_cart_conflicts(
+                        provider,
+                        taste_profile,
+                        profile_loaded=profile_loaded,
+                    )
+                    if conflict_msg is not None:
+                        checkout_state.active_token = None
+                        checkout_state.awaiting_confirm = False
+                        await publisher.publish_cart(
+                            cart,
+                            last_heard_summary_hash=checkout_state.last_heard_summary_hash,
+                        )
+                        await publisher.publish_order_result(
+                            status="rejected",
+                            message=conflict_msg,
+                            conflicts=conflicts or None,
+                        )
+                        return "rejected"
         checkout_state.issue_confirm_token(cart)
         await publisher.publish_cart(
             cart,

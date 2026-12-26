@@ -295,7 +295,7 @@ class Speak2EatAgent(Agent):
         mark_heard: bool = False,
         publish_checkout: bool = False,
     ) -> str:
-        if tool_name == "add_to_cart":
+        if tool_name in {"add_to_cart", "set_cart_item_quantity", "request_checkout"}:
             await self.refresh_profile()
         try:
             result = await asyncio.wait_for(

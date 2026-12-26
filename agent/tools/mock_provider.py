@@ -678,15 +678,15 @@ class MockFoodProvider:
         return await self.get_cart()
 
     async def set_cart_item_quantity(self, item_id: str, quantity: int | None) -> Cart:
-        """Set explicit quantity for item_id in the cart (null becomes 1; negatives rejected)."""
+        """Set explicit quantity for item_id already in the cart (null becomes 1; negatives rejected)."""
         dish = self._dishes_by_id.get(item_id)
         if dish is None:
             raise ValueError(f"Unknown item_id: {item_id}")
 
-        qty = _normalize_quantity(quantity)
-        if item_id not in self._cart_quantities and len(self._cart_quantities) >= MAX_ITEMS_PER_CART:
-            raise ValueError(f"Cart cannot exceed {MAX_ITEMS_PER_CART} distinct items")
+        if item_id not in self._cart_quantities:
+            raise ValueError(f"Item '{item_id}' is not in the cart.")
 
+        qty = _normalize_quantity(quantity)
         self._cart_quantities[item_id] = qty
         return await self.get_cart()
 

@@ -354,4 +354,32 @@ describe("CheckoutPage", () => {
       expect(screen.queryByRole("button", { name: "Go home now" })).not.toBeInTheDocument();
     }
   });
+
+  it("shows conflicting item, reason, and Remove button in checkout-only mode", async () => {
+    const onRemoveItem = vi.fn().mockResolvedValue(true);
+    renderCheckout({
+      isCheckoutOnly: true,
+      onRemoveItem,
+      orderResult: {
+        status: "rejected",
+        message: "Cannot place order due to cart conflicts.",
+        order_ref: null,
+        conflicts: [
+          {
+            item_id: "che_04",
+            name: "Chicken Chettinad",
+            reason: "conflicts with your veg diet",
+          },
+        ],
+      },
+    });
+
+    expect(await screen.findByText("Chicken Chettinad")).toBeInTheDocument();
+    expect(screen.getByText(/conflicts with your veg diet/)).toBeInTheDocument();
+    const removeBtn = screen.getByRole("button", {
+      name: "Remove Chicken Chettinad",
+    });
+    removeBtn.click();
+    expect(onRemoveItem).toHaveBeenCalledWith("che_04");
+  });
 });

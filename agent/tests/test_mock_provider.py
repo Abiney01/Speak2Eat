@@ -86,11 +86,12 @@ async def test_add_remove_set_cart_semantics() -> None:
     assert cart["subtotal_paise"] == 42000
     assert cart["total_paise"] == 45000
 
-    # set replaces quantity explicitly (and null becomes 1)
+    # set replaces quantity explicitly (and null becomes 1) only for items already in cart
     cart = await provider.set_cart_item_quantity("dosa-masala", 2)
     assert cart["items"][0]["quantity"] == 2
     assert cart["subtotal_paise"] == 28000
 
+    await provider.add_to_cart("coffee-filter", 2)
     cart = await provider.set_cart_item_quantity("coffee-filter", None)
     assert {i["id"]: i["quantity"] for i in cart["items"]} == {
         "dosa-masala": 2,
