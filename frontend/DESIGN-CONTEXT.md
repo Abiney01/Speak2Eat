@@ -68,9 +68,12 @@
 | `--alert` | `--color-alert` (`text-alert`, `border-alert`) | `#C4262E` | `#FF7B7F` | **RESTRICTED**: Chilli — cart changed, live errors, destructive actions ONLY |
 | `--alert-soft` | `--color-alert-soft` (`bg-alert-soft`) | `#FBE6E7` | `#2E1618` | Background for alert banners & danger buttons |
 | `--tint` | `--color-tint` (`bg-tint`) | `#F9E1D2` | `#2A1A12` | Soft tint for info banners, badges, unselected chips |
-| `--tint-strong` | `--color-tint-strong` (`bg-tint-strong`) | `#F3CBB1` | `#3A2417` | Selected operator card, `Skeleton` blocks |
-| `--mark-bars` | `--color-mark-bars` (`stroke-mark-bars`) | `#1F2428` | `#1F2428` | `BrandMark` bars (theme-independent) |
-| `--mark-u` | `--color-mark-u` (`stroke-mark-u`) | `#FFFFFF` | `#FFFFFF` | `BrandMark` U-shape and stem (theme-independent) |
+| `--tint-strong` | `--color-tint-strong` (`bg-tint-strong`) | `#F3CBB1` | **not implemented** | Selected operator card, `Skeleton` blocks |
+| `--online` | `--color-online` (`text-online`, `bg-online`) | `#15803D` | **not implemented** | Header online status dot & text |
+| `--mark-bars` | `--color-mark-bars` (`stroke-mark-bars`) | `#1F2428` | **not implemented** | `BrandMark` bars (theme-independent) |
+| `--mark-u` | `--color-mark-u` (`stroke-mark-u`) | `#FFFFFF` | **not implemented** | `BrandMark` U-shape and stem (theme-independent) |
+
+> **Note:** Dark mode tokens are **not yet implemented** in `frontend/src/index.css` (light tokens only).
 
 ### Radius, Layout, Typography & Other CSS Variables
 
@@ -85,8 +88,8 @@
 | Font size tokens | — | **not defined** | Uses Tailwind default scale (`text-xs`..`text-3xl`) |
 | Line height tokens | — | **not defined** | Uses Tailwind default line heights (`leading-relaxed` in `TranscriptList`) |
 | Font weight tokens | — | **not defined** | Uses Tailwind utilities (`font-medium`, `font-semibold`) |
-| Motion duration / easing tokens | — | **not defined** | Hardcoded Tailwind utilities (`duration-150 ease-out`, `duration-200 ease-out`) |
-| Z-index tokens | `--z-bar`, `--z-menu`, `--z-sheet` | `20`, `30`, `40` | Used via `z-[var(--z-bar)]` (`MobileCartBar`, `CheckoutPage` confirm bar), `z-[var(--z-menu)]` (`UserMenu`), `z-[var(--z-sheet)]` (`Sheet`) |
+| Motion / animations | `--dur-fast`, `--dur-base`, `--ease-out`, `--animate-dance`, `--animate-toast-in`, `--animate-toast-out` | `150ms`, `220ms`, `cubic-bezier(0.16, 1, 0.3, 1)` | Plus `@keyframes typing-dot` for chat typing indicator |
+| Z-index tokens | `--z-tab`, `--z-bar`, `--z-menu`, `--z-sheet` | `10`, `20`, `30`, `40` | Exposed in `index.css` |
 
 ---
 
@@ -176,7 +179,7 @@
 | `PracticeBanner` | `src/components/PracticeBanner.tsx` | `room?: Room \| null` | Reads `useAgentStatus(room)`. Renders only when `orderingMode === "simulated"`. Wrapper `mx-auto max-w-page px-4 pt-3 sm:px-8` containing `<Banner variant="info">Practice mode: orders are simulated, nothing is sent to Swiggy.</Banner>`. |
 | `AddressChip` | `src/components/AddressChip.tsx` | None (uses `useAddresses` + `AddressSheet`) | Pill button (`min-h-12 rounded-pill border border-tint-strong bg-tint py-1.5 pr-2 pl-3.5`). `text-accent` filled map-pin + `"Delivering to"` (`text-xs text-ink-soft`) + truncating `"Loading address"`, `"Add delivery address"`, or `"<Label> · <Line1>, <City>"` (`text-sm font-semibold text-ink`) + round `bg-surface` chevron (`rotate-180` when open, `motion-reduce:transition-none`). `aria-haspopup="dialog"`, `aria-expanded`, `aria-label="Delivery address: <Label>, <Line1>, <City>. Change"`. Opens `AddressSheet`. |
 | `UserMenu` | `src/components/UserMenu.tsx` | `displayName`, `email`, `operatorLabel?`, `isPracticeMode?`, `onSwitchOperator`, `onLogout`, `onDeleteAccount`, `isDeleting?` | Trigger: 48px round `Avatar` (`bg-tint border-tint-strong text-ink text-sm font-medium`, initials from first two words of `displayName` or first letter of `email`), `aria-haspopup="menu"`, `aria-expanded`, `aria-label="Account menu for <displayName>"`. Dropdown (`role="menu"`): shows `displayName` + `email` header, `"Food app: <operatorLabel> (practice)"` row, `"Switch operator"`, `"Sign out"`, and `"Delete my data"` (`text-alert hover:bg-alert-soft`). `"Delete my data"` opens a `Sheet` requiring current password + `"Confirm delete"` (`variant="danger"`). |
-| `VoicePanel` | `src/components/VoicePanel.tsx` | `footer?: ReactNode` | `<section className="flex flex-col items-center gap-6 py-4">`. Contains `PlateIndicator`, primary CTA (`variant="go" size="lg"` `"Start voice session"` / `"Connecting"` when inactive, or `variant="secondary" size="lg"` `"End session"` when active), `Switch` `"Show transcript"` (default off, persisted in `localStorage` key `"s2e.transcript"`), `footer`, `Banner variant="alert"` on `error`, and `TranscriptList` when toggled on. |
+| `VoicePanel` | `src/components/VoicePanel.tsx` | `footer?: ReactNode` | `<section className="flex flex-col items-center gap-6 py-4">`. Supports voice and chat ordering in one LiveKit session: entry state (`Start voice session` + `Continue with chat`), voice mode (`PlateIndicator`, `End session`, `Switch to chat`, `Show transcript` `Switch`), chat mode (`ChatComposer`, suggestion chips, typing indicator, `Switch to voice`, `End chat`), session-limit notice, and `checkout_only` countdown after hitting a session limit with items in the cart. |
 | `PlateIndicator` | `src/components/PlateIndicator.tsx` | `state: VoiceState` (`"disconnected" \| "connecting" \| "listening" \| "thinking" \| "speaking" \| "error"`) | Outer circle `h-42 w-42 sm:h-56 sm:w-56 rounded-full border-2 transition-transform duration-200 ease-out` (`168px` mobile, `224px` desktop). Inner circle `h-24 w-24 sm:h-32 sm:w-32 rounded-full transition-all duration-200 ease-out`. Label `<p className="text-sm font-medium text-ink">` below. |
 | `TranscriptList` | `src/components/TranscriptList.tsx` | `entries: TranscriptEntry[]` (`{id, speaker: "You" \| "Speak2Eat", text, final}`) | `border-t border-line pt-4`. Heading `"Transcript"` (`text-sm font-medium text-ink-soft`). Scrollable `role="log" aria-live="polite" max-h-72 overflow-y-auto pr-1`. Auto-scrolls if within `24px` of bottom. Empty text: `"Tap Start to talk. What you say and what Speak2Eat replies will appear here."`. Entries: `max-w-[65ch] text-base leading-relaxed`, speaker bold (`text-ink`), text `text-ink` if `final` else `text-ink-soft`. |
 | `CartPanel` | `src/components/CartPanel.tsx` | `cart: CartState \| null`, `onCheckout?`, `onHistory?`, `className?` | `<Panel className="flex flex-col gap-4">`. Header `"Your cart"` + item count (`tabular-nums`). `sr-only aria-live="polite"` summary. `Banner variant="alert"` if `changed_since_heard`. Empty: `EmptyState` `"Your cart is empty. Say what you'd like."` + `"Add items to review your order."` + disabled `Review order` (`variant="go" size="lg"`, `aria-label="Review order from cart"`). Populated: `divide-y divide-line` list (`name`, `×qty`, `Money`), `CartTotals` (`Subtotal`, `Delivery & fees`, `Total`), enabled `Review order` button, and `"Order history"` (`variant="secondary" size="sm"`). |
@@ -375,7 +378,7 @@
   - `Switch`: Toggles on `Space` and `Enter` (native `<button>`).
   - `ProfilePage` dislike input: `Enter` adds dislike without submitting the form.
 - **Reduced motion**: `PlateIndicator` uses `motion-safe:animate-spin` and `motion-safe:scale-*`; `Switch` uses `motion-reduce:transition-none`; `Skeleton` and `Spinner` use `motion-reduce:animate-none`.
-- **Dark mode**: Automatic via `@media (prefers-color-scheme: dark)` on `:root`, plus explicit `[data-theme="light"]` and `[data-theme="dark"]` selectors in `index.css` (used on `/_kit`). (Known gap: dark mode tokens are not implemented in `index.css`.)
+- **Dark mode**: Not yet implemented in `frontend/src/index.css` (light tokens only).
 - **Contrast**: Body text uses `--ink` (`#221F1B` on `#F6F1E7` light; `#F3F4F5` on `#0F1113` dark) and `--ink-soft`; `--live-ink` is paired on `--live`; `--accent-ink`/`--go-ink` on `--accent`/`--go`; `--alert` on `--alert-soft`.
 
 ---
@@ -385,7 +388,10 @@
 - **LiveKit Data Topics (`src/hooks/useCart.ts`, `useCheckout.ts`, `useAgentStatus.ts`, `livekitData.ts`)**:
   - All incoming packets must verify `isAgentParticipant(participant, localIdentity)`.
   - `s2e.cart`: Agent → User. `{version, provider, items:[{id,name,qty,price}], subtotal, fees, total, summary_hash, changed_since_heard}`. Strictly monotonic `version` (`parsed.version <= latestVersionRef.current` is ignored). Money values are integer paise.
-  - `s2e.status`: Agent → User. `{ordering_mode, agent_state, scenario?}`. Drives `PracticeBanner` (`ordering_mode === "simulated"`).
+  - `s2e.status`: Agent → User. `{ordering_mode, agent_state, scenario?, message?, checkout_only_expires_at?}`. Drives `PracticeBanner` (`ordering_mode === "simulated"`), `session_limit` notice, and `checkout_only` countdown (300s after session limit with items in cart).
+  - `s2e.chat`: User → Agent. `{type:"chat", session_id, message_id, text}`.
+  - `s2e.chat_reply`: Agent → User. `{session_id, in_reply_to, message_id, text, final}`.
+  - `s2e.mode`: User → Agent. `{type:"mode", session_id, mode:"voice"|"chat"}`.
   - `s2e.checkout`: Agent → User. `{confirm_token, session_id, expires_at, summary_hash, summary_text}`.
   - `s2e.request_checkout`: User → Agent (`reliable: true`, `destinationIdentities: [agentIdentity]`). `{type:"request_checkout"}`.
   - `s2e.confirm`: User → Agent. `{type:"confirm", confirm_token, session_id}`.
@@ -396,7 +402,7 @@
 - **Practice Badge / Banner**: `PracticeBanner` shows `"Practice mode: orders are simulated, nothing is sent to Swiggy."` only when `s2e.status` `ordering_mode === "simulated"` using neutral tokens (`bg-surface text-ink border-line`). `OrderHistoryList` shows `"Practice"` badge only when `order.status === "SIMULATED"`.
 - **Security & CSP (`vite.config.ts`)**: Strict CSP (`script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`). LiveKit token stays in memory only (no `localStorage`/`sessionStorage`), no `dangerouslySetInnerHTML`, all transcript/menu/order text rendered as plain text.
 - **React & Lint/Test Rules**:
-  - `npm run build && npm run lint && npm test` must pass (`tsc -b && vite build`, `oxlint`, `vitest run`).
+  - `npm.cmd run build && npm.cmd run lint && npm.cmd test` on Windows (`npm run` on macOS/Linux) must pass (`tsc -b && vite build`, `oxlint`, `vitest run`).
   - `.oxlintrc.json`: `react/rules-of-hooks: error`, `react/only-export-components: warn`.
   - React 19 `StrictMode` is enabled in `main.tsx`: LiveKit session lifecycle in `VoiceSessionProvider` must keep `useRef` single-flight guards (`isConnectingRef`, `isUnmountedRef`) and clean up listeners/tracks on unmount.
 

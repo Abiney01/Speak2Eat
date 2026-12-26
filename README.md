@@ -94,41 +94,47 @@ speak2eat/
 │   ├── check_env.py                # Profile env validator (no values printed)
 │   ├── check-env.sh                # Bash wrapper for check_env.py
 │   ├── check-env.ps1               # PowerShell wrapper for check_env.py
+│   ├── db_constraints.sql          # CHECK constraints, HNSW index, and user_mood_dish_stats view
+│   ├── ensure_secrets.py           # Helper to generate missing local secrets
 │   ├── init.sh                     # Bash one-command setup (macOS/Linux/Git Bash)
-│   └── init.ps1                    # PowerShell one-command setup (Windows)
+│   ├── init.ps1                    # PowerShell one-command setup (Windows)
+│   └── seed_orders.py              # Local sample order seeder
 ├── backend/
 │   ├── pyproject.toml
 │   ├── prisma/
-│   │   └── schema.prisma           # 7 models + Provider enum + pgvector extension
+│   │   └── schema.prisma           # 9 models + Provider/OrderStatus enums + pgvector extension
 │   ├── app/
 │   │   ├── main.py                 # FastAPI app + GET /health
 │   │   ├── settings.py             # Pydantic settings (ORDERING_MODE defaults to disabled)
-│   │   ├── security.py             # client IP extraction, rate limiter, concurrent session cap
-│   │   ├── api/                    # routes: auth.py, livekit.py, me.py, operators.py, orders.py, preferences.py
-│   │   ├── services/               # validation.py, addresses.py, operators.py, orders.py, preferences.py
-│   │   ├── db/                     # session.py (Prisma client), repositories.py, account_repositories.py
+│   │   ├── security/               # budget.py, http.py, rate_limit.py, sessions.py
+│   │   ├── api/                    # auth.py, favorites.py, internal_auth.py, livekit.py, me.py, operators.py, orders.py, preferences.py
+│   │   ├── services/               # addresses.py, favorites.py, history.py, operators.py, orders.py, preferences.py, validation.py
+│   │   ├── db/                     # session.py, account_repositories.py, repositories/
 │   │   └── swiggy_auth/            # oauth.py (OAuth 2.1 + PKCE), token_store.py (MultiFernet)
 │   └── tests/
-│       ├── test_health.py
-│       ├── test_livekit_token.py
-│       └── test_security_controls.py
 ├── agent/
 │   ├── pyproject.toml
-│   ├── agent.py                    # AgentSession wiring (Silero VAD, OpenAI STT/LLM, Kokoro TTS)
+│   ├── agent.py                    # LiveKit worker entrypoint & session event wiring
+│   ├── session.py                  # Speak2EatAgent tool definitions & create_session()
+│   ├── chat_handler.py             # Text chat mode controller (s2e.chat / s2e.chat_reply / s2e.mode)
+│   ├── data_handler.py             # LiveKit data packet validation & checkout-only handling
+│   ├── publishing.py               # Scoped RoomDataPublisher for s2e.* topics
+│   ├── limits.py                   # Session duration, idle, turn-rate, and token limits
+│   ├── backend_client.py           # Internal backend HTTP client (X-Agent-Secret)
 │   ├── prompts.py                  # system prompt and persona
 │   ├── untrusted.py                # NFKC normalization, injection flagging, and data delimiting
 │   ├── latency.py                  # per-turn stage latency logger + holding line
-│   ├── tools/                      # allowlisted, schema-validated tool wrappers (mocked provider)
+│   ├── tools/                      # allowlisted, schema-validated tool wrappers (mocked provider + mock_menu.json)
 │   ├── gate.py                     # confirmation gate and checkout state
 │   ├── menu_match.py               # fuzzy match of heard dish names to menu items
-│   ├── recommender.py              # pgvector ranking and filters
+│   ├── recommender.py              # hard safety filters + soft budget/preference ranking
 │   ├── guard.py                    # spoken reply verification against cart and flagged fields
+│   ├── safety_phrases.py           # in-turn allergy/dislike transcript detection
 │   ├── memory.py                   # typed structured memory schema and validator
+│   ├── settings.py                 # agent env settings & startup validation
+│   ├── env.py                      # env helper utilities
 │   └── tests/
-│       ├── test_imports.py
-│       ├── test_latency.py
-│       ├── test_gate.py
-│       └── test_prompt_injection.py
+│       └── fixtures/               # mock_menu.json, recommendation_tests.md
 ├── frontend/
 │   ├── package.json
 │   ├── SKILL.md                    # Quiet Kitchen design system and UI rules
@@ -191,12 +197,17 @@ All `/api/me/*`, `/api/operators/*`, and `/api/orders` routes require an authent
 | `DELETE /api/favorites/dishes/{id}` | Remove an owned favorite dish |
 | `DELETE /api/me/taste-data` | Wipe current user's preferences, favorites, and order mood tags |
 | `POST /api/internal/orders` | Agent-internal (`X-Agent-Secret`) idempotent order persistence (`SIMULATED` / `FAILED`) |
+| `GET /api/internal/last-order/{user_id}` | Agent-internal (`X-Agent-Secret`) most recent `SIMULATED` or `PLACED` order |
+| `GET /api/internal/preferences/{user_id}` | Agent-internal (`X-Agent-Secret`) fetch saved user preferences |
+| `PUT /api/internal/preferences/{user_id}` | Agent-internal (`X-Agent-Secret`) update saved user preferences |
 | `GET /api/internal/users/{user_id}/taste-profile` | Agent-internal (`X-Agent-Secret`) compact taste profile + favorites fetch |
 | `PUT /api/internal/users/{user_id}/taste-profile` | Agent-internal (`X-Agent-Secret`) post-order preference update |
 | `POST /api/internal/favorites/from-order` | Agent-internal (`X-Agent-Secret`) derive favorite dishes/restaurants from a verified order |
 | `GET /api/internal/usual/{user_id}` | Agent-internal (`X-Agent-Secret`) compute usual order from last 10 non-`FAILED` orders (`repeated` / `restaurant_only` / `none`, no prices) |
 | `GET /api/internal/past-orders/{user_id}` | Agent-internal (`X-Agent-Secret`) list recent non-`FAILED` orders for the agent (no prices) |
 | `GET /api/internal/pairings/{user_id}` | Agent-internal (`X-Agent-Secret`) per-user co-occurring items (`count >= 2`) for a target `item_id` |
+| `POST /api/livekit/internal/release` | Agent-internal (`X-Agent-Secret`) release concurrent LiveKit session slot |
+| `POST /api/livekit/internal/budget` | Agent-internal (`X-Agent-Secret`) record and check daily LLM token budget |
 
 ### LiveKit data topics
 
@@ -205,7 +216,7 @@ All data messages use `reliable=True` and `destination_identities` scoped to the
 | Topic | Direction | Payload | Notes |
 | --- | --- | --- | --- |
 | `s2e.cart` | Agent → User | `{version, provider, items:[{id,name,qty,price}], subtotal, fees, total, summary_hash, changed_since_heard}` | Money values are integer paise; built from provider cart only |
-| `s2e.status` | Agent → User | `{ordering_mode, agent_state, scenario?}` | Sent on join and on `agent_state_changed` (`scenario` in `dev` only) |
+| `s2e.status` | Agent → User | `{ordering_mode, agent_state, scenario?, message?, checkout_only_expires_at?}` | Sent on join, on `agent_state_changed`, and on session limit (`checkout_only` gives 300s to confirm an existing cart; `scenario` in `dev` only) |
 | `s2e.checkout` | Agent → User | `{confirm_token, session_id, expires_at, summary_hash, summary_text}` | Sent after `request_checkout`; `expires_at` is Unix epoch ms |
 | `s2e.confirm` | User → Agent | `{type:"confirm", confirm_token, session_id}` | Validated against sender identity, cart hash, expiry, and single-use |
 | `s2e.cancel` | User → Agent | `{type:"cancel", session_id}` | Clears active `CheckoutState` |
@@ -313,11 +324,13 @@ Both scripts copy `.env.example` to `.env` (if missing), start Docker Compose, e
    cd ..
    ```
 
-   Also create the HNSW index if not already applied:
+   Also apply `scripts/db_constraints.sql` (creates `CHECK` constraints, the HNSW index, and `user_mood_dish_stats`):
 
    ```bash
-   docker compose exec db psql -U app -d voicefood -c "CREATE INDEX IF NOT EXISTS ix_dish_embeddings_embedding_hnsw ON dish_embeddings USING hnsw (embedding vector_cosine_ops);"
+   docker compose exec -T db psql -U app -d voicefood -v ON_ERROR_STOP=1 < scripts/db_constraints.sql
    ```
+
+   > **Warning:** Never run `prisma db push` without re-applying `scripts/db_constraints.sql` afterwards, otherwise Prisma drops `ix_dish_embeddings_embedding_hnsw` and custom DB objects.
 
 4. **Install voice agent dependencies**
 
@@ -374,8 +387,8 @@ cd backend && uv run pytest && uv run ruff check .
 # Agent tests & lint
 cd agent && uv run pytest && uv run ruff check .
 
-# Frontend typecheck, build & lint
-cd frontend && npm run build && npm run lint
+# Frontend typecheck, build, lint & test (use npm.cmd on Windows)
+cd frontend && npm run build && npm run lint && npm test
 ```
 
 Testing strategy:
@@ -389,7 +402,7 @@ Testing strategy:
 
 ## Voice agent wiring
 
-Configured in `agent/agent.py`:
+Configured in `agent/session.py` (`create_session`), wired from `agent/agent.py`:
 
 ```python
 import os
@@ -511,8 +524,11 @@ async def place_order(state, *, confirm_token, sender_identity, idempotency_key)
 
 - **Untrusted-data wrapper (`agent/untrusted.py`, `agent/prompts.py`):** Every third-party string (menu items, restaurant descriptions, tool results, tool descriptions, errors) passes through `sanitize_untrusted_text` / `wrap_untrusted_text`: NFKC normalization, stripping control/zero-width/bidi characters, collapsing whitespace, per-field length caps, homoglyph-aware injection detection (logging `field`, `reason`, and `length` only—never the full text), and `<untrusted_data>` delimiting. `build_prompt` keeps the stable `SYSTEM_PROMPT` first and dynamic data last.
 - **Structured memory (`agent/memory.py`):** `StructuredMemory` and `parse_post_order_memory` enforce typed fields (`cuisines`, `spice_level`, `diet`, `budget_band`, `dislikes`, `usual_pairings`) with allowlists/bounded patterns, count/length limits, and `extra="forbid"`. No raw free-text summary enters the prompt.
-- **Tool argument validation (`agent/tools/__init__.py`):** `ALLOWED_MODEL_TOOLS` explicitly excludes `place_order` (and deprecated `save_preferences` has been removed); it allows `search_restaurants`, `get_menu`, `add_to_cart`, `remove_from_cart`, `set_cart_item_quantity`, `get_cart`, `request_checkout`, `get_recommendations`, `get_usual_order`, `get_past_orders`, `get_pairings`, `save_favorite`, and `set_preference`. `ToolDispatcher` enforces `extra="forbid"` schemas, normalizes `null` quantity to `1`, rejects negatives/non-integers, caps quantity per item (`10`), distinct items per cart (`15`), and tool calls per turn (`5`), guards `add_to_cart` against diet/allergy/dislike conflicts (treating missing/inferred diet tags as unverified), wraps all tool outputs, and limits `request_checkout` to returning the deterministic summary.
-- **Usual order & live-menu blending (`agent/menu_match.py`, `agent/recommender.py`):** `"My usual"` selects the most frequent identical item set among the last 10 non-`FAILED` orders (ties break to most recent; `SIMULATED` included), falling back to the most frequent restaurant + top 2 items (`restaurant_only`) or `none`. `get_usual_order` fetches a fresh live menu and matches stored items via exact ID → normalized fuzzy name (`Did you mean X?`) → `unavailable`, never adding to the cart automatically and never speaking stored prices. `get_recommendations` blends history candidates with live menus from favorite restaurants, recent orders, and current searches using recency-decayed frequency + cuisine/spice/budget/mood match + per-user pairing bonus, returning up to 2 picks (one familiar and one new when both exist), with missing allergen tags marked `allergen_status=unknown` (never safe).
+- **Tool argument validation (`agent/tools/__init__.py`):** `ALLOWED_MODEL_TOOLS` explicitly excludes `place_order` (and deprecated `save_preferences` has been removed); it allows `search_restaurants`, `get_menu`, `add_to_cart`, `remove_from_cart`, `set_cart_item_quantity`, `get_cart`, `request_checkout`, `get_recommendations`, `get_last_order`, `get_usual_order`, `get_past_orders`, `get_pairings`, `save_favorite`, `set_preference`, and `get_preferences`. `ToolDispatcher` enforces `extra="forbid"` schemas, normalizes `null` quantity to `1`, rejects negatives/non-integers, caps quantity per item (`10`), distinct items per cart (`15`), and tool calls per turn (`5`), guards `add_to_cart` against diet/allergy/dislike conflicts (including fish allergy keywords and missing/inferred diet tags), wraps all tool outputs, and limits `request_checkout` to returning the deterministic summary.
+- **Budget is per order (ranks and warns, never blocks):** `budget_min_paise` and `budget_max_paise` are not per-dish hard filters. Dishes within `budget_max_paise` rank first and dishes above it are marked `over_budget=true`, never hidden. Cart and checkout tools emit a one-time edge-triggered over-budget warning in integer paise without ever blocking adding or ordering.
+- **Mock fixtures, course tags & recommendations (`agent/tools/mock_provider.py`, `agent/menu_match.py`, `agent/recommender.py`):** `MockFoodProvider` loads `agent/tests/fixtures/mock_menu.json` by default (`include_fixtures=True`; `fixtures_only=True` loads only fixtures), with structured `course` tags (`main`, `bread`, `rice`, `side`, `drink`, `dessert`) used by `get_menu` queries and `get_pairings` menu fallback. `get_recommendations` supports `new_only`, `restaurant_count`, `dishes_per_restaurant`, `cuisine`, `distinct_cuisines`, `spice`, `diet`, `max_price_rupees`, `exclude_already_offered`, and `reset_filters`. On `"show me more"` (`exclude_already_offered=True`), active `cuisine` and `max_price_rupees` stay in effect; on any new search without `exclude_already_offered=True`, omitting them drops them. If a cuisine search finds nothing, cuisine is relaxed in the same turn (never relaxing saved diet, allergies, or dislikes) and the tool explains what was changed.
+- **Checkout-only mode after session limit (`agent/agent.py`):** If a session limit is hit while the cart has items, voice and chat stop and the agent publishes `agent_state="checkout_only"` with `checkout_only_expires_at` (`CHECKOUT_ONLY_DURATION_SECONDS = 300`), giving the user 5 minutes to confirm or cancel the existing cart before disconnecting.
+- **Usual order & last order (`agent/menu_match.py`, `agent/recommender.py`):** `"My usual"` selects the most frequent identical item set among the last 10 non-`FAILED` orders (ties break to most recent; `SIMULATED` included), falling back to the most frequent restaurant + top 2 items (`restaurant_only`) or `none`. `get_usual_order` fetches a fresh live menu and matches stored items via exact ID → normalized fuzzy name (`Did you mean X?`) → `unavailable`, never adding to the cart automatically and never speaking stored prices. `get_last_order(repeat=...)` fetches the most recent `SIMULATED`/`PLACED` order and rechecks live availability, price, diet, and allergies when `repeat=True`. Missing allergen tags are marked `allergen_status=unknown` (never safe).
 - **Reply check (`agent/guard.py`):** `verify_spoken_reply` replaces any spoken reply that states a mismatched total, claims an item not in the fetched cart, or echoes flagged untrusted text verbatim with `render_cart_summary(cart)`.
 - **Deployment checklist:** Always set `APP_ENV=production` explicitly in production compose/deploy files (an unset `APP_ENV` defaults to `development`) and run `scripts/check-env --profile production` before starting services.
 - **Still open:**
@@ -598,9 +614,9 @@ Use a local Swiggy MCP simulator while waiting for approval. Switching to the re
 | --- | --- |
 | M0 (Done) | Compose up, Kokoro speaks, LiveKit session works, agent echoes a greeting |
 | M1 (Done) | Full voice loop with GPT-Transcribe, LLM, and Kokoro, no tools. Measure per-stage latency (median `6502ms` / worst `9215ms` end-of-speech to first audio across 14 turns) |
-| M2 | Swiggy simulator tools wrapped, cart flow end to end, menu fuzzy matching (keep `TOOL_TO_POOL` in `agent/latency.py` in sync with registered tool names) |
-| M3 | Preferences and order history in Postgres, recommender with pgvector |
-| M4 | Confirmation gate with the Confirm button, full tests, audio test set results |
+| M2 (Done, mocked) | Mock provider tools wrapped, cart flow end to end, menu fuzzy matching (keep `TOOL_TO_POOL` in `agent/latency.py` in sync with registered tool names) |
+| M3 (Done, simulated) | Preferences and order history in Postgres, two-stage recommender |
+| M4 (Done, simulated) | Confirmation gate with the Confirm button, checkout-only mode after session limit, tests (audio test set & voice QA still open) |
 | M5 | Real Swiggy OAuth after approval, ordering still gated and off by default |
 | M6 | Containerize the API and the worker, deploy close to users, add monitoring |
 

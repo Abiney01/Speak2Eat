@@ -93,6 +93,7 @@ async def test_tools_called_this_turn_logged_in_dev(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     from types import SimpleNamespace
+
     from chat_handler import ChatSessionController
     from limits import AgentLimitsConfig, SessionLimitsController
     from session import Speak2EatAgent
@@ -105,10 +106,11 @@ async def test_tools_called_this_turn_logged_in_dev(
             return "r1"
 
     class _Handle:
-        chat_items = [
-            SimpleNamespace(type="function_call_output", role="tool", output="ok"),
-            SimpleNamespace(role="assistant", text_content="Here you go.", content=["Here you go."]),
-        ]
+        def __init__(self) -> None:
+            self.chat_items = [
+                SimpleNamespace(type="function_call_output", role="tool", output="ok"),
+                SimpleNamespace(role="assistant", text_content="Here you go.", content=["Here you go."]),
+            ]
 
         async def wait_for_playout(self) -> None:
             return None

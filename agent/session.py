@@ -39,7 +39,11 @@ from gate import (
     render_cart_summary,
     summary_hash,
 )
-from guard import detect_diet_conflict_in_request, looks_like_deferred_action, verify_spoken_reply
+from guard import (
+    detect_diet_conflict_in_request,
+    looks_like_deferred_action,
+    verify_spoken_reply,
+)
 from limits import AgentLimitsConfig
 from memory import StructuredMemory  # noqa: F401
 from prompts import build_prompt

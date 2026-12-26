@@ -4,6 +4,8 @@ Data: `mock_menu.json`. Run each case in a fresh session with only the listed pr
 
 Assumptions:
 - Diet, allergies, and availability are hard filters. Spice, cuisine, and per-order budget shape the ranking (budget is not a hard filter: dishes within `budget_max_paise` rank first and dishes above it are marked `over_budget`).
+- An explicit per-search `max_price_rupees` limit (e.g. "under 150") filters only that search, stays active for "show me more" (`exclude_already_offered=True`), and drops on any new search.
+- Empty cuisine searches relax `cuisine` in the same turn (never relaxing saved diet, allergies, or dislikes). See `tests/test_log_replay_fixes.py` for the multi-turn replay tests.
 - Spice order: `none < mild < medium < hot = spicy < extra_hot = extra_spicy`.
 - A vegetarian profile excludes egg.
 - Missing `allergens`, `vegan`, or `jain` tags are treated as unknown (unsafe for the corresponding allergy/diet check).

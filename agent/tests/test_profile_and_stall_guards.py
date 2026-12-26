@@ -9,7 +9,11 @@ from unittest.mock import patch
 
 import pytest
 
-from chat_handler import CHAT_PROFILE_UNAVAILABLE_REPLY, CHAT_STALLED_RETRY_REPLY, ChatSessionController
+from chat_handler import (
+    CHAT_PROFILE_UNAVAILABLE_REPLY,
+    CHAT_STALLED_RETRY_REPLY,
+    ChatSessionController,
+)
 from gate import CheckoutState
 from guard import detect_diet_conflict_in_request, looks_like_deferred_action
 from limits import AgentLimitsConfig, SessionLimitsController

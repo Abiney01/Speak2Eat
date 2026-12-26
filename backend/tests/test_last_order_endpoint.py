@@ -6,7 +6,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.db.repositories.orders import OrderItemRecord, OrderRecord, set_order_repository
+from app.db.repositories.orders import (
+    OrderItemRecord,
+    OrderRecord,
+    set_order_repository,
+)
 from app.services.history import get_last_order
 
 

@@ -245,7 +245,7 @@ class ToolDispatcher:
         if max_paise is None or max_paise <= 0:
             self._over_budget_warned = False
             return ""
-        total_paise = int(cart.get("total_paise", 0)) if "total_paise" in cart else int(round(float(cart.get("total", 0)) * 100))
+        total_paise = int(cart.get("total_paise", 0)) if "total_paise" in cart else round(float(cart.get("total", 0)) * 100)
         if total_paise <= max_paise:
             self._over_budget_warned = False
             return ""
@@ -451,13 +451,17 @@ class ToolDispatcher:
             )
             return (
                 None,
-                f"Tool error: unknown item '{cleaned}'. Valid options: {options} "
-                "(lookup error, not an unavailable item; call get_menu for its restaurant first).",
+                (
+                    f"Tool error: unknown item '{cleaned}'. Valid options: {options} "
+                    "(lookup error, not an unavailable item; call get_menu for its restaurant first)."
+                ),
             )
         return (
             None,
-            f"Tool error: could not find item '{cleaned}' in the current menu or previously shown items. "
-            "This is a lookup error, not an unavailable item; call get_menu for its restaurant first.",
+            (
+                f"Tool error: could not find item '{cleaned}' in the current menu or previously shown items. "
+                "This is a lookup error, not an unavailable item; call get_menu for its restaurant first."
+            ),
         )
 
     async def call(self, tool_name: str, raw_args: dict[str, Any] | None = None) -> str:
@@ -572,7 +576,8 @@ class ToolDispatcher:
                                 menu = await self._provider.get_menu(rid)
                                 self._menus_by_restaurant[rid] = list(menu)
                                 self._record_known_items(menu, restaurant_id=rid)
-                        except Exception:  # noqa: BLE001
+                        except Exception as exc:  # noqa: BLE001
+                            logger.debug("Skipping menu lookup for restaurant %s during search: %s", rid, type(exc).__name__)
                             continue
                         for item in menu:
                             dname = str(item.get("name") or "")
@@ -639,7 +644,8 @@ class ToolDispatcher:
                             menu = await self._provider.get_menu(rid)
                             self._menus_by_restaurant[rid] = list(menu)
                             self._record_known_items(menu, restaurant_id=rid)
-                    except Exception:  # noqa: BLE001
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("Skipping menu lookup for restaurant %s during dish match: %s", rid, type(exc).__name__)
                         continue
                     for item in menu:
                         dname = str(item.get("name") or "")
@@ -1315,7 +1321,7 @@ class ToolDispatcher:
                 if not isinstance(raw, str) or not raw.strip():
                     return datetime.min.replace(tzinfo=UTC)
                 try:
-                    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                    dt = datetime.fromisoformat(raw)
                     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
                 except ValueError:
                     return datetime.min.replace(tzinfo=UTC)
@@ -1395,8 +1401,8 @@ class ToolDispatcher:
                         f" Your cart currently has items from {cart_rest_name}; "
                         "ask before replacing the cart and never clear it silently."
                     )
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Skipping cart cross-restaurant check during get_last_order: %s", type(exc).__name__)
 
             allowed_parts: list[str] = []
             blocked_parts: list[str] = []
@@ -1433,8 +1439,10 @@ class ToolDispatcher:
                 )
 
             sections: list[str] = [
-                f"Repeat last order from {wrap_untrusted_text(rest_name, field='restaurant_name')} "
-                f"({placed_at}, restaurant_id={rest_id}):"
+                (
+                    f"Repeat last order from {wrap_untrusted_text(rest_name, field='restaurant_name')} "
+                    f"({placed_at}, restaurant_id={rest_id}):"
+                )
             ]
             if allowed_parts:
                 sections.append("Allowed: " + "; ".join(allowed_parts) + ".")

@@ -70,6 +70,7 @@ Put this in `frontend/src/index.css`. Semantic variables first, then expose them
   --alert-soft: #FBE6E7;
   --tint: #F9E1D2;      /* Soft orange tint: selected cards, info banners, badges */
   --tint-strong: #F3CBB1;
+  --online: #15803D;    /* Header online status dot & text */
   --mark-bars: #1F2428;
   --mark-u: #FFFFFF;
   --shadow-card: 0 2px 10px -2px rgb(34 31 27 / 0.06), 0 1px 3px 0 rgb(34 31 27 / 0.04);
@@ -77,36 +78,13 @@ Put this in `frontend/src/index.css`. Semantic variables first, then expose them
   --z-bar: 20;
   --z-menu: 30;
   --z-sheet: 40;
+  --z-tab: 10;
   --dur-fast: 150ms;
   --dur-base: 220ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0F1113;
-    --surface: #1A1D20;
-    --ink: #F3F4F5;
-    --ink-soft: #A3ABB2;
-    --line: #2C3136;
-    --line-strong: #6B747C;
-    --live: #F0B429;
-    --live-ink: #0F1113;
-    --accent: #F2793A;
-    --accent-hover: #FF8D52;
-    --accent-ink: #0F1113;
-    --go: #F2793A;
-    --go-ink: #0F1113;
-    --alert: #FF7B7F;
-    --alert-soft: #2E1618;
-    --tint: #2A1A12;
-    --tint-strong: #3A2417;
-    --mark-bars: #1F2428;
-    --mark-u: #FFFFFF;
-    --shadow-card: 0 4px 14px -2px rgb(0 0 0 / 0.35), 0 1px 3px 0 rgb(0 0 0 / 0.25);
-    --shadow-glow: 0 0 0 8px rgb(240 180 41 / 0.18), 0 10px 28px -4px rgb(240 180 41 / 0.32);
-  }
-}
+/* Dark mode tokens are not yet implemented in frontend/src/index.css (light tokens only). */
 
 @theme inline {
   --color-bg: var(--bg);
@@ -126,6 +104,7 @@ Put this in `frontend/src/index.css`. Semantic variables first, then expose them
   --color-alert-soft: var(--alert-soft);
   --color-tint: var(--tint);
   --color-tint-strong: var(--tint-strong);
+  --color-online: var(--online);
   --color-mark-bars: var(--mark-bars);
   --color-mark-u: var(--mark-u);
   --shadow-card: var(--shadow-card);
@@ -238,6 +217,7 @@ Turn signalling must combine **colour, copy and motion** so the user never wonde
 | `thinking` | partial arc | empty | arc rotates | Thinking |
 | `speaking` | solid ink | `--go` fill, softly | rim ripples with agent audio level | Speaking |
 | awaiting confirm | solid ink | check mark | none | Waiting for your tap |
+| `checkout_only` | — (voice/chat ended) | — | countdown timer | 5 minutes to confirm or cancel the existing cart after hitting a session limit |
 | error / expired login | `--alert` | empty | none | Needs attention |
 
 Details:
@@ -359,7 +339,7 @@ Voice of the product: plain, warm, short. Sentence case. Active verbs. Name thin
 - Server data (preferences, history, practice-mode flag) goes through react-query hooks in `src/api.ts`. The cart and gate state come from the agent via LiveKit data messages, not from react-query polling.
 - The Confirm tap sends a data message to the agent or backend. Never put any "place order" call directly behind a button that skips the gate.
 - Keep components small and in `src/components/`; one file per component; props typed; no default prop values that hide missing data.
-- Run `npm run build && npm run lint` before reporting done.
+- Run `npm run build && npm run lint && npm test` (use `npm.cmd` on Windows) before reporting done.
 
 ---
 

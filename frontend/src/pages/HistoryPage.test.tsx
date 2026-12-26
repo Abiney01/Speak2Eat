@@ -196,7 +196,7 @@ describe("/history route and auth/operator guards", () => {
       window.history.pushState({}, "", "/checkout");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    expect(await screen.findByText("Taking you to your orders.")).toBeInTheDocument();
+    expect(await screen.findByText("Taking you back home.")).toBeInTheDocument();
 
     fetchOrdersSpy.mockResolvedValue({
       items: [makeOrder(101, "Order One Kitchen"), makeOrder(100, "Initial Kitchen")],
@@ -209,8 +209,14 @@ describe("/history route and auth/operator guards", () => {
     });
     await queryClient.invalidateQueries({ queryKey: ["orders"] });
 
+    // Redirect lands on Home ("/"), not "/history"
+    expect(window.location.pathname).toBe("/");
+    expect(screen.queryByText("Taking you back home.")).not.toBeInTheDocument();
+
+    // Navigate to /history from Home -> new order 101 is highlighted once
+    const viewAllAfterOrder1 = await screen.findByRole("link", { name: "View all" });
+    await user.click(viewAllAfterOrder1);
     expect(await screen.findByRole("heading", { name: "Order history" })).toBeInTheDocument();
-    expect(screen.queryByText("Taking you to your orders.")).not.toBeInTheDocument();
     const order1Btn = (await screen.findByText("Order One Kitchen")).closest("button")!;
     expect(order1Btn).toHaveClass("bg-tint", "border", "border-line-strong");
 
@@ -221,7 +227,8 @@ describe("/history route and auth/operator guards", () => {
     const order1AgainBtn = (await screen.findByText("Order One Kitchen")).closest("button")!;
     expect(order1AgainBtn).not.toHaveClass("border-line-strong");
 
-    // Second placed order in the same session highlights its own new row (order 102)
+    // Second placed order in the same session: redirects to /, then visiting /profile -> /history
+    // still highlights its own new row (order 102) and NOT order 101
     act(() => {
       window.history.pushState({}, "", "/checkout");
       window.dispatchEvent(new PopStateEvent("popstate"));
@@ -240,6 +247,17 @@ describe("/history route and auth/operator guards", () => {
       redirectHandler?.("sim-2");
     });
     await queryClient.invalidateQueries({ queryKey: ["orders"] });
+
+    expect(window.location.pathname).toBe("/");
+    // Visit /profile before /history: highlight must stay preserved
+    act(() => {
+      window.history.pushState({}, "", "/profile");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    act(() => {
+      window.history.pushState({}, "", "/history");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
 
     const order2Btn = (await screen.findByText("Order Two Kitchen")).closest("button")!;
     expect(order2Btn).toHaveClass("bg-tint", "border", "border-line-strong");
@@ -328,7 +346,7 @@ describe("/history route and auth/operator guards", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("Taking you to your orders.")).toBeInTheDocument();
+    expect(await screen.findByText("Taking you back home.")).toBeInTheDocument();
     act(() => {
       redirectHandler?.("sim-99");
     });

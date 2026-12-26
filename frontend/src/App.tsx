@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import type { OrderListResponse } from "./api";
 import { AddressChip } from "./components/AddressChip";
 import { AppShell } from "./components/AppShell";
 import { CartPanel } from "./components/CartPanel";
@@ -17,6 +19,7 @@ import {
 import { useCart } from "./hooks/useCart";
 import { useCheckout } from "./hooks/useCheckout";
 import { useOperator } from "./hooks/useOperators";
+import { ordersQueryKey } from "./hooks/useOrders";
 import { useProfile } from "./hooks/useProfile";
 import {
   VoiceSessionProvider,
@@ -37,6 +40,7 @@ function HomeSessionView({
   const { selectedOperator } = useOperator();
   const logoutMutation = useLogout();
   const deleteAccountMutation = useDeleteAccount();
+  const queryClient = useQueryClient();
   const { disconnect, cancelOrderRedirect, registerOrderRedirectHandler } =
     useVoiceSession();
   const { showToast } = useToast();
@@ -84,6 +88,13 @@ function HomeSessionView({
       if (pathnameRef.current === "/checkout" && next !== "/checkout") {
         cancelOrderRedirect();
       }
+      if (pathnameRef.current === "/history" && next !== "/history") {
+        setHighlightState({
+          active: false,
+          previousTopOrderId: null,
+          wasEmptyBefore: false,
+        });
+      }
       setPathname(next);
     };
     window.addEventListener("popstate", onPopState);
@@ -94,6 +105,8 @@ function HomeSessionView({
     (to: "/" | "/checkout" | "/history" | "/profile") => {
       if (to !== "/history") {
         cancelOrderRedirect();
+      }
+      if (pathnameRef.current === "/history" && to !== "/history") {
         setHighlightState({
           active: false,
           previousTopOrderId: null,
@@ -108,15 +121,30 @@ function HomeSessionView({
     [cancelOrderRedirect],
   );
 
-  const openHomeFromPlaced = useCallback(() => {
-    clearCheckout();
-    navigate("/");
-  }, [clearCheckout, navigate]);
+  const openHomeFromPlaced = useCallback(
+    (orderRef: string | null) => {
+      const cached = queryClient.getQueryData<InfiniteData<OrderListResponse>>(
+        ordersQueryKey(user?.user_id ?? null),
+      );
+      const firstPageItems = cached?.pages[0]?.items;
+      const topId = firstPageItems?.[0]?.id ?? null;
+      const wasEmptyBefore =
+        cached !== undefined && (firstPageItems?.length ?? 0) === 0;
+      clearCheckout();
+      setHighlightState({
+        active: orderRef !== null,
+        previousTopOrderId: topId,
+        wasEmptyBefore,
+      });
+      navigate("/");
+    },
+    [clearCheckout, navigate, queryClient, user?.user_id],
+  );
 
   useEffect(() => {
-    return registerOrderRedirectHandler(() => {
+    return registerOrderRedirectHandler((orderRef) => {
       if (pathnameRef.current !== "/checkout") return;
-      openHomeFromPlaced();
+      openHomeFromPlaced(orderRef);
     });
   }, [openHomeFromPlaced, registerOrderRedirectHandler]);
 
@@ -228,7 +256,7 @@ function HomeSessionView({
         }}
         onViewOrdersNow={() => {
           cancelOrderRedirect();
-          openHomeFromPlaced();
+          openHomeFromPlaced(orderResult?.order_ref ?? null);
         }}
       />
     );

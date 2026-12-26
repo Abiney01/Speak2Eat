@@ -364,9 +364,12 @@ async def entrypoint(ctx: JobContext) -> None:
         timeout_task.cancel()
         if checkout_only_timer is not None and not checkout_only_timer.done():
             checkout_only_timer.cancel()
-        if checkout_only_close_task is not None and not checkout_only_close_task.done():
-            if checkout_only_close_task is not asyncio.current_task():
-                checkout_only_close_task.cancel()
+        if (
+            checkout_only_close_task is not None
+            and not checkout_only_close_task.done()
+            and checkout_only_close_task is not asyncio.current_task()
+        ):
+            checkout_only_close_task.cancel()
         await latency_tracker.aclose()
         limits.ended = True
         await _release_slot_once()

@@ -9,7 +9,11 @@ from typing import Any
 
 import pytest
 
-from chat_handler import ChatSessionController, _extract_assistant_text, _extract_tool_prices
+from chat_handler import (
+    ChatSessionController,
+    _extract_assistant_text,
+    _extract_tool_prices,
+)
 from data_handler import SessionPersistState, handle_user_data_packet
 from gate import CheckoutState
 from guard import check_domain_guard, verify_spoken_reply
