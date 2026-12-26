@@ -271,11 +271,12 @@ function HomeSessionView({
 
   return (
     <AppShell
-      banner={<PracticeBanner />}
+      banner={<PracticeBanner wide />}
       center={user ? <AddressChip /> : undefined}
       right={headerRight}
       userName={profile?.name}
       onLogoClick={() => navigate("/")}
+      wide
       showInsight={Boolean(user)}
       insightCards={headerInsightQuery.data?.cards}
       insightLoading={headerInsightQuery.isLoading}
@@ -304,7 +305,7 @@ function HomeSessionView({
         </div>
       }
     >
-      <div className="my-6 grid grid-cols-1 gap-8 sm:my-10 md:my-auto md:grid-cols-[55fr_45fr] md:items-center">
+      <div className="my-6 grid grid-cols-1 gap-8 sm:my-10 md:my-auto md:grid-cols-[55fr_45fr] lg:grid-cols-[68fr_32fr] md:items-center">
         <VoicePanel
           onReviewOrder={handleCheckoutClick}
           cartItemCount={cart?.items.length ?? 0}

@@ -176,7 +176,7 @@ export function HeaderInsightCard({
       onMouseLeave={() => setIsHovered(false)}
       onFocus={() => setIsFocused(true)}
       onBlur={handleBlur}
-      className="relative flex min-h-18 w-full min-w-0 items-center gap-3 rounded-panel border border-tint-strong/60 bg-tint px-3.5 py-2 pt-3 lg:w-auto lg:min-w-72 lg:max-w-sm"
+      className="relative flex h-[84px] w-full min-w-0 items-center gap-3 rounded-panel border border-tint-strong/60 bg-tint px-3.5 py-2 pt-3 sm:w-[340px] sm:shrink-0 2xl:w-[420px]"
     >
       {/* Overlapping badge (stacked crossfade when badge text changes) */}
       <span className="absolute -top-2.5 left-20 inline-grid min-w-24 items-center rounded-pill bg-warm px-2.5 py-0.5 text-xs font-semibold leading-tight text-warm-ink">
@@ -249,11 +249,8 @@ export function HeaderInsightCard({
                     : "opacity-100 translate-y-0",
                 ].join(" ")}
               >
-                <p className="break-words">
-                  {renderHighlighted(prevCard.line1, prevCard.highlight)}
-                </p>
-                <p className="break-words">
-                  {renderHighlighted(prevCard.line2, prevCard.highlight)}
+                <p className="line-clamp-3 break-words">
+                  {renderHighlighted(`${prevCard.line1} ${prevCard.line2}`, prevCard.highlight)}
                 </p>
               </div>
             )}
@@ -265,11 +262,8 @@ export function HeaderInsightCard({
                   : "opacity-100 translate-y-0",
               ].join(" ")}
             >
-              <p className="break-words">
-                {renderHighlighted(currentCard.line1, currentCard.highlight)}
-              </p>
-              <p className="break-words">
-                {renderHighlighted(currentCard.line2, currentCard.highlight)}
+              <p className="line-clamp-3 break-words">
+                {renderHighlighted(`${currentCard.line1} ${currentCard.line2}`, currentCard.highlight)}
               </p>
             </div>
           </div>

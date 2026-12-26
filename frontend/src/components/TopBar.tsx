@@ -10,6 +10,7 @@ interface TopBarProps {
   right?: ReactNode;
   userName?: string | null;
   onLogoClick?: () => void;
+  wide?: boolean;
   showInsight?: boolean;
   insightCards?: HeaderInsightCardData[];
   insightLoading?: boolean;
@@ -81,6 +82,7 @@ export function TopBar({
   right,
   userName,
   onLogoClick,
+  wide = false,
   showInsight = false,
   insightCards,
   insightLoading = false,
@@ -91,8 +93,16 @@ export function TopBar({
   const statusInfo = STATUS_CONFIG[onlineStatus];
 
   return (
-    <header className="px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:px-8">
-      <div className="mx-auto flex max-w-page flex-col gap-3 rounded-panel border border-line bg-surface px-4 py-3 shadow-card sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-3 sm:gap-y-3 sm:px-5 lg:min-h-24 lg:flex-nowrap lg:gap-4 lg:py-3">
+    <header className="pt-[max(1rem,env(safe-area-inset-top))]">
+      <div
+        className={[
+          "mx-auto px-4 sm:px-8",
+          wide
+            ? "max-w-page lg:w-[85%] lg:max-w-none lg:px-0"
+            : "max-w-page",
+        ].join(" ")}
+      >
+      <div className="flex flex-col gap-3 rounded-panel border border-line bg-surface px-4 py-3 shadow-card sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-3 sm:gap-y-3 sm:px-5 xl:min-h-24 xl:flex-nowrap xl:gap-4 xl:py-3">
         {/* Brand + Avatar group */}
         <div className="flex min-h-12 items-center justify-between gap-2 sm:contents">
           {onLogoClick ? (
@@ -115,7 +125,7 @@ export function TopBar({
               <>
                 <span
                   aria-hidden="true"
-                  className="hidden h-9 w-px shrink-0 bg-line lg:block"
+                  className="hidden h-9 w-px shrink-0 bg-line xl:block"
                 />
                 <div className="relative inline-flex shrink-0 items-center">
                   {right}
@@ -151,21 +161,21 @@ export function TopBar({
 
         <span
           aria-hidden="true"
-          className="hidden h-9 w-px shrink-0 bg-line lg:order-2 lg:block"
+          className="hidden h-9 w-px shrink-0 bg-line xl:order-2 xl:block"
         />
 
         {/* Greeting (IST icon, waving hand emoji, curved accent underline) */}
-        <div className="hidden min-w-0 items-center gap-2.5 sm:order-2 sm:flex lg:order-3">
+        <div className="hidden min-w-0 items-center gap-2.5 sm:order-2 sm:flex xl:order-3">
           <GreetingIcon period={greeting.period} />
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold leading-tight text-ink lg:text-base">
+            <p className="text-sm font-semibold leading-tight text-ink lg:text-base">
               {greeting.title}{" "}
               <span aria-hidden="true" role="img">
                 👋
               </span>
             </p>
             <div className="hidden lg:block">
-              <p className="truncate text-sm leading-tight text-ink-soft">
+              <p className="text-sm leading-tight text-ink-soft">
                 {greeting.subtitle}
               </p>
               <svg
@@ -185,9 +195,9 @@ export function TopBar({
           </div>
         </div>
 
-        {/* Fun Fact / Craving now rotating card (Home only) */}
+        {/* Fun Fact / Craving now rotating card (Home only; centred 340px row 2 below 1280px) */}
         {showInsight && (
-          <div className="min-w-0 w-full sm:order-7 sm:basis-full lg:order-4 lg:flex lg:w-auto lg:basis-auto lg:flex-1 lg:justify-center">
+          <div className="flex w-full min-w-0 justify-center sm:order-7 sm:basis-full xl:order-4 xl:w-auto xl:basis-auto xl:shrink-0">
             <HeaderInsightCard
               cards={insightCards}
               isLoading={insightLoading}
@@ -198,15 +208,16 @@ export function TopBar({
 
         <span
           aria-hidden="true"
-          className="hidden h-9 w-px shrink-0 bg-line lg:order-5 lg:block"
+          className="hidden h-9 w-px shrink-0 bg-line xl:order-5 xl:block"
         />
 
         {/* Compact address pill */}
         {center && (
-          <div className="min-w-0 sm:order-4 sm:flex sm:shrink-0 sm:justify-end lg:order-5">
+          <div className="min-w-0 sm:order-4 sm:flex sm:shrink-0 sm:justify-end xl:order-5">
             {center}
           </div>
         )}
+      </div>
       </div>
     </header>
   );
