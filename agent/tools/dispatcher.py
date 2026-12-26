@@ -75,7 +75,13 @@ def _format_cart_result(cart: dict[str, Any]) -> str:
     else:
         total_str = str(cart.get("total", 0))
     joined = ", ".join(wrapped_items) if wrapped_items else "empty"
-    return f"Cart (already includes this turn's changes): {joined}. Total rupees {total_str}."
+    rest_id = str(cart.get("restaurant_id") or "").strip()
+    rest_name = str(cart.get("restaurant_name") or "").strip()
+    rest_suffix = ""
+    if items and rest_id:
+        display = wrap_untrusted_text(rest_name or rest_id, field="restaurant_name")
+        rest_suffix = f" from {display} (restaurant_id={rest_id})"
+    return f"Cart (already includes this turn's changes){rest_suffix}: {joined}. Total rupees {total_str}."
 
 
 def _clean_ref(ref: str) -> str:
@@ -182,6 +188,7 @@ class ToolDispatcher:
         self._on_get_order_history = on_get_order_history
         self._on_get_pairings = on_get_pairings
         self._calls_this_turn = 0
+        self._tools_called_this_turn: list[str] = []
         self._all_restaurants: list[dict[str, Any]] | None = None
         self._last_searched_restaurants: list[dict[str, Any]] = []
         self._current_menu_restaurant_id: str | None = None
@@ -193,6 +200,7 @@ class ToolDispatcher:
         self._last_placed_order: dict[str, Any] | None = None
         self._active_rec_request: dict[str, Any] = {}
         self._offered_restaurant_ids: set[str] = set()
+        self._last_empty_search_key: tuple[Any, ...] | None = None
         self._over_budget_warned: bool = False
 
     @property
@@ -204,6 +212,11 @@ class ToolDispatcher:
     def calls_this_turn(self) -> int:
         """Return the number of tool calls executed in the current turn."""
         return self._calls_this_turn
+
+    @property
+    def tools_called_this_turn(self) -> tuple[str, ...]:
+        """Return the ordered tuple of tool names called in the current turn."""
+        return tuple(self._tools_called_this_turn)
 
     @property
     def profile_loaded(self) -> bool:
@@ -218,6 +231,7 @@ class ToolDispatcher:
         """Clear leftover recommendation filters, offered restaurants, search results, and budget warning flag."""
         self._active_rec_request.clear()
         self._offered_restaurant_ids.clear()
+        self._last_empty_search_key = None
         self._last_searched_restaurants.clear()
         self._over_budget_warned = False
 
@@ -372,8 +386,9 @@ class ToolDispatcher:
         return rest_ids, item_ids
 
     def reset_turn(self) -> None:
-        """Reset per-turn tool call counter."""
+        """Reset per-turn tool call counter and tool list."""
         self._calls_this_turn = 0
+        self._tools_called_this_turn.clear()
 
     async def resolve_restaurant(self, ref: str) -> tuple[str | None, str | None]:
         """Resolve a restaurant id or name to a validated provider restaurant_id."""
@@ -492,6 +507,7 @@ class ToolDispatcher:
         schema = _TOOL_SCHEMAS[tool_name]
         args = schema.model_validate(raw_args or {})
         self._calls_this_turn += 1
+        self._tools_called_this_turn.append(tool_name)
 
         try:
             return await self._dispatch_validated(tool_name, args)
@@ -537,12 +553,59 @@ class ToolDispatcher:
                 if self._all_restaurants is None:
                     self._all_restaurants = await self._provider.search_restaurants("", None)
                 avail_seen: list[str] = []
+                matching_dishes: list[str] = []
+                query_tokens = {
+                    t
+                    for t in re.findall(r"[a-z0-9]+", args.query.lower())
+                    if t not in {"spicy", "mild", "hot", "veg", "non", "food", "dish", "item", "with", "the", "a", "an"}
+                }
                 for r in self._all_restaurants:
                     c_val = str(r.get("cuisines") or r.get("cuisine") or "").strip()
                     if c_val and c_val not in avail_seen:
                         avail_seen.append(c_val)
+                    if query_tokens:
+                        rid = str(r.get("id") or "")
+                        rname = str(r.get("name") or rid)
+                        try:
+                            menu = self._menus_by_restaurant.get(rid)
+                            if menu is None:
+                                menu = await self._provider.get_menu(rid)
+                                self._menus_by_restaurant[rid] = list(menu)
+                                self._record_known_items(menu, restaurant_id=rid)
+                        except Exception:  # noqa: BLE001
+                            continue
+                        for item in menu:
+                            dname = str(item.get("name") or "")
+                            dtokens = set(re.findall(r"[a-z0-9]+", dname.lower()))
+                            if len(query_tokens & dtokens) >= 1:
+                                if (
+                                    self._profile_loaded
+                                    and check_safety_conflict(item, self._taste_profile, check_availability=True) is not None
+                                ):
+                                    continue
+                                price_str = (
+                                    _format_paise_rupees(int(item["price_paise"]))
+                                    if "price_paise" in item
+                                    else str(item.get("price", 0))
+                                )
+                                matching_dishes.append(
+                                    f"{wrap_untrusted_text(dname, field='dish_name')} "
+                                    f"at {wrap_untrusted_text(rname, field='restaurant_name')} "
+                                    f"(id={item.get('id', '')}, restaurant_id={rid}, price={price_str})"
+                                )
+                                if len(matching_dishes) >= 5:
+                                    break
+                    if len(matching_dishes) >= 5:
+                        break
                 cuisine_label = args.cuisine or "any"
                 avail = ", ".join(avail_seen) if avail_seen else "none"
+                if matching_dishes:
+                    return (
+                        f"'{args.query}' is not on any menu (cuisine: {cuisine_label}). "
+                        f"Available cuisines: {avail}. "
+                        f"Real matching dishes: {'; '.join(matching_dishes)}. "
+                        "Never invent dishes."
+                    )
                 return (
                     f"No restaurants found for '{args.query}' (cuisine: {cuisine_label}). "
                     f"Available cuisines: {avail}."
@@ -555,25 +618,145 @@ class ToolDispatcher:
                     f"give dishes and prices only when the user picks one): {body}. "
                     f"Available cuisines: {cuisines_summary}."
                 )
+            # When the user searches a multi-word dish name that doesn't appear on any menu
+            # (e.g. "spicy paneer wings"), say so clearly and list real matching dishes.
+            not_found_note = ""
+            q_words = [
+                t
+                for t in re.findall(r"[a-z0-9]+", args.query.lower())
+                if t not in {"indian", "south", "north", "breakfast", "lunch", "dinner", "spicy", "mild", "hot", "veg", "non", "food", "dish", "item", "with", "the", "a", "an"}
+            ]
+            if not args.cuisine and len(q_words) >= 2:
+                q_token_set = set(q_words)
+                exact_dish_found = False
+                partial_matches: list[str] = []
+                for r in rows[:5]:
+                    rid = str(r.get("id") or "")
+                    rname = str(r.get("name") or rid)
+                    try:
+                        menu = self._menus_by_restaurant.get(rid)
+                        if menu is None:
+                            menu = await self._provider.get_menu(rid)
+                            self._menus_by_restaurant[rid] = list(menu)
+                            self._record_known_items(menu, restaurant_id=rid)
+                    except Exception:  # noqa: BLE001
+                        continue
+                    for item in menu:
+                        dname = str(item.get("name") or "")
+                        dtokens = set(re.findall(r"[a-z0-9]+", dname.lower()))
+                        if q_token_set.issubset(dtokens):
+                            exact_dish_found = True
+                            break
+                        if q_token_set & dtokens and len(partial_matches) < 5:
+                            if (
+                                self._profile_loaded
+                                and check_safety_conflict(item, self._taste_profile, check_availability=True) is not None
+                            ):
+                                continue
+                            price_str = (
+                                _format_paise_rupees(int(item["price_paise"]))
+                                if "price_paise" in item
+                                else str(item.get("price", 0))
+                            )
+                            partial_matches.append(
+                                f"{wrap_untrusted_text(dname, field='dish_name')} "
+                                f"at {wrap_untrusted_text(rname, field='restaurant_name')} "
+                                f"(id={item.get('id', '')}, restaurant_id={rid}, price={price_str})"
+                            )
+                    if exact_dish_found:
+                        break
+                if not exact_dish_found and partial_matches:
+                    not_found_note = (
+                        f" Note: '{args.query}' is not on any menu. "
+                        f"Real matching dishes: {'; '.join(partial_matches)}. "
+                        "Never invent dishes."
+                    )
             if len(rows) > len(limit_rows):
                 return (
                     f"{body}. (Showing {len(limit_rows)} of {len(rows)}; "
                     f"call search_restaurants with list_all=True to list all restaurants and cuisines.)"
+                    + not_found_note
                 )
-            return body
+            return body + not_found_note
 
         if tool_name == "get_menu":
             assert isinstance(args, GetMenuArgs)
-            resolved_id, err = await self.resolve_restaurant(args.restaurant_id)
-            if err is not None or resolved_id is None:
-                return err or "Tool error: unknown restaurant."
+            current_cart = await self._provider.get_cart()
+            cart_rest_id = str(current_cart.get("restaurant_id") or "").strip() if current_cart.get("items") else ""
+
+            explicit_rest = bool(args.restaurant_id and args.restaurant_id.strip())
+            if explicit_rest:
+                resolved_id, err = await self.resolve_restaurant(args.restaurant_id or "")
+                if err is not None or resolved_id is None:
+                    return err or "Tool error: unknown restaurant."
+            elif cart_rest_id:
+                resolved_id = cart_rest_id
+            elif self._current_menu_restaurant_id:
+                resolved_id = self._current_menu_restaurant_id
+            else:
+                return "Tool error: no restaurant specified and your cart is empty."
+
             items = await self._provider.get_menu(resolved_id)
-            self._current_menu_restaurant_id = resolved_id
-            self._current_menu_items = list(items)
             self._menus_by_restaurant[resolved_id] = list(items)
             self._record_known_items(items, restaurant_id=resolved_id)
+            # If the user explicitly named another restaurant while the cart has items,
+            # use it for this question only so the cart restaurant stays the default afterwards.
+            if not (cart_rest_id and explicit_rest and resolved_id != cart_rest_id):
+                self._current_menu_restaurant_id = resolved_id
+                self._current_menu_items = list(items)
+
+            selected_items = items
+            if args.query and args.query.strip():
+                q_norm = " ".join(re.findall(r"[a-z0-9]+", args.query.lower()))
+                q_tokens = set(q_norm.split())
+                course_filter: set[str] = set()
+                if "bread" in q_tokens or "breads" in q_tokens:
+                    course_filter.add("bread")
+                if "rice" in q_tokens:
+                    course_filter.add("rice")
+                if "drink" in q_tokens or "drinks" in q_tokens:
+                    course_filter.add("drink")
+                if "dessert" in q_tokens or "desserts" in q_tokens:
+                    course_filter.add("dessert")
+                if "side" in q_tokens or "sides" in q_tokens:
+                    course_filter.add("side")
+                if "main" in q_tokens or "mains" in q_tokens:
+                    course_filter.add("main")
+
+                matched_direct: list[dict[str, Any]] = []
+                matched_courses: set[str] = set(course_filter)
+                for item in items:
+                    iname = str(item.get("name") or "")
+                    itokens = set(re.findall(r"[a-z0-9]+", iname.lower()))
+                    icourse = str(item.get("course") or "").strip().lower()
+                    if (q_tokens and q_tokens & itokens) or (icourse and icourse in course_filter):
+                        if self._profile_loaded and check_safety_conflict(item, self._taste_profile, check_availability=True) is not None:
+                            continue
+                        matched_direct.append(item)
+                        if icourse in {"bread", "rice"}:
+                            matched_courses.add(icourse)
+
+                if matched_courses:
+                    seen_ids = {str(i.get("id") or "") for i in matched_direct}
+                    for item in items:
+                        iid = str(item.get("id") or "")
+                        icourse = str(item.get("course") or "").strip().lower()
+                        if iid not in seen_ids and icourse in matched_courses:
+                            if self._profile_loaded and check_safety_conflict(item, self._taste_profile, check_availability=True) is not None:
+                                continue
+                            matched_direct.append(item)
+                            seen_ids.add(iid)
+
+                if not matched_direct:
+                    rest_label = str(current_cart.get("restaurant_name") or resolved_id) if resolved_id == cart_rest_id else resolved_id
+                    return (
+                        f"No matching items for '{args.query}' on "
+                        f"{wrap_untrusted_text(rest_label, field='restaurant_name')}'s menu."
+                    )
+                selected_items = matched_direct
+
             formatted = []
-            for item in items[:15]:
+            for item in selected_items[:15]:
                 price_str = _format_paise_rupees(int(item["price_paise"])) if "price_paise" in item else str(item.get("price", 0))
                 raw_diet = item.get("diet")
                 if isinstance(raw_diet, str) and raw_diet.strip():
@@ -595,6 +778,9 @@ class ToolDispatcher:
                     f"diet={diet_str}",
                     f"allergens={allergens_str}",
                 ]
+                raw_course = str(item.get("course") or "").strip().lower()
+                if raw_course:
+                    extras.append(f"course={raw_course}")
                 if item.get("available") is False:
                     extras.append("available=false")
                 if item.get("vegan") is True:
@@ -668,13 +854,40 @@ class ToolDispatcher:
             current_items = current_cart.get("items", [])
             cart_rest_id = str(current_cart.get("restaurant_id") or "")
             if current_items and item_rest_id and cart_rest_id and cart_rest_id != item_rest_id:
-                cart_rest_name = wrap_untrusted_text(
-                    str(current_cart.get("restaurant_name") or cart_rest_id),
-                    field="restaurant_name",
+                cart_rest_name_raw = str(current_cart.get("restaurant_name") or cart_rest_id)
+                cart_rest_name = wrap_untrusted_text(cart_rest_name_raw, field="restaurant_name")
+                requested_name = str(
+                    (menu_item.get("name") if menu_item is not None else None)
+                    or (known_entry.get("name") if known_entry is not None else None)
+                    or resolved_id
+                ).strip()
+                best_alt = await self._find_similar_safe_dish(
+                    requested_name,
+                    cart_rest_id,
                 )
+                if best_alt is not None:
+                    alt_id = str(best_alt.get("id") or "")
+                    alt_name_raw = str(best_alt.get("name") or alt_id)
+                    alt_name = wrap_untrusted_text(alt_name_raw, field="dish_name")
+                    alt_price = (
+                        _format_paise_rupees(int(best_alt["price_paise"]))
+                        if "price_paise" in best_alt
+                        else str(best_alt.get("price", 0))
+                    )
+                    self._record_known_items([best_alt], restaurant_id=cart_rest_id)
+                    return (
+                        f"Cannot add this item because your cart already has items from {cart_rest_name}. "
+                        f"Similar safe option at {cart_rest_name}: {alt_name} (id={alt_id}, price={alt_price}). "
+                        f"Offer this first: '{cart_rest_name_raw} has {alt_name_raw} for Rs {alt_price}, shall I add that?' "
+                        "If the user says yes, call add_to_cart with that exact id immediately without asking again. "
+                        "Offer switching restaurants (replacing the cart) only if the user declines. "
+                        "Never offer to add items separately."
+                    )
                 return (
-                    f"Cannot add this item because your cart already has items from {cart_rest_name}. "
-                    "Ask the user before replacing or clearing the cart, and never clear it silently."
+                    f"Cannot add this item because your cart already has items from {cart_rest_name}, "
+                    f"and no close safe match for {wrap_untrusted_text(requested_name, field='dish_name')} "
+                    f"was found on {cart_rest_name}'s menu. "
+                    "Ask the user before replacing or clearing the cart, and never clear it silently or offer to add separately."
                 )
             existing_ids = {str(i.get("id", "")) for i in current_items}
             if resolved_id not in existing_ids and len(current_items) >= MAX_ITEMS_PER_CART:
@@ -720,6 +933,7 @@ class ToolDispatcher:
             if args.reset_filters:
                 self._active_rec_request.clear()
                 self._offered_restaurant_ids.clear()
+                self._last_empty_search_key = None
 
             # Check whether structured discovery/constraint mode applies
             has_new_structured = any(
@@ -732,6 +946,7 @@ class ToolDispatcher:
                     args.distinct_cuisines,
                     args.spice,
                     args.diet,
+                    args.max_price_rupees,
                 )
             )
             # Only inherit sticky filters on explicit follow-ups (exclude_already_offered=True)
@@ -739,9 +954,22 @@ class ToolDispatcher:
             if not has_new_structured and not args.exclude_already_offered and (args.restaurant_id or args.mood):
                 self._active_rec_request.clear()
                 self._offered_restaurant_ids.clear()
+                self._last_empty_search_key = None
 
             if has_new_structured or args.exclude_already_offered:
-                # Merge explicit args into sticky active request (omitted/None keeps prior value)
+                # For "show me more" (exclude_already_offered=True), keep prior sticky cuisine,
+                # max_price_rupees, and other filters unless explicitly changed.
+                # For a fresh call without exclude_already_offered, passing cuisine=None
+                # (or distinct_cuisines=True without a cuisine) DROPS the prior cuisine filter,
+                # and omitting max_price_rupees DROPS the prior per-search price limit.
+                if not args.exclude_already_offered and args.cuisine is None:
+                    self._active_rec_request.pop("cuisine", None)
+                if not args.exclude_already_offered and args.max_price_rupees is None:
+                    self._active_rec_request.pop("max_price_rupees", None)
+                if args.distinct_cuisines is True and args.cuisine is None:
+                    self._active_rec_request.pop("cuisine", None)
+
+                # Merge explicit args into sticky active request
                 for key in (
                     "mood",
                     "new_only",
@@ -751,6 +979,7 @@ class ToolDispatcher:
                     "distinct_cuisines",
                     "spice",
                     "diet",
+                    "max_price_rupees",
                 ):
                     val = getattr(args, key)
                     if val is not None:
@@ -766,6 +995,33 @@ class ToolDispatcher:
                 eff_distinct = bool(self._active_rec_request.get("distinct_cuisines") or False)
                 eff_spice = self._active_rec_request.get("spice")
                 eff_diet = self._active_rec_request.get("diet")
+                eff_max_price_rupees = self._active_rec_request.get("max_price_rupees")
+                eff_max_price_paise = (
+                    int(eff_max_price_rupees) * 100
+                    if eff_max_price_rupees is not None
+                    else None
+                )
+
+                search_key = (
+                    eff_mood,
+                    eff_new_only,
+                    eff_cuisine,
+                    eff_distinct,
+                    eff_spice,
+                    eff_diet,
+                    eff_max_price_paise,
+                    args.restaurant_id,
+                )
+                if not args.exclude_already_offered and search_key == self._last_empty_search_key:
+                    # Do not repeat the exact same empty search; relax cuisine if set
+                    if eff_cuisine:
+                        eff_cuisine = None
+                        self._active_rec_request.pop("cuisine", None)
+                    else:
+                        return (
+                            "That exact search already returned no matching dishes. "
+                            "Ask if the user would like to change spice, restaurant, or diet preferences."
+                        )
 
                 # Fail closed: never treat everything as new if order history can't be loaded
                 ordered_rest_ids: set[str] = set()
@@ -827,7 +1083,36 @@ class ToolDispatcher:
                     spice=eff_spice,
                     diet=eff_diet,
                     mood=eff_mood,
+                    max_price_paise=eff_max_price_paise,
                 )
+                relaxed_from_cuisine: str | None = None
+                initial_reasons = list(rec_result.reasons)
+                if (
+                    not rec_result.groups
+                    and not rec_result.all_matching_already_offered
+                    and eff_cuisine
+                ):
+                    # Relax cuisine (never diet, allergies, or dislikes) in the same turn
+                    relaxed_from_cuisine = eff_cuisine
+                    self._active_rec_request.pop("cuisine", None)
+                    rec_result = recommend_restaurants(
+                        all_rests,
+                        menus_map,
+                        self._taste_profile,
+                        ordered_restaurant_ids=ordered_rest_ids,
+                        ordered_item_ids=ordered_item_ids,
+                        excluded_restaurant_ids=excluded_ids,
+                        new_only=eff_new_only,
+                        restaurant_count=eff_rest_count,
+                        dishes_per_restaurant=eff_dishes_per_rest,
+                        cuisine=None,
+                        distinct_cuisines=eff_distinct,
+                        spice=eff_spice,
+                        diet=eff_diet,
+                        mood=eff_mood,
+                        max_price_paise=eff_max_price_paise,
+                    )
+
                 for group in rec_result.groups:
                     self._offered_restaurant_ids.add(group.restaurant_id)
                     self._record_known_items(
@@ -842,25 +1127,36 @@ class ToolDispatcher:
                     )
 
                 if not rec_result.groups:
+                    self._last_empty_search_key = search_key
                     if rec_result.all_matching_already_offered:
                         return (
                             "No other matching restaurants are left besides the ones already offered "
                             "for your current request."
                         )
+                    combined_reasons = list(dict.fromkeys([*initial_reasons, *rec_result.reasons]))
                     reason_text = (
-                        f" Reason: {'; '.join(rec_result.reasons)}."
-                        if rec_result.reasons
+                        f" Reason: {'; '.join(combined_reasons)}."
+                        if combined_reasons
                         else ""
                     )
-                    return f"No matching restaurants found.{reason_text} Never fill the list with old orders."
+                    relaxed_note = (
+                        f" Relaxed cuisine filter from '{relaxed_from_cuisine}' to all cuisines "
+                        "and kept your saved diet and allergies."
+                        if relaxed_from_cuisine
+                        else ""
+                    )
+                    return f"No matching restaurants found.{reason_text}{relaxed_note} Never fill the list with old orders."
 
+                self._last_empty_search_key = None
                 parts: list[str] = []
                 for group in rec_result.groups:
                     cuisines_str = ", ".join(group.cuisines) if group.cuisines else "other"
                     dish_parts = [
                         f"{wrap_untrusted_text(d.name, field='dish_name')} "
                         f"(id={d.item_id}, price={_format_paise_rupees(d.price_paise)}, "
-                        f"spice={d.spice}, diet={d.diet}, allergen_status={d.allergen_status})"
+                        f"spice={d.spice}, diet={d.diet}, allergen_status={d.allergen_status}"
+                        + (", over_budget=true" if d.over_budget else "")
+                        + ")"
                         for d in group.dishes
                     ]
                     parts.append(
@@ -874,14 +1170,24 @@ class ToolDispatcher:
                     header += " (new restaurants only)"
                 elif eff_new_only == "dishes":
                     header += " (new dishes only)"
+                notes: list[str] = []
+                if relaxed_from_cuisine:
+                    diet_conflict_notes = [r for r in initial_reasons if "saved" in r.lower() and "diet" in r.lower()]
+                    notes.append(
+                        f"No matches in cuisine '{relaxed_from_cuisine}', so I broadened to all cuisines "
+                        "while keeping your saved diet, allergies, and dislikes"
+                    )
+                    notes.extend(diet_conflict_notes)
+                notes.extend(rec_result.reasons)
+                dedup_notes = list(dict.fromkeys(notes))
                 footer = ""
-                if rec_result.matched_count < rec_result.requested_count and rec_result.reasons:
+                if rec_result.matched_count < rec_result.requested_count and dedup_notes:
                     footer = (
                         f" Fewer than {rec_result.requested_count} matched: "
-                        f"{'; '.join(rec_result.reasons)}. Do not fill with old orders."
+                        f"{'; '.join(dedup_notes)}. Do not fill with old orders."
                     )
-                elif rec_result.reasons:
-                    footer = f" Note: {'; '.join(rec_result.reasons)}."
+                elif dedup_notes:
+                    footer = f" Note: {'; '.join(dedup_notes)}."
                 return f"{header}: " + " | ".join(parts) + "." + footer
 
             if args.mood is not None and self._on_mood_selected is not None:
@@ -978,7 +1284,7 @@ class ToolDispatcher:
                         "No matching dishes found because some items have unknown allergen "
                         "information and were excluded as unsafe for your allergy."
                     )
-                return "No matching dishes found within your dietary preferences and budget."
+                return "No matching dishes found within your dietary preferences."
             self._record_known_items(
                 [
                     {
@@ -994,7 +1300,9 @@ class ToolDispatcher:
                 f"(id={rec.item_id}, restaurant_id={rec.restaurant_id}, "
                 f"price={_format_paise_rupees(rec.price_paise)}, reason={rec.reason_code}, "
                 f"pick={'familiar' if rec.is_familiar else 'new'}, "
-                f"allergen_status={rec.allergen_status})"
+                f"allergen_status={rec.allergen_status}"
+                + (", over_budget=true" if rec.over_budget else "")
+                + ")"
                 for rec in recs
             ]
             return "; ".join(formatted_recs)
@@ -1296,23 +1604,82 @@ class ToolDispatcher:
 
         if tool_name == "get_pairings":
             assert isinstance(args, GetPairingsArgs)
-            if self._on_get_pairings is None:
+            current_cart = await self._provider.get_cart()
+            cart_items = current_cart.get("items") or []
+            cart_item_ids = {str(ci.get("id") or "") for ci in cart_items}
+            cart_rest_id = str(current_cart.get("restaurant_id") or "").strip() if cart_items else ""
+            target_rest_id = cart_rest_id or self._current_menu_restaurant_id
+
+            history_error = False
+            pairs: list[dict[str, Any]] | None = None
+            if self._on_get_pairings is not None:
+                try:
+                    pairs = await self._on_get_pairings(args.item_id, target_rest_id)
+                except Exception:  # noqa: BLE001
+                    pairs = None
+                    history_error = True
+                if pairs is None:
+                    history_error = True
+
+            # 1. Order-history pairings first (excluding items already in cart)
+            if pairs:
+                filtered_hist = [
+                    p
+                    for p in pairs
+                    if isinstance(p, dict) and str(p.get("itemId") or "") not in cart_item_ids
+                ]
+                if filtered_hist:
+                    formatted_pairs = [
+                        f"{wrap_untrusted_text(str(p.get('name') or ''), field='dish_name')} "
+                        f"(id={p.get('itemId', '')}, count={int(p.get('coOccurrenceCount') or 0)})"
+                        for p in filtered_hist[:5]
+                    ]
+                    return "; ".join(formatted_pairs)
+
+            # 2. Menu fallback using structured `course` field (bread, rice, drink)
+            if target_rest_id:
+                try:
+                    menu = await self._provider.get_menu(target_rest_id)
+                except Exception:  # noqa: BLE001
+                    menu = self._menus_by_restaurant.get(target_rest_id) or []
+                if menu:
+                    self._menus_by_restaurant[target_rest_id] = list(menu)
+                    self._record_known_items(menu, restaurant_id=target_rest_id)
+                    fallback_items: list[str] = []
+                    for item in menu:
+                        if not isinstance(item, dict):
+                            continue
+                        iid = str(item.get("id") or "")
+                        if not iid or iid == args.item_id or iid in cart_item_ids:
+                            continue
+                        course = str(item.get("course") or "").strip().lower()
+                        if course not in {"bread", "rice", "drink"}:
+                            continue
+                        if check_safety_conflict(item, self._taste_profile, check_availability=True) is not None:
+                            continue
+                        price_str = (
+                            _format_paise_rupees(int(item["price_paise"]))
+                            if "price_paise" in item
+                            else str(item.get("price", 0))
+                        )
+                        fallback_items.append(
+                            f"{wrap_untrusted_text(str(item.get('name') or ''), field='dish_name')} "
+                            f"(id={iid}, price={price_str}, course={course})"
+                        )
+                    if fallback_items:
+                        prefix = (
+                            "Order history pairings unavailable; "
+                            if history_error
+                            else "No past co-order pairings found; "
+                        )
+                        return (
+                            f"{prefix}menu suggestions from the restaurant (not based on past orders): "
+                            + "; ".join(fallback_items[:5])
+                        )
+
+            if history_error or self._on_get_pairings is None:
                 return "I can't check your history right now."
-            try:
-                pairs = await self._on_get_pairings(args.item_id, self._current_menu_restaurant_id)
-            except Exception:  # noqa: BLE001
-                return "I can't check your history right now."
-            if pairs is None:
-                return "I can't check your history right now."
-            if not pairs:
-                return "No frequent pairings found for that item."
-            formatted_pairs = [
-                f"{wrap_untrusted_text(str(p.get('name') or ''), field='dish_name')} "
-                f"(id={p.get('itemId', '')}, count={int(p.get('coOccurrenceCount') or 0)})"
-                for p in pairs[:5]
-                if isinstance(p, dict)
-            ]
-            return "; ".join(formatted_pairs) if formatted_pairs else "No frequent pairings found for that item."
+            return "No frequent pairings found for that item."
 
         if tool_name == "save_favorite":
             assert isinstance(args, SaveFavoriteArgs)
@@ -1438,6 +1805,59 @@ class ToolDispatcher:
             f"{render_cart_summary(cart)}{self._budget_warning_for_cart(cart)} "
             "Tap Confirm in the app to place the order."
         )
+
+    async def _find_similar_safe_dish(
+        self,
+        requested_name: str,
+        restaurant_id: str,
+    ) -> dict[str, Any] | None:
+        """Find a same or closely similar dish on restaurant_id that passes all safety checks.
+
+        Requires more than one shared word (or exact phrase containment / high fuzzy ratio >= 0.80),
+        so e.g. 'Paneer Tikka' matches 'Jain paneer tikka' but NOT 'Paneer butter masala'.
+        """
+        req_norm = " ".join(re.findall(r"[a-z0-9]+", requested_name.lower()))
+        req_tokens = set(req_norm.split())
+        if not req_norm:
+            return None
+        try:
+            menu = await self._provider.get_menu(restaurant_id)
+        except Exception:  # noqa: BLE001
+            menu = self._menus_by_restaurant.get(restaurant_id) or []
+        if not menu:
+            return None
+        self._menus_by_restaurant[restaurant_id] = list(menu)
+        self._record_known_items(menu, restaurant_id=restaurant_id)
+
+        best_score: tuple[int, int, float] | None = None
+        best_item: dict[str, Any] | None = None
+        for item in menu:
+            if not isinstance(item, dict):
+                continue
+            if check_safety_conflict(item, self._taste_profile, check_availability=True) is not None:
+                continue
+            cand_name = str(item.get("name") or "")
+            cand_norm = " ".join(re.findall(r"[a-z0-9]+", cand_name.lower()))
+            if not cand_norm:
+                continue
+            cand_tokens = set(cand_norm.split())
+            overlap = len(req_tokens & cand_tokens)
+            phrase_match = (req_norm in cand_norm) or (cand_norm in req_norm)
+            fuzzy = SequenceMatcher(None, req_norm, cand_norm).ratio()
+
+            is_close = (
+                overlap >= 2
+                or (len(req_tokens) == 1 and overlap == 1)
+                or phrase_match
+                or fuzzy >= 0.80
+            )
+            if not is_close:
+                continue
+            score = (1 if phrase_match else 0, overlap, fuzzy)
+            if best_score is None or score > best_score:
+                best_score = score
+                best_item = item
+        return best_item
 
     def _apply_preference_to_profile(
         self, field: str, value: str, *, action: str = "add"

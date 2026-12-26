@@ -137,6 +137,7 @@ class _Dish:
     allergens: tuple[str, ...] | None = None  # None = unknown, () = verified none
     is_featured: bool = False
     category: Literal["food", "drink"] = "food"
+    course: Literal["main", "bread", "rice", "side", "drink", "dessert"] | None = None
     vegan: bool | None = None  # None = unknown
     jain: bool | None = None  # None = unknown
     available: bool = True
@@ -183,6 +184,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("dairy",),
         is_featured=True,
         category="food",
+        course="main",
         vegan=False,
         jain=False,
         available=True,
@@ -199,6 +201,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=(),
         is_featured=True,
         category="food",
+        course="main",
         vegan=True,
         jain=None,  # sambar may contain onion/shallots
         available=True,
@@ -215,6 +218,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=(),
         is_featured=False,
         category="food",
+        course="side",
         vegan=True,
         jain=None,  # batter may contain onion/ginger
         available=True,
@@ -231,6 +235,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("dairy",),
         is_featured=False,
         category="food",
+        course="main",
         vegan=False,
         jain=False,
         available=True,
@@ -247,6 +252,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("dairy", "tree_nuts"),
         is_featured=False,
         category="food",
+        course="rice",
         vegan=False,
         jain=None,  # often tempered with ginger
         available=True,
@@ -263,6 +269,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("dairy",),
         is_featured=False,
         category="drink",
+        course="drink",
         vegan=False,
         jain=True,
         available=True,
@@ -280,6 +287,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("dairy",),
         is_featured=True,
         category="food",
+        course="main",
         vegan=False,
         jain=None,  # marinade may contain garlic/onion/ginger
         available=True,
@@ -296,6 +304,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("dairy", "tree_nuts"),
         is_featured=True,
         category="food",
+        course="main",
         vegan=False,
         jain=False,
         available=True,
@@ -312,6 +321,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("dairy",),
         is_featured=False,
         category="food",
+        course="main",
         vegan=False,
         jain=None,  # often contains onion/garlic
         available=True,
@@ -328,6 +338,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("gluten", "dairy"),
         is_featured=False,
         category="food",
+        course="bread",
         vegan=False,
         jain=False,
         available=True,
@@ -344,6 +355,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("dairy",),
         is_featured=True,
         category="food",
+        course="rice",
         vegan=False,
         jain=False,
         available=True,
@@ -360,6 +372,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("dairy",),
         is_featured=False,
         category="drink",
+        course="drink",
         vegan=False,
         jain=True,
         available=True,
@@ -377,6 +390,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=(),
         is_featured=True,
         category="food",
+        course="main",
         vegan=True,
         jain=True,
         available=True,
@@ -393,6 +407,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("dairy",),
         is_featured=False,
         category="food",
+        course="main",
         vegan=False,
         jain=None,  # unsure of accompaniments
         available=True,
@@ -409,6 +424,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("peanuts",),
         is_featured=False,
         category="food",
+        course="side",
         vegan=True,
         jain=None,  # often contains onion/potato
         available=True,
@@ -425,6 +441,7 @@ _DISHES: tuple[_Dish, ...] = (
         allergens=("gluten", "tree_nuts", "mustard"),
         is_featured=False,
         category="food",
+        course="side",
         vegan=None,  # unsure whether ghee is used
         jain=None,  # may contain onion/ginger
         available=True,
@@ -486,6 +503,12 @@ def load_fixture_menu(
                 spice_val = "mild"
             raw_cat = str(raw_i.get("category") or "food").strip().lower()
             cat_val: Literal["food", "drink"] = "drink" if raw_cat == "drink" else "food"
+            raw_course = str(raw_i.get("course") or "").strip().lower()
+            course_val: Literal["main", "bread", "rice", "side", "drink", "dessert"] | None
+            if raw_course in {"main", "bread", "rice", "side", "drink", "dessert"}:
+                course_val = raw_course  # type: ignore[assignment]
+            else:
+                course_val = None
             raw_vegan = raw_i.get("vegan")
             raw_jain = raw_i.get("jain")
             dishes.append(
@@ -501,6 +524,7 @@ def load_fixture_menu(
                     allergens=_normalize_fixture_allergens(raw_i.get("allergens")),
                     is_featured=False,
                     category=cat_val,
+                    course=course_val,
                     vegan=raw_vegan if isinstance(raw_vegan, bool) else None,
                     jain=raw_jain if isinstance(raw_jain, bool) else None,
                     available=bool(raw_i.get("available", True)),
@@ -605,6 +629,7 @@ class MockFoodProvider:
                 "restaurant_id": dish.restaurant_id,
                 "name": dish.name,
                 "category": dish.category,
+                "course": dish.course,
                 "price_paise": dish.price_paise,
                 "veg": dish.veg,
                 "diet": dish.diet,

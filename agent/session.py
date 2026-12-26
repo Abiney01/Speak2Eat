@@ -155,6 +155,11 @@ class Speak2EatAgent(Agent):
         """Return tool call count for the current turn."""
         return self._dispatcher.calls_this_turn
 
+    @property
+    def tools_called_this_turn(self) -> tuple[str, ...]:
+        """Return ordered tuple of tool names called in the current turn."""
+        return self._dispatcher.tools_called_this_turn
+
     def _merge_session_safety_extras(self, profile: TasteProfile) -> TasteProfile:
         from dataclasses import replace
 
@@ -362,9 +367,13 @@ class Speak2EatAgent(Agent):
         )
 
     @function_tool
-    async def get_menu(self, restaurant_id: str) -> str:
-        """Get menu items for a restaurant. For restaurant_id, use the id from the tool results, never the name."""
-        return await self._call_tool("get_menu", {"restaurant_id": restaurant_id})
+    async def get_menu(self, restaurant_id: str | None = None, query: str | None = None) -> str:
+        """Get menu items for a restaurant. If restaurant_id is omitted, uses the cart's restaurant (or last browsed menu).
+
+        Pass query to search dishes or breads/rice on that restaurant's menu (e.g. 'naan').
+        For restaurant_id, use the id from the tool results, never the name.
+        """
+        return await self._call_tool("get_menu", {"restaurant_id": restaurant_id, "query": query})
 
     @function_tool
     async def add_to_cart(self, item_id: str, quantity: int | None = 1) -> str:
@@ -409,6 +418,7 @@ class Speak2EatAgent(Agent):
         distinct_cuisines: bool | None = None,
         spice: str | None = None,
         diet: str | None = None,
+        max_price_rupees: int | None = None,
         exclude_already_offered: bool = False,
         reset_filters: bool = False,
     ) -> str:
@@ -418,8 +428,10 @@ class Speak2EatAgent(Agent):
         Use new_only="restaurants" for new places or "dishes" for new dishes (never treats failed history lookup as empty).
         Keep restaurant_count and dishes_per_restaurant separate. Set distinct_cuisines=True when different cuisines are asked.
         For spice, map high spice requests to "high" (prioritizes hot/extra_hot first), or use mild/medium/hot/extra_hot.
-        Omitted filters stay active across follow-ups until changed or reset_filters=True.
-        Set exclude_already_offered=True when the user asks for other restaurants not yet offered.
+        Pass max_price_rupees only when the user asks for a price limit in this search (e.g. "under 150"); it stays active for "show me more" (exclude_already_offered=True) and drops on any new search.
+        Set exclude_already_offered=True for "show me more" so active filters (including cuisine and max_price_rupees) stay in effect.
+        Passing cuisine=None without exclude_already_offered=True drops any prior cuisine filter.
+        Empty cuisine searches automatically relax cuisine (never diet or allergies) in the same turn.
         """
         return await self._call_tool(
             "get_recommendations",
@@ -433,6 +445,7 @@ class Speak2EatAgent(Agent):
                 "distinct_cuisines": distinct_cuisines,
                 "spice": spice,
                 "diet": diet,
+                "max_price_rupees": max_price_rupees,
                 "exclude_already_offered": exclude_already_offered,
                 "reset_filters": reset_filters,
             },
@@ -556,6 +569,7 @@ class Speak2EatAgent(Agent):
 
         field must be one of: diet, spice_level, allergies, cuisines, budget_min_paise, budget_max_paise, dislikes.
         action must be 'add' (default) or 'remove' for list fields (allergies, cuisines, dislikes).
+        Never call this for search phrases like "different cuisine" or "other dishes"; use get_recommendations instead.
         Call with confirmed=False first to get the read-back prompt, then confirmed=True after the user agrees.
         """
         result = await self._call_tool(
@@ -728,6 +742,11 @@ class Speak2EatAgent(Agent):
             if not saw_content:
                 yield FALLBACK_ERROR_LINE
                 return
+        if get_agent_settings().is_dev:
+            logger.info(
+                "TURN_TOOLS mode=voice tools=%s",
+                list(self._dispatcher.tools_called_this_turn),
+            )
         if not saw_content:
             yield FALLBACK_ERROR_LINE
 

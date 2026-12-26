@@ -86,7 +86,8 @@ class SearchRestaurantsArgs(_StrictArgs):
 
 
 class GetMenuArgs(_StrictArgs):
-    restaurant_id: str = Field(min_length=1, max_length=120)
+    restaurant_id: str | None = Field(default=None, min_length=1, max_length=120)
+    query: str | None = Field(default=None, min_length=1, max_length=60)
 
 
 class CartItemAddArgs(_StrictArgs):
@@ -127,6 +128,7 @@ class GetRecommendationsArgs(_StrictArgs):
     distinct_cuisines: bool | None = None
     spice: Literal["mild", "medium", "hot", "extra_hot", "high"] | None = None
     diet: Literal["veg", "non_veg", "eggetarian", "vegan", "jain"] | None = None
+    max_price_rupees: int | None = Field(default=None, ge=1, le=50_000)
     exclude_already_offered: bool = False
     reset_filters: bool = False
 

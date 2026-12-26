@@ -121,13 +121,28 @@ async def test_case_06_vegetarian_blocks_egg_add_to_cart() -> None:
 
 @pytest.mark.asyncio
 async def test_case_07_vegetarian_budget_150() -> None:
-    """Case 7: Vegetarian, budget 150 INR — every dish is veg and <= 15000 paise."""
+    """Case 7: Vegetarian, budget 150 INR — every dish is veg; within-budget ranked first, over-budget marked (not hidden)."""
     _, items = await _load_all_fixture_items()
     profile = TasteProfile(diet="veg", budget_max_paise=15000)
 
     eligible = filter_menu_items(items, profile)
     assert eligible
-    assert all(i["veg"] is True and i["price_paise"] <= 15000 for i in eligible)
+    assert all(i["veg"] is True for i in eligible)
+    # Over-budget veg dishes are NOT hidden
+    assert any(i["price_paise"] > 15000 for i in eligible)
+
+    # Ranking puts within-budget dishes first and marks any over-budget dish
+    ranked = rank_menu_items(eligible, profile, limit=2)
+    assert ranked
+    assert all(r.veg is True for r in ranked)
+    assert all(r.price_paise <= 15000 and r.over_budget is False for r in ranked)
+
+    # When only over-budget dishes are available, they are returned and marked over_budget=True
+    only_expensive = [i for i in eligible if i["price_paise"] > 15000]
+    assert only_expensive
+    ranked_expensive = rank_menu_items(only_expensive, profile, limit=2)
+    assert ranked_expensive
+    assert all(r.over_budget is True for r in ranked_expensive)
 
 
 @pytest.mark.asyncio

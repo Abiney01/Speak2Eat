@@ -237,6 +237,7 @@ class Recommendation:
     tags: tuple[str, ...] = field(default_factory=tuple)
     is_familiar: bool = False
     allergen_status: str = "unknown"  # "verified_safe" | "unknown"
+    over_budget: bool = False
 
 
 def dish_text_hash(name: str, description: str = "") -> str:
@@ -398,7 +399,11 @@ def passes_hard_filters(
     *,
     open_restaurant_ids: set[str] | frozenset[str] | None = None,
 ) -> bool:
-    """Stage 1: return True iff item satisfies availability, budget, diet, allergies, and dislikes."""
+    """Stage 1: return True iff item satisfies availability, diet, allergies, and dislikes.
+
+    Per-order budget (budget_min_paise / budget_max_paise) is NOT a hard per-dish filter;
+    dishes above budget_max_paise are marked over_budget and ranked after within-budget dishes.
+    """
     if not isinstance(item, dict):
         return False
 
@@ -406,13 +411,9 @@ def passes_hard_filters(
     if _check_availability_conflict(item, open_restaurant_ids=open_restaurant_ids) is not None:
         return False
 
-    # 2. Budget (hard filter for recommendations only, never add_to_cart)
+    # 2. Price must be a valid non-negative integer
     price_paise = item.get("price_paise")
     if isinstance(price_paise, bool) or not isinstance(price_paise, int) or price_paise < 0:
-        return False
-    if profile.budget_max_paise is not None and price_paise > profile.budget_max_paise:
-        return False
-    if profile.budget_min_paise is not None and price_paise < profile.budget_min_paise:
         return False
 
     # 3-5. Diet, allergies, dislikes
@@ -614,6 +615,9 @@ def rank_menu_items(
         tags_tuple = (
             tuple(str(t) for t in raw_tags) if isinstance(raw_tags, (list, tuple)) else ()
         )
+        is_over_budget = (
+            profile.budget_max_paise is not None and price_paise > profile.budget_max_paise
+        )
         scored.append(
             (
                 total_score,
@@ -629,17 +633,22 @@ def rank_menu_items(
                     tags=tags_tuple,
                     is_familiar=is_familiar,
                     allergen_status=_allergen_status(item, profile),
+                    over_budget=is_over_budget,
                 ),
             )
         )
 
-    scored.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+    scored.sort(key=lambda entry: (not entry[2].over_budget, entry[0], entry[1]), reverse=True)
 
     if capped_limit == 2:
         familiar = [entry for entry in scored if entry[2].is_familiar]
         novel = [entry for entry in scored if not entry[2].is_familiar]
         if familiar and novel:
-            pair = sorted([familiar[0], novel[0]], key=lambda entry: (entry[0], entry[1]), reverse=True)
+            pair = sorted(
+                [familiar[0], novel[0]],
+                key=lambda entry: (not entry[2].over_budget, entry[0], entry[1]),
+                reverse=True,
+            )
             return [entry[2] for entry in pair]
 
     return [entry[2] for entry in scored[:capped_limit]]
@@ -686,6 +695,7 @@ class DishSuggestion:
     spice: str
     allergen_status: str
     is_familiar: bool
+    over_budget: bool = False
 
 
 @dataclass(frozen=True)
@@ -834,11 +844,15 @@ def recommend_restaurants(
     spice: str | None = None,
     diet: str | None = None,
     mood: str | None = None,
+    max_price_paise: int | None = None,
     open_restaurant_ids: set[str] | frozenset[str] | None = None,
 ) -> RestaurantRecommendationResult:
     """Select up to `restaurant_count` restaurants with `dishes_per_restaurant` dishes each.
 
-    - Enforces availability, budget, saved diet, allergies, and dislikes unconditionally.
+    - Enforces availability, saved diet, allergies, and dislikes unconditionally.
+    - Per-order budget (`budget_min_paise` / `budget_max_paise`) is NOT a hard filter:
+      dishes within `budget_max_paise` are ranked first and those above are marked `over_budget=True`.
+    - Explicit per-request `max_price_paise` filters only that search.
     - When `new_only == "restaurants"`, excludes every restaurant with a successful order.
     - When `new_only == "dishes"`, excludes every previously ordered dish.
     - Never backfills shortfalls with previously ordered restaurants or dishes.
@@ -865,9 +879,10 @@ def recommend_restaurants(
     skipped_unavailable = 0
     skipped_safety = 0
     skipped_ordered_dishes = 0
+    skipped_max_price = 0
     matching_if_not_excluded = 0
 
-    candidates: list[tuple[tuple[int, int, float, int], dict[str, Any], list[tuple[tuple[int, int, float, int], dict[str, Any]]]]] = []
+    candidates: list[tuple[tuple[int, int, int, float, int], dict[str, Any], list[tuple[tuple[int, int, int, float, int], dict[str, Any]]]]] = []
 
     for r_idx, rest in enumerate(restaurants):
         rid = str(rest.get("id") or "").strip()
@@ -888,7 +903,7 @@ def recommend_restaurants(
             continue
 
         raw_menu = menus_by_restaurant.get(rid) or []
-        eligible_dishes: list[tuple[tuple[int, int, float, int], dict[str, Any]]] = []
+        eligible_dishes: list[tuple[tuple[int, int, int, float, int], dict[str, Any]]] = []
         for d_idx, item in enumerate(raw_menu):
             if not isinstance(item, dict):
                 continue
@@ -907,8 +922,18 @@ def recommend_restaurants(
                 else:
                     skipped_safety += 1
                 continue
+            price_paise = int(item.get("price_paise", 0))
+            if max_price_paise is not None and price_paise > max_price_paise:
+                skipped_max_price += 1
+                continue
             if not _matches_requested_diet(item, post_filter_diet):
                 continue
+
+            is_over_budget = (
+                effective_profile.budget_max_paise is not None
+                and price_paise > effective_profile.budget_max_paise
+            )
+            budget_rank = 0 if is_over_budget else 1
 
             item_spice = str(item.get("spice") or "").strip().lower()
             s_tier = _spice_match_tier(item_spice, norm_spice)
@@ -930,7 +955,7 @@ def recommend_restaurants(
                 score += 0.5
             # Slight tie-break bonus for preferred/extra spice when high spice requested
             spice_order_key = s_rank if norm_spice == "high" else (2 if s_tier == 2 else s_tier)
-            eligible_dishes.append(((s_tier, spice_order_key, score, -d_idx), item))
+            eligible_dishes.append(((budget_rank, s_tier, spice_order_key, score, -d_idx), item))
 
         if not eligible_dishes:
             continue
@@ -943,8 +968,8 @@ def recommend_restaurants(
 
         eligible_dishes.sort(key=lambda pair: pair[0], reverse=True)
         top_key = eligible_dishes[0][0]
-        # Prefer restaurants that have at least one dish matching requested spice tier
-        rest_key = (top_key[0], top_key[1], top_key[2], -r_idx)
+        # Prefer restaurants with within-budget dishes and matching requested spice tier
+        rest_key = (top_key[0], top_key[1], top_key[2], top_key[3], -r_idx)
         candidates.append((rest_key, rest, eligible_dishes))
 
     candidates.sort(key=lambda entry: entry[0], reverse=True)
@@ -966,17 +991,23 @@ def recommend_restaurants(
         suggestions: list[DishSuggestion] = []
         for _, item in dish_entries[:req_dishes]:
             iid = str(item.get("id") or "")
+            item_price = int(item.get("price_paise", 0))
+            is_over_budget = (
+                effective_profile.budget_max_paise is not None
+                and item_price > effective_profile.budget_max_paise
+            )
             suggestions.append(
                 DishSuggestion(
                     item_id=iid,
                     restaurant_id=rid,
                     name=str(item.get("name") or ""),
-                    price_paise=int(item.get("price_paise", 0)),
+                    price_paise=item_price,
                     veg=bool(item.get("veg", True)),
                     diet=str(item.get("diet") or ("veg" if item.get("veg", True) else "non_veg")),
                     spice=str(item.get("spice") or "unknown"),
                     allergen_status=_allergen_status(item, effective_profile),
                     is_familiar=(iid in ordered_item_ids),
+                    over_budget=is_over_budget,
                 )
             )
         selected.append(
@@ -1003,8 +1034,15 @@ def recommend_restaurants(
             reasons.append("some items had unknown allergen info and were excluded as unsafe")
         if skipped_unavailable:
             reasons.append("some items were unavailable")
+        if skipped_max_price and max_price_paise is not None:
+            limit_str = (
+                str(max_price_paise // 100)
+                if max_price_paise % 100 == 0
+                else f"{max_price_paise / 100:.2f}".rstrip("0").rstrip(".")
+            )
+            reasons.append(f"filtered to dishes at or under {limit_str} rupees for this search")
         if skipped_safety:
-            reasons.append("some items were filtered out by your diet, allergy, dislike, or budget")
+            reasons.append("some items were filtered out by your diet, allergy, or dislike")
 
     all_already_offered = (
         len(selected) == 0

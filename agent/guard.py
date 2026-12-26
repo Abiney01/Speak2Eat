@@ -67,7 +67,7 @@ _DEFERRED_ACTION_RE = re.compile(
 )
 
 _NON_VEG_ITEM_REQUEST_RE = re.compile(
-    r"\b(chicken|mutton|lamb|beef|pork|fish|prawn|prawns|shrimp|crab|keema|wings|meat)\b",
+    r"\b(chicken|mutton|lamb|beef|pork|fish|prawn|prawns|shrimp|crab|keema|meat)\b",
     re.IGNORECASE,
 )
 _EGG_ITEM_REQUEST_RE = re.compile(r"\b(egg|eggs|omelette|omelet)\b", re.IGNORECASE)

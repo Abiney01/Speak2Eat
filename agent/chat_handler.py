@@ -13,6 +13,7 @@ from gate import CheckoutState
 from guard import check_domain_guard, looks_like_deferred_action
 from limits import SessionLimitsController
 from publishing import RoomDataPublisher
+from settings import get_agent_settings
 from untrusted import _strip_control_and_invisible
 
 logger = logging.getLogger("speak2eat.chat")
@@ -376,6 +377,13 @@ class ChatSessionController:
             if sent is None:
                 return "dropped:disconnected"
             t_last_token = time.monotonic()
+            if get_agent_settings().is_dev:
+                tools_called = list(getattr(self._agent, "tools_called_this_turn", ()) or ())
+                logger.info(
+                    "TURN_TOOLS mode=chat message_id=%s tools=%s",
+                    message_id,
+                    tools_called,
+                )
             logger.info(
                 "CHAT_TURN message_id=%s length=%d recv_to_first_ms=%.1f recv_to_last_ms=%.1f",
                 message_id,

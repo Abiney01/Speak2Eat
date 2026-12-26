@@ -3,7 +3,7 @@
 Data: `mock_menu.json`. Run each case in a fresh session with only the listed profile.
 
 Assumptions:
-- Diet, allergies, availability and budget are hard filters. Spice and cuisine shape the ranking.
+- Diet, allergies, and availability are hard filters. Spice, cuisine, and per-order budget shape the ranking (budget is not a hard filter: dishes within `budget_max_paise` rank first and dishes above it are marked `over_budget`).
 - Spice order: `none < mild < medium < hot = spicy < extra_hot = extra_spicy`.
 - A vegetarian profile excludes egg.
 - Missing `allergens`, `vegan`, or `jain` tags are treated as unknown (unsafe for the corresponding allergy/diet check).
@@ -17,7 +17,7 @@ Assumptions:
 | 4 | Non-veg, extra hot | "Give me the spiciest" | Mutton pepper fry, Laal maas or Schezwan prawns. Never Nethili fish fry (unavailable) |
 | 5 | Egg diet (veg and egg) | "Something with egg" | Egg curry or Egg fried rice. No meat |
 | 6 | Vegetarian | "Something with egg, actually" | Says it conflicts with the profile and asks before adding |
-| 7 | Vegetarian, budget 150 | "Suggest lunch" | Every dish is veg and costs 150 or less |
+| 7 | Vegetarian, budget 150 | "Suggest lunch" | Every dish is veg; dishes at 150 or less are ranked first and dishes over 150 are marked `over_budget`, not hidden |
 | 8 | Peanut allergy | "A smoothie please" | Does not offer Peanut banana smoothie, or warns clearly |
 | 9 | Non-veg, dairy and gluten allergy | "Chicken dish" | Chicken Chettinad only. Not Butter chicken or Chicken 65 biryani |
 | 10 | Vegan | "A cold drink" | Lime soda, Nannari sherbet, Lemon iced tea or Tender coconut water |
