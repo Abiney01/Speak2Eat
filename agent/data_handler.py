@@ -38,6 +38,9 @@ class SessionPersistState:
     memory_updated_keys: set[str] = field(default_factory=set)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     mood_tag: str | None = None
+    checkout_only: bool = False
+    placing_order: bool = False
+    checkout_only_expired: bool = False
 
 
 def _parse_dispatch_metadata(raw: str) -> tuple[str, str, str]:
@@ -79,6 +82,7 @@ async def handle_user_data_packet(
     chat_controller: object | None = None,
     agent: object | None = None,
     speak_fn: Callable[[str], Any] | None = None,
+    on_checkout_only_done: Callable[[], Any] | None = None,
 ) -> str | None:
     """Validate sender and process s2e.confirm / s2e.cancel / s2e.chat / s2e.mode / dev s2e.scenario data packets."""
     if persist_state is None:
@@ -102,6 +106,13 @@ async def handle_user_data_packet(
         TOPIC_MODE,
     ):
         return None
+    if persist_state.checkout_only and topic not in (
+        TOPIC_REQUEST_CHECKOUT,
+        TOPIC_CONFIRM,
+        TOPIC_CANCEL,
+    ):
+        logger.info("Ignored topic=%s while in checkout_only mode", topic)
+        return "rejected:checkout_only"
 
     raw_data = getattr(packet, "data", b"")
     try:
@@ -149,108 +160,131 @@ async def handle_user_data_packet(
             if isinstance(raw_idem, str) and raw_idem.strip()
             else f"{checkout_state.session_id}:{token}"
         )
-        gate_result = await gate_place_order(
-            checkout_state,
-            confirm_token=token,
-            sender_identity=sender_identity,
-            idempotency_key=idem_key,
-            provider=provider,
-            ordering_mode=ordering_mode,
-            session_id=msg_session_id,
-        )
-        if gate_result.status == "cart_changed" and gate_result.updated_cart is not None:
-            await publisher.publish_cart(
-                gate_result.updated_cart,
-                last_heard_summary_hash=checkout_state.last_heard_summary_hash,
+        persist_state.placing_order = True
+        gate_result: Any = None
+        try:
+            gate_result = await gate_place_order(
+                checkout_state,
+                confirm_token=token,
+                sender_identity=sender_identity,
+                idempotency_key=idem_key,
+                provider=provider,
+                ordering_mode=ordering_mode,
+                session_id=msg_session_id,
             )
-            if gate_result.new_confirm_token is not None:
-                await publisher.publish_checkout(
-                    gate_result.new_confirm_token,
-                    summary_text=render_cart_summary(gate_result.updated_cart),
+            if gate_result.status == "cart_changed" and gate_result.updated_cart is not None:
+                await publisher.publish_cart(
+                    gate_result.updated_cart,
+                    last_heard_summary_hash=checkout_state.last_heard_summary_hash,
                 )
-            await publisher.publish_order_result(
-                status="cart_changed",
-                message=gate_result.message,
-            )
-            return "cart_changed"
-
-        history_saved: bool | None = None
-        persisted_order_ids: list[int] = []
-        if (
-            gate_result.status == "placed"
-            and ordering_mode == "simulated"
-            and not isinstance(provider, DisabledFoodProvider)
-        ):
-            verified_order_snapshot = (
-                copy.deepcopy(gate_result.placed_cart)
-                if gate_result.placed_cart is not None
-                else None
-            )
-            async with persist_state.lock:
-                if idem_key in persist_state.persisted_keys:
-                    history_saved = True
-                else:
-                    try:
-                        history_saved = await _persist_placed_order(
-                            user_id=checkout_state.user_id,
-                            ordering_mode=ordering_mode,
-                            idempotency_key=idem_key,
-                            gate_result=gate_result,
-                            placed_cart_snapshot=verified_order_snapshot,
-                            mood_tag=persist_state.mood_tag,
-                            out_order_id=persisted_order_ids,
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning(
-                            "Order persist unexpected_error=%s order_ref=%s",
-                            type(exc).__name__,
-                            gate_result.order_ref,
-                        )
-                        history_saved = False
-                    if history_saved:
-                        persist_state.persisted_keys.add(idem_key)
-                        if persisted_order_ids and idem_key not in persist_state.memory_updated_keys:
-                            persist_state.memory_updated_keys.add(idem_key)
-                            asyncio.create_task(
-                                derive_post_order_favorites(
-                                    user_id=checkout_state.user_id,
-                                    order_id=persisted_order_ids[0],
-                                )
-                            )
-
-        await publisher.publish_order_result(
-            status=gate_result.status,
-            message=gate_result.message,
-            order_ref=gate_result.order_ref,
-            history_saved=history_saved,
-        )
-        if gate_result.status == "placed":
-            try:
-                checkout_state.active_token = None
-                checkout_state.awaiting_confirm = False
-                checkout_state.last_heard_summary_hash = None
-                if chat_controller is not None and hasattr(chat_controller, "reset_after_order"):
-                    await chat_controller.reset_after_order()  # type: ignore[attr-defined]
-                elif agent is not None and hasattr(agent, "reset_after_order"):
-                    await agent.reset_after_order()  # type: ignore[attr-defined]
-                else:
-                    fresh_cart = await provider.get_cart()
-                    await publisher.publish_cart(
-                        fresh_cart,
-                        last_heard_summary_hash=checkout_state.last_heard_summary_hash,
+                if gate_result.new_confirm_token is not None:
+                    await publisher.publish_checkout(
+                        gate_result.new_confirm_token,
+                        summary_text=render_cart_summary(gate_result.updated_cart),
                     )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Post-order reset failed: %s", type(exc).__name__)
-        if gate_result.status == "placed" and history_saved is False and speak_fn is not None:
-            try:
-                speak_fn(ORDER_PERSIST_FAILED_SPEECH)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Order persist failure speech failed=%s order_ref=%s",
-                    type(exc).__name__,
-                    gate_result.order_ref,
+                await publisher.publish_order_result(
+                    status="cart_changed",
+                    message=gate_result.message,
                 )
-        return gate_result.status
+                return "cart_changed"
+
+            history_saved: bool | None = None
+            persisted_order_ids: list[int] = []
+            if (
+                gate_result.status == "placed"
+                and ordering_mode == "simulated"
+                and not isinstance(provider, DisabledFoodProvider)
+            ):
+                verified_order_snapshot = (
+                    copy.deepcopy(gate_result.placed_cart)
+                    if gate_result.placed_cart is not None
+                    else None
+                )
+                async with persist_state.lock:
+                    if idem_key in persist_state.persisted_keys:
+                        history_saved = True
+                    else:
+                        try:
+                            history_saved = await _persist_placed_order(
+                                user_id=checkout_state.user_id,
+                                ordering_mode=ordering_mode,
+                                idempotency_key=idem_key,
+                                gate_result=gate_result,
+                                placed_cart_snapshot=verified_order_snapshot,
+                                mood_tag=persist_state.mood_tag,
+                                out_order_id=persisted_order_ids,
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning(
+                                "Order persist unexpected_error=%s order_ref=%s",
+                                type(exc).__name__,
+                                gate_result.order_ref,
+                            )
+                            history_saved = False
+                        if history_saved:
+                            persist_state.persisted_keys.add(idem_key)
+                            if persisted_order_ids and idem_key not in persist_state.memory_updated_keys:
+                                persist_state.memory_updated_keys.add(idem_key)
+                                asyncio.create_task(
+                                    derive_post_order_favorites(
+                                        user_id=checkout_state.user_id,
+                                        order_id=persisted_order_ids[0],
+                                    )
+                                )
+
+            await publisher.publish_order_result(
+                status=gate_result.status,
+                message=gate_result.message,
+                order_ref=gate_result.order_ref,
+                history_saved=history_saved,
+            )
+            if gate_result.status == "placed":
+                try:
+                    if agent is not None and hasattr(agent, "record_placed_order") and gate_result.placed_cart is not None:
+                        agent.record_placed_order(  # type: ignore[attr-defined]
+                            gate_result.placed_cart,
+                            total_paise=gate_result.total_paise,
+                            placed_at=gate_result.placed_at,
+                            status="SIMULATED" if ordering_mode == "simulated" else "PLACED",
+                        )
+                    checkout_state.active_token = None
+                    checkout_state.awaiting_confirm = False
+                    checkout_state.last_heard_summary_hash = None
+                    if chat_controller is not None and hasattr(chat_controller, "reset_after_order"):
+                        await chat_controller.reset_after_order()  # type: ignore[attr-defined]
+                    elif agent is not None and hasattr(agent, "reset_after_order"):
+                        await agent.reset_after_order()  # type: ignore[attr-defined]
+                    else:
+                        fresh_cart = await provider.get_cart()
+                        await publisher.publish_cart(
+                            fresh_cart,
+                            last_heard_summary_hash=checkout_state.last_heard_summary_hash,
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Post-order reset failed: %s", type(exc).__name__)
+            if gate_result.status == "placed" and history_saved is False and speak_fn is not None and not persist_state.checkout_only:
+                try:
+                    speak_fn(ORDER_PERSIST_FAILED_SPEECH)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "Order persist failure speech failed=%s order_ref=%s",
+                        type(exc).__name__,
+                        gate_result.order_ref,
+                    )
+            return gate_result.status
+        finally:
+            persist_state.placing_order = False
+            should_close = persist_state.checkout_only and on_checkout_only_done is not None and (
+                (gate_result is not None and gate_result.status == "placed")
+                or persist_state.checkout_only_expired
+            )
+            if should_close and on_checkout_only_done is not None:
+                try:
+                    maybe_coro = on_checkout_only_done()
+                    if asyncio.iscoroutine(maybe_coro):
+                        await maybe_coro
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Checkout-only close callback failed: %s", type(exc).__name__)
 
     if topic == TOPIC_REQUEST_CHECKOUT:
         if payload.get("type") != "request_checkout":

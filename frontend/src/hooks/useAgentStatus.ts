@@ -12,6 +12,7 @@ interface AgentStatusState {
   agentState: string | null;
   scenario: string | null;
   message?: string | null;
+  checkoutOnlyExpiresAt?: number | null;
 }
 
 const INITIAL_STATUS: AgentStatusState = {
@@ -19,6 +20,7 @@ const INITIAL_STATUS: AgentStatusState = {
   agentState: null,
   scenario: null,
   message: null,
+  checkoutOnlyExpiresAt: null,
 };
 
 interface RawStatusPayload {
@@ -26,6 +28,7 @@ interface RawStatusPayload {
   agent_state: string;
   scenario?: string;
   message?: string;
+  checkout_only_expires_at?: number;
 }
 
 function isValidStatusPayload(value: unknown): value is RawStatusPayload {
@@ -39,7 +42,10 @@ function isValidStatusPayload(value: unknown): value is RawStatusPayload {
     modeValid &&
     typeof record.agent_state === "string" &&
     (record.scenario === undefined || typeof record.scenario === "string") &&
-    (record.message === undefined || typeof record.message === "string")
+    (record.message === undefined || typeof record.message === "string") &&
+    (record.checkout_only_expires_at === undefined ||
+      (typeof record.checkout_only_expires_at === "number" &&
+        Number.isFinite(record.checkout_only_expires_at)))
   );
 }
 
@@ -71,6 +77,10 @@ export function useAgentStatus(roomOverride?: Room | null): AgentStatusState {
         agentState: parsed.agent_state,
         scenario: typeof parsed.scenario === "string" ? parsed.scenario : null,
         message: typeof parsed.message === "string" ? parsed.message : null,
+        checkoutOnlyExpiresAt:
+          typeof parsed.checkout_only_expires_at === "number"
+            ? parsed.checkout_only_expires_at
+            : null,
       });
     };
 

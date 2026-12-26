@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections import deque
 from typing import Any, Literal
 
 from gate import CheckoutState
-from guard import check_domain_guard
+from guard import check_domain_guard, looks_like_deferred_action
 from limits import SessionLimitsController
 from publishing import RoomDataPublisher
 from untrusted import _strip_control_and_invisible
@@ -24,6 +25,23 @@ CHAT_CHECKOUT_REPLY = "Your order summary is ready. Review it and tap Confirm or
 CHAT_INVALID_SESSION_REPLY = "Invalid session."
 CHAT_INVALID_TEXT_REPLY = "Message must be between 1 and 500 characters."
 CHAT_ERROR_REPLY = "I could not process that right now. Please try again."
+CHAT_PROFILE_UNAVAILABLE_REPLY = (
+    "I couldn't load your saved dietary preferences and allergies right now (profile lookup failed), "
+    "so I won't recommend or add dishes yet. Would you like me to try again?"
+)
+CHAT_STALLED_RETRY_REPLY = (
+    "I couldn't finish checking that right now. Would you like me to try again?"
+)
+
+
+def _has_tool_call(chat_items: list[Any]) -> bool:
+    """Return True if chat_items contains any tool call or tool output from this turn."""
+    for item in chat_items:
+        item_type = str(getattr(item, "type", "") or "").lower()
+        role = str(getattr(item, "role", "") or "").lower()
+        if item_type in {"function_call", "function_call_output"} or role == "tool":
+            return True
+    return False
 
 
 def clean_chat_text(raw: Any) -> str | None:
@@ -36,21 +54,44 @@ def clean_chat_text(raw: Any) -> str | None:
     return cleaned
 
 
+_TOOL_PRICE_RE = re.compile(
+    r"(?:price=|total_rupees=|total=|total\s+rupees\s+|rs\.?\s*|rupees\s+|inr\s*|₹\s*)(\d+(?:\.\d{1,2})?)",
+    re.IGNORECASE,
+)
+
+
 def _extract_assistant_text(chat_items: list[Any]) -> str:
-    """Extract the last assistant message text from SpeechHandle.chat_items."""
+    """Extract the last non-empty assistant message text from SpeechHandle.chat_items."""
     for item in reversed(chat_items):
         if getattr(item, "role", None) == "assistant":
             text_content = getattr(item, "text_content", None)
-            if isinstance(text_content, str):
+            if isinstance(text_content, str) and text_content.strip():
                 return text_content
             content = getattr(item, "content", None)
             if isinstance(content, list):
                 parts = [c for c in content if isinstance(c, str)]
-                if parts:
-                    return "".join(parts)
-            if isinstance(content, str):
+                joined = "".join(parts)
+                if joined.strip():
+                    return joined
+            if isinstance(content, str) and content.strip():
                 return content
     return ""
+
+
+def _extract_tool_prices(chat_items: list[Any]) -> frozenset[float]:
+    """Extract numeric price values explicitly returned in tool outputs this turn."""
+    prices: set[float] = set()
+    for item in chat_items:
+        item_type = str(getattr(item, "type", "") or "").lower()
+        role = str(getattr(item, "role", "") or "").lower()
+        output = getattr(item, "output", None)
+        if isinstance(output, str) and (item_type == "function_call_output" or role == "tool" or not role):
+            for match in _TOOL_PRICE_RE.finditer(output):
+                try:
+                    prices.add(float(match.group(1)))
+                except ValueError:
+                    continue
+    return frozenset(prices)
 
 
 class ChatSessionController:
@@ -73,6 +114,7 @@ class ChatSessionController:
 
         # Fail closed to chat mode (no TTS cost, no mic input) until s2e.mode arrives.
         self.mode: Literal["chat", "voice"] = "chat"
+        self.checkout_only = False
         self._in_flight = False
         self._generation_epoch = 0
         self._seen_order: deque[str] = deque()
@@ -144,6 +186,8 @@ class ChatSessionController:
         """Handle s2e.mode {type:'mode', session_id, mode:'voice'|'chat'}."""
         if payload.get("type") != "mode":
             return None
+        if self.checkout_only:
+            return "rejected:checkout_only"
         msg_session_id = payload.get("session_id")
         if not isinstance(msg_session_id, str) or msg_session_id != self._checkout_state.session_id:
             return None
@@ -170,6 +214,8 @@ class ChatSessionController:
         """Handle s2e.chat {type:'chat', session_id, message_id, text}."""
         if payload.get("type") != "chat":
             return None
+        if self.checkout_only:
+            return "rejected:checkout_only"
 
         message_id = payload.get("message_id")
         if not isinstance(message_id, str) or not message_id.strip():
@@ -240,10 +286,26 @@ class ChatSessionController:
         try:
             if hasattr(self._agent, "reset_turn"):
                 self._agent.reset_turn()
+            if hasattr(self._agent, "refresh_profile"):
+                profile_ok = await self._agent.refresh_profile()
+                if not profile_ok:
+                    await self._publisher.publish_chat_reply(
+                        session_id=self._checkout_state.session_id,
+                        in_reply_to=message_id,
+                        message_id=reply_id,
+                        text=CHAT_PROFILE_UNAVAILABLE_REPLY,
+                        final=True,
+                    )
+                    return "profile_unavailable"
             if hasattr(self._agent, "apply_transcript_safety_filters"):
                 self._agent.apply_transcript_safety_filters(cleaned)
+            turn_input = cleaned
+            if hasattr(self._agent, "diet_conflict_note"):
+                conflict_note = self._agent.diet_conflict_note(cleaned)
+                if conflict_note:
+                    turn_input = f"{cleaned}\n[{conflict_note}]"
             handle = self._session.generate_reply(
-                user_input=cleaned,
+                user_input=turn_input,
                 input_modality="text",
             )
             t_first_token = time.monotonic()
@@ -257,11 +319,41 @@ class ChatSessionController:
 
             chat_items = list(getattr(handle, "chat_items", []) or [])
             raw_reply = _extract_assistant_text(chat_items)
-            verified_reply = (
-                self._agent.verify_reply(raw_reply)
-                if hasattr(self._agent, "verify_reply") and raw_reply.strip()
-                else raw_reply
-            )
+            tool_count = int(getattr(self._agent, "tool_calls_this_turn", 0) or 0)
+            ran_tool = _has_tool_call(chat_items) or tool_count > 0
+
+            # If the LLM stalled with a promise to check/search without calling a tool,
+            # re-prompt once in the same turn to execute the tool and answer directly.
+            if raw_reply.strip() and not ran_tool and looks_like_deferred_action(raw_reply):
+                retry_handle = self._session.generate_reply(
+                    user_input=(
+                        f"{turn_input}\n"
+                        "[Do not announce checking or searching. Call the needed tool now and "
+                        "answer the user with the result in this turn.]"
+                    ),
+                    input_modality="text",
+                )
+                if hasattr(retry_handle, "wait_for_playout"):
+                    await retry_handle.wait_for_playout()
+                else:
+                    await retry_handle
+                if epoch != self._generation_epoch:
+                    return "cancelled:mode_changed"
+                chat_items = list(getattr(retry_handle, "chat_items", []) or [])
+                raw_reply = _extract_assistant_text(chat_items)
+                tool_count = int(getattr(self._agent, "tool_calls_this_turn", 0) or 0)
+                ran_tool = _has_tool_call(chat_items) or tool_count > 0
+                if not ran_tool and looks_like_deferred_action(raw_reply):
+                    raw_reply = CHAT_STALLED_RETRY_REPLY
+
+            allowed_prices = _extract_tool_prices(chat_items)
+            if hasattr(self._agent, "verify_reply") and raw_reply.strip():
+                try:
+                    verified_reply = self._agent.verify_reply(raw_reply, allowed_prices=allowed_prices)
+                except TypeError:
+                    verified_reply = self._agent.verify_reply(raw_reply)
+            else:
+                verified_reply = raw_reply
             if verified_reply != raw_reply:
                 self._replace_unverified_in_chat_ctx(raw_reply, verified_reply)
 

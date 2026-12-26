@@ -375,10 +375,26 @@ def test_simulated_conversation_transcript_helper() -> None:
         ),
     )
     menu = [
-        {"id": "dosa-masala", "restaurant_id": "rest-sagar", "name": "Masala Dosa", "price_paise": 14000, "veg": True},
-        {"id": "idli-sambar", "restaurant_id": "rest-sagar", "name": "Idli Sambar", "price_paise": 9000, "veg": True},
-        {"id": "butter-chicken", "restaurant_id": "rest-punjab", "name": "Butter Chicken", "price_paise": 32000, "veg": False},
+        {"id": "dosa-masala", "restaurant_id": "rest-sagar", "name": "Masala Dosa", "price_paise": 14000, "veg": True, "allergens": []},
+        {"id": "idli-sambar", "restaurant_id": "rest-sagar", "name": "Idli Sambar", "price_paise": 9000, "veg": True, "allergens": []},
+        {"id": "butter-chicken", "restaurant_id": "rest-punjab", "name": "Butter Chicken", "price_paise": 32000, "veg": False, "allergens": []},
     ]
     recs = recommend_dishes(menu, profile, mood="comfort")
     assert [r.item_id for r in recs] == ["dosa-masala", "idli-sambar"]
     assert recs[0].reason_code == "ordered_3_times"
+
+
+def test_unknown_allergens_excluded_for_allergic_user() -> None:
+    """Missing allergen tags are unsafe for an allergic user (fail closed)."""
+    profile = TasteProfile(diet="veg", allergies=("peanuts",))
+    menu = [
+        {"id": "dosa-masala", "restaurant_id": "rest-sagar", "name": "Masala Dosa", "price_paise": 14000, "veg": True},
+        {"id": "idli-sambar", "restaurant_id": "rest-sagar", "name": "Idli Sambar", "price_paise": 9000, "veg": True},
+    ]
+    recs = recommend_dishes(menu, profile, mood="comfort")
+    assert recs == []
+    from recommender import check_safety_conflict
+
+    reason = check_safety_conflict(menu[0], profile)
+    assert reason is not None
+    assert "unknown allergen" in reason.lower()

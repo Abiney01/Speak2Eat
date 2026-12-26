@@ -1,0 +1,623 @@
+{
+  "restaurants": [
+    {
+      "id": "rest_tiffin",
+      "name": "Dakshin Tiffin House",
+      "cuisines": [
+        "South Indian"
+      ],
+      "pure_veg": true,
+      "items": [
+        {
+          "id": "tif_01",
+          "name": "Idli with coconut chutney",
+          "category": "food",
+          "price_paise": 7000,
+          "spice": "mild",
+          "diet": "veg",
+          "vegan": true,
+          "jain": true,
+          "allergens": [],
+          "available": true
+        },
+        {
+          "id": "tif_02",
+          "name": "Ghee pongal",
+          "category": "food",
+          "price_paise": 11000,
+          "spice": "mild",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy",
+            "tree_nut"
+          ],
+          "available": true
+        },
+        {
+          "id": "tif_03",
+          "name": "Masala dosa",
+          "category": "food",
+          "price_paise": 12000,
+          "spice": "medium",
+          "diet": "veg",
+          "vegan": true,
+          "jain": false,
+          "allergens": [],
+          "available": true
+        },
+        {
+          "id": "tif_04",
+          "name": "Onion uttapam",
+          "category": "food",
+          "price_paise": 13000,
+          "spice": "medium",
+          "diet": "veg",
+          "vegan": true,
+          "jain": false,
+          "allergens": [],
+          "available": true
+        },
+        {
+          "id": "tif_05",
+          "name": "Podi idli",
+          "category": "food",
+          "price_paise": 10000,
+          "spice": "hot",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy",
+            "sesame"
+          ],
+          "available": true
+        },
+        {
+          "id": "tif_06",
+          "name": "Mysore masala dosa",
+          "category": "food",
+          "price_paise": 14000,
+          "spice": "extra_hot",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "tif_07",
+          "name": "Filter coffee",
+          "category": "drink",
+          "price_paise": 4000,
+          "spice": "none",
+          "diet": "veg",
+          "vegan": false,
+          "jain": true,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "tif_08",
+          "name": "Fresh lime soda",
+          "category": "drink",
+          "price_paise": 6000,
+          "spice": "none",
+          "diet": "veg",
+          "vegan": true,
+          "jain": true,
+          "allergens": [],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "rest_chettinad",
+      "name": "Karaikudi Kitchen",
+      "cuisines": [
+        "Chettinad"
+      ],
+      "pure_veg": false,
+      "items": [
+        {
+          "id": "che_01",
+          "name": "Curd rice",
+          "category": "food",
+          "price_paise": 11000,
+          "spice": "mild",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "che_02",
+          "name": "Egg curry",
+          "category": "food",
+          "price_paise": 16000,
+          "spice": "medium",
+          "diet": "egg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "egg"
+          ],
+          "available": true
+        },
+        {
+          "id": "che_03",
+          "name": "Vegetable kurma with parotta",
+          "category": "food",
+          "price_paise": 17000,
+          "spice": "medium",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy",
+            "gluten",
+            "tree_nut"
+          ],
+          "available": true
+        },
+        {
+          "id": "che_04",
+          "name": "Chicken Chettinad",
+          "category": "food",
+          "price_paise": 29000,
+          "spice": "hot",
+          "diet": "non_veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [],
+          "available": true
+        },
+        {
+          "id": "che_05",
+          "name": "Chicken 65 biryani",
+          "category": "food",
+          "price_paise": 28000,
+          "spice": "hot",
+          "diet": "non_veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "che_06",
+          "name": "Mutton pepper fry",
+          "category": "food",
+          "price_paise": 36000,
+          "spice": "extra_hot",
+          "diet": "non_veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [],
+          "available": true
+        },
+        {
+          "id": "che_07",
+          "name": "Nethili fish fry",
+          "category": "food",
+          "price_paise": 24000,
+          "spice": "extra_hot",
+          "diet": "non_veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "fish"
+          ],
+          "available": false
+        },
+        {
+          "id": "che_08",
+          "name": "Spiced buttermilk",
+          "category": "drink",
+          "price_paise": 4000,
+          "spice": "mild",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "che_09",
+          "name": "Nannari sherbet",
+          "category": "drink",
+          "price_paise": 5000,
+          "spice": "none",
+          "diet": "veg",
+          "vegan": true,
+          "jain": false,
+          "allergens": [],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "rest_punjab",
+      "name": "Amritsar Courtyard",
+      "cuisines": [
+        "North Indian"
+      ],
+      "pure_veg": false,
+      "items": [
+        {
+          "id": "pun_01",
+          "name": "Dal makhani with jeera rice",
+          "category": "food",
+          "price_paise": 22000,
+          "spice": "mild",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "pun_02",
+          "name": "Butter chicken",
+          "category": "food",
+          "price_paise": 32000,
+          "spice": "mild",
+          "diet": "non_veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy",
+            "tree_nut"
+          ],
+          "available": true
+        },
+        {
+          "id": "pun_03",
+          "name": "Paneer butter masala",
+          "category": "food",
+          "price_paise": 26000,
+          "spice": "medium",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy",
+            "tree_nut"
+          ],
+          "available": true
+        },
+        {
+          "id": "pun_04",
+          "name": "Jain paneer tikka",
+          "category": "food",
+          "price_paise": 25000,
+          "spice": "medium",
+          "diet": "veg",
+          "vegan": false,
+          "jain": true,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "pun_05",
+          "name": "Chana masala",
+          "category": "food",
+          "price_paise": 19000,
+          "spice": "hot",
+          "diet": "veg",
+          "vegan": true,
+          "jain": false,
+          "allergens": [],
+          "available": true
+        },
+        {
+          "id": "pun_06",
+          "name": "Laal maas",
+          "category": "food",
+          "price_paise": 38000,
+          "spice": "extra_hot",
+          "diet": "non_veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "pun_07",
+          "name": "Sweet lassi",
+          "category": "drink",
+          "price_paise": 9000,
+          "spice": "none",
+          "diet": "veg",
+          "vegan": false,
+          "jain": true,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "pun_08",
+          "name": "Masala chai",
+          "category": "drink",
+          "price_paise": 5000,
+          "spice": "mild",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "rest_wok",
+      "name": "Red Lantern Wok",
+      "cuisines": [
+        "Chinese"
+      ],
+      "pure_veg": false,
+      "items": [
+        {
+          "id": "wok_01",
+          "name": "Sweet corn soup",
+          "category": "food",
+          "price_paise": 12000,
+          "spice": "mild",
+          "diet": "veg",
+          "vegan": true,
+          "jain": false,
+          "allergens": [],
+          "available": true
+        },
+        {
+          "id": "wok_02",
+          "name": "Veg hakka noodles",
+          "category": "food",
+          "price_paise": 18000,
+          "spice": "medium",
+          "diet": "veg",
+          "vegan": true,
+          "jain": false,
+          "allergens": [
+            "gluten",
+            "soy"
+          ],
+          "available": true
+        },
+        {
+          "id": "wok_03",
+          "name": "Egg fried rice",
+          "category": "food",
+          "price_paise": 19000,
+          "spice": "medium",
+          "diet": "egg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "egg",
+            "soy",
+            "gluten"
+          ],
+          "available": true
+        },
+        {
+          "id": "wok_04",
+          "name": "Chilli paneer",
+          "category": "food",
+          "price_paise": 23000,
+          "spice": "hot",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "dairy",
+            "soy",
+            "gluten"
+          ],
+          "available": true
+        },
+        {
+          "id": "wok_05",
+          "name": "Kung pao chicken",
+          "category": "food",
+          "price_paise": 27000,
+          "spice": "hot",
+          "diet": "non_veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "peanut",
+            "soy",
+            "gluten"
+          ],
+          "available": true
+        },
+        {
+          "id": "wok_06",
+          "name": "Schezwan prawns",
+          "category": "food",
+          "price_paise": 34000,
+          "spice": "extra_hot",
+          "diet": "non_veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "shellfish",
+            "soy",
+            "gluten"
+          ],
+          "available": true
+        },
+        {
+          "id": "wok_07",
+          "name": "Dragon tofu",
+          "category": "food",
+          "price_paise": 24000,
+          "spice": "extra_hot",
+          "diet": "veg",
+          "vegan": true,
+          "jain": false,
+          "allergens": [
+            "soy",
+            "gluten"
+          ],
+          "available": true
+        },
+        {
+          "id": "wok_08",
+          "name": "Lemon iced tea",
+          "category": "drink",
+          "price_paise": 8000,
+          "spice": "none",
+          "diet": "veg",
+          "vegan": true,
+          "jain": true,
+          "allergens": [],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "rest_green",
+      "name": "Green Bowl Cafe",
+      "cuisines": [
+        "Continental",
+        "Healthy"
+      ],
+      "pure_veg": false,
+      "items": [
+        {
+          "id": "grn_01",
+          "name": "Fruit and seed bowl",
+          "category": "food",
+          "price_paise": 18000,
+          "spice": "mild",
+          "diet": "veg",
+          "vegan": true,
+          "jain": true,
+          "allergens": [
+            "sesame"
+          ],
+          "available": true
+        },
+        {
+          "id": "grn_02",
+          "name": "Chocolate brownie",
+          "category": "food",
+          "price_paise": 14000,
+          "spice": "none",
+          "diet": "egg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "egg",
+            "dairy",
+            "gluten"
+          ],
+          "available": true
+        },
+        {
+          "id": "grn_03",
+          "name": "Quinoa vegetable bowl",
+          "category": "food",
+          "price_paise": 26000,
+          "spice": "medium",
+          "diet": "veg",
+          "vegan": true,
+          "jain": false,
+          "allergens": [],
+          "available": true
+        },
+        {
+          "id": "grn_04",
+          "name": "Peri peri chicken wrap",
+          "category": "food",
+          "price_paise": 25000,
+          "spice": "hot",
+          "diet": "non_veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "gluten",
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "grn_05",
+          "name": "Jalapeno bean burrito bowl",
+          "category": "food",
+          "price_paise": 27000,
+          "spice": "extra_hot",
+          "diet": "veg",
+          "vegan": true,
+          "jain": false,
+          "allergens": [],
+          "available": true
+        },
+        {
+          "id": "grn_06",
+          "name": "Cold coffee",
+          "category": "drink",
+          "price_paise": 15000,
+          "spice": "none",
+          "diet": "veg",
+          "vegan": false,
+          "jain": true,
+          "allergens": [
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "grn_07",
+          "name": "Peanut banana smoothie",
+          "category": "drink",
+          "price_paise": 17000,
+          "spice": "none",
+          "diet": "veg",
+          "vegan": false,
+          "jain": false,
+          "allergens": [
+            "peanut",
+            "dairy"
+          ],
+          "available": true
+        },
+        {
+          "id": "grn_08",
+          "name": "Tender coconut water",
+          "category": "drink",
+          "price_paise": 7000,
+          "spice": "none",
+          "diet": "veg",
+          "vegan": true,
+          "jain": true,
+          "allergens": [],
+          "available": true
+        }
+      ]
+    }
+  ]
+}

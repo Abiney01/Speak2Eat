@@ -60,6 +60,7 @@ const ALLERGY_OPTIONS: { value: AllergyType; label: string }[] = [
   { value: "eggs", label: "Eggs" },
   { value: "gluten", label: "Gluten" },
   { value: "soy", label: "Soy" },
+  { value: "fish", label: "Fish" },
   { value: "shellfish", label: "Shellfish" },
   { value: "sesame", label: "Sesame" },
   { value: "mustard", label: "Mustard" },

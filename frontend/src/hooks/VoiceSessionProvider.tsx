@@ -53,7 +53,10 @@ function stopAndCleanupRoom(
     room.removeAllListeners();
     room.unregisterTextStreamHandler("lk.transcription");
     for (const pub of room.localParticipant.trackPublications.values()) {
-      pub.track?.stop();
+      const track = pub.track;
+      if (track && typeof track.stop === "function") {
+        track.stop();
+      }
     }
     void room.disconnect();
   }
@@ -62,12 +65,16 @@ function stopAndCleanupRoom(
   }
 }
 
-async function disableAndUnpublishMic(room: Room): Promise<void> {
+export async function disableAndUnpublishMic(room: Room): Promise<void> {
   await room.localParticipant.setMicrophoneEnabled(false);
   for (const pub of room.localParticipant.trackPublications.values()) {
-    if (pub.source === Track.Source.Microphone && pub.track) {
-      await room.localParticipant.unpublishTrack(pub.track, true);
-      pub.track.stop();
+    if (pub.source === Track.Source.Microphone) {
+      const track = pub.track;
+      if (!track) continue;
+      await room.localParticipant.unpublishTrack(track, true);
+      if (typeof track.stop === "function") {
+        track.stop();
+      }
     }
   }
 }

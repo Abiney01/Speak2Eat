@@ -83,6 +83,29 @@ _ALLERGEN_KEYWORDS: dict[str, frozenset[str]] = {
         }
     ),
     "soy": frozenset({"soy", "soya", "tofu", "edamame", "soybean"}),
+    "fish": frozenset(
+        {
+            "fish",
+            "meen",
+            "nethili",
+            "vanjaram",
+            "pomfret",
+            "tuna",
+            "salmon",
+            "mackerel",
+            "sardine",
+            "sardines",
+            "anchovy",
+            "anchovies",
+            "kingfish",
+            "seer",
+            "rohu",
+            "katla",
+            "surmai",
+            "bangda",
+            "hilsa",
+        }
+    ),
     "shellfish": frozenset(
         {"shellfish", "prawn", "prawns", "shrimp", "crab", "lobster", "clam", "mussel"}
     ),
@@ -109,6 +132,35 @@ _NON_VEG_KEYWORDS = frozenset(
 )
 _JAIN_EXCLUDED_KEYWORDS = frozenset({"onion", "garlic", "potato", "aloo", "egg", "eggs"})
 _VEGAN_EXCLUDED_KEYWORDS = _ALLERGEN_KEYWORDS["dairy"] | _ALLERGEN_KEYWORDS["eggs"]
+
+_ALLERGEN_ALIASES: dict[str, str] = {
+    "peanut": "peanuts",
+    "tree_nut": "tree_nuts",
+    "egg": "eggs",
+}
+
+# Single canonical spice order: none < mild < medium < hot = spicy < extra_hot = extra_spicy
+_SPICE_ORDER: dict[str, int] = {
+    "none": 0,
+    "mild": 1,
+    "medium": 2,
+    "hot": 3,
+    "spicy": 3,
+    "extra_hot": 4,
+    "extra_spicy": 4,
+}
+
+
+def _normalize_allergen_token(raw: str) -> str:
+    cleaned = raw.strip().lower().replace("-", "_").replace(" ", "_")
+    return _ALLERGEN_ALIASES.get(cleaned, cleaned)
+
+
+def _spice_rank(value: str | None) -> int | None:
+    if not isinstance(value, str):
+        return None
+    norm = value.strip().lower().replace("-", "_").replace(" ", "_")
+    return _SPICE_ORDER.get(norm)
 
 _MOOD_HEURISTIC_KEYWORDS: dict[str, frozenset[str]] = {
     "comfort": frozenset({"dosa", "dal", "khichdi", "biryani", "butter", "pongal", "curd"}),
@@ -216,10 +268,49 @@ def _contains_phrase(text: str, phrase: str) -> bool:
     return bool(pattern.search(text))
 
 
-def check_safety_conflict(item: dict[str, Any], profile: TasteProfile) -> str | None:
-    """Return a short conflict reason if item violates diet, allergies, or dislikes; else None."""
+def _check_availability_conflict(
+    item: dict[str, Any],
+    *,
+    open_restaurant_ids: set[str] | frozenset[str] | None = None,
+) -> str | None:
+    """Return a short reason if the item or its restaurant is unavailable; else None."""
+    if (
+        item.get("available") is False
+        or item.get("is_available") is False
+        or item.get("in_stock") is False
+    ):
+        return "is currently unavailable"
+    if item.get("restaurant_open") is False:
+        return "is from a restaurant that is currently closed"
+    rest_id = str(item.get("restaurant_id") or "")
+    if open_restaurant_ids is not None and rest_id not in open_restaurant_ids:
+        return "is from a restaurant that is currently closed"
+    return None
+
+
+def check_safety_conflict(
+    item: dict[str, Any],
+    profile: TasteProfile,
+    *,
+    check_availability: bool = False,
+    open_restaurant_ids: set[str] | frozenset[str] | None = None,
+) -> str | None:
+    """Return a short conflict reason if item violates availability, diet, allergies, or dislikes.
+
+    Fails closed when data required for a diet or allergy check is missing/unknown:
+    - `allergens=None` (or missing) is unsafe whenever the user has any allergy.
+    - `vegan=None` (or missing) is unsafe for a vegan profile unless `diet == "vegan"`.
+    - `jain=None` (or `False`) is unsafe for a Jain profile (filtered on the jain tag).
+    """
     if not isinstance(item, dict):
         return "invalid item"
+
+    if check_availability:
+        avail_conflict = _check_availability_conflict(
+            item, open_restaurant_ids=open_restaurant_ids
+        )
+        if avail_conflict is not None:
+            return avail_conflict
 
     text = _normalized_item_text(item)
     raw_tags = item.get("tags") or []
@@ -230,8 +321,10 @@ def check_safety_conflict(item: dict[str, Any], profile: TasteProfile) -> str | 
     )
     item_diet = str(item.get("diet") or "").strip().lower()
     is_veg = item.get("veg")
+    raw_vegan = item.get("vegan")
+    raw_jain = item.get("jain")
 
-    # 1. Diet
+    # 1. Diet (hard fail-closed)
     diet = (profile.diet or "").strip().lower()
     if diet in {"veg", "vegan", "jain"}:
         if is_veg is False or item_diet in {"non_veg", "eggetarian", "egg"}:
@@ -240,20 +333,20 @@ def check_safety_conflict(item: dict[str, Any], profile: TasteProfile) -> str | 
             return f"conflicts with your {diet} diet"
         if (is_veg is None and not item_diet) or item.get("inferred") is True:
             return f"has an unverified diet tag for your {diet} preference; ask the user before adding"
-        if (
-            diet == "vegan"
-            and "vegan" not in tag_set
-            and item_diet != "vegan"
-            and _contains_any_word(text, _VEGAN_EXCLUDED_KEYWORDS)
-        ):
-            return "conflicts with your vegan diet"
-        if (
-            diet == "jain"
-            and "jain" not in tag_set
-            and item_diet != "jain"
-            and _contains_any_word(text, _JAIN_EXCLUDED_KEYWORDS)
-        ):
-            return "conflicts with your jain diet"
+        if diet == "vegan":
+            if raw_vegan is False:
+                return "conflicts with your vegan diet"
+            is_marked_vegan = raw_vegan is True or item_diet == "vegan" or "vegan" in tag_set
+            if not is_marked_vegan:
+                if _contains_any_word(text, _VEGAN_EXCLUDED_KEYWORDS):
+                    return "conflicts with your vegan diet"
+                return "has an unverified vegan tag for your vegan diet; ask the user before adding"
+        if diet == "jain":
+            if raw_jain is False:
+                return "is not marked Jain and conflicts with your jain diet"
+            is_marked_jain = raw_jain is True or item_diet == "jain" or "jain" in tag_set
+            if not is_marked_jain:
+                return "has an unverified Jain tag for your jain diet; ask the user before adding"
     elif diet == "eggetarian":
         if _contains_any_word(text, _NON_VEG_KEYWORDS):
             return "conflicts with your eggetarian diet"
@@ -266,22 +359,30 @@ def check_safety_conflict(item: dict[str, Any], profile: TasteProfile) -> str | 
         if (is_veg is None and not item_diet) or item.get("inferred") is True:
             return "has an unverified diet tag for your eggetarian preference; ask the user before adding"
 
-    # 2. Allergies
-    raw_allergens = item.get("allergens") or []
-    item_allergens = (
-        {str(a).strip().lower() for a in raw_allergens}
-        if isinstance(raw_allergens, (list, tuple))
-        else set()
-    )
-    for allergy in profile.allergies:
-        norm_allergy = allergy.strip().lower()
-        if not norm_allergy:
-            continue
-        if norm_allergy in item_allergens:
-            return f"contains {norm_allergy}, which conflicts with your allergy"
-        keywords = _ALLERGEN_KEYWORDS.get(norm_allergy)
-        if keywords and _contains_any_word(text, keywords):
-            return f"may contain {norm_allergy}, which conflicts with your allergy"
+    # 2. Allergies (hard fail-closed: None/missing allergen data is unsafe)
+    active_allergies = [
+        _normalize_allergen_token(a)
+        for a in profile.allergies
+        if isinstance(a, str) and a.strip()
+    ]
+    if active_allergies:
+        raw_allergens = item.get("allergens")
+        if (
+            not isinstance(raw_allergens, (list, tuple))
+            or item.get("allergens_inferred") is True
+        ):
+            return "has unknown allergen information, which is unsafe for your allergy"
+        item_allergens = {
+            _normalize_allergen_token(str(a))
+            for a in raw_allergens
+            if isinstance(a, str) and a.strip()
+        }
+        for norm_allergy in active_allergies:
+            if norm_allergy in item_allergens:
+                return f"contains {norm_allergy}, which conflicts with your allergy"
+            keywords = _ALLERGEN_KEYWORDS.get(norm_allergy)
+            if keywords and _contains_any_word(text, keywords):
+                return f"may contain {norm_allergy}, which conflicts with your allergy"
 
     # 3. Dislikes
     for dislike in profile.dislikes:
@@ -302,18 +403,10 @@ def passes_hard_filters(
         return False
 
     # 1. Availability
-    if (
-        item.get("available") is False
-        or item.get("is_available") is False
-        or item.get("in_stock") is False
-        or item.get("restaurant_open") is False
-    ):
-        return False
-    rest_id = str(item.get("restaurant_id") or "")
-    if open_restaurant_ids is not None and rest_id not in open_restaurant_ids:
+    if _check_availability_conflict(item, open_restaurant_ids=open_restaurant_ids) is not None:
         return False
 
-    # 2. Budget
+    # 2. Budget (hard filter for recommendations only, never add_to_cart)
     price_paise = item.get("price_paise")
     if isinstance(price_paise, bool) or not isinstance(price_paise, int) or price_paise < 0:
         return False
@@ -448,16 +541,19 @@ def rank_menu_items(
             total_score += c_boost
             signals.append((c_boost, "matches_cuisine"))
 
-        # Preference match: spice
+        # Preference match: spice (ranking only, using canonical spice order)
         item_spice = str(item.get("spice") or "").strip().lower()
-        if pref_spice and item_spice:
-            # Map agent spice prefs ("spicy"/"extra_spicy") to dish spice tag ("hot")
-            norm_pref_spice = "hot" if pref_spice in {"spicy", "extra_spicy"} else pref_spice
-            norm_item_spice = "hot" if item_spice in {"spicy", "extra_spicy"} else item_spice
-            if norm_pref_spice == norm_item_spice:
+        pref_rank = _spice_rank(pref_spice)
+        item_rank = _spice_rank(item_spice)
+        if pref_rank is not None and item_rank is not None:
+            if pref_rank == item_rank:
                 sp_boost = 1.2
                 total_score += sp_boost
                 signals.append((sp_boost, "matches_spice"))
+            elif abs(pref_rank - item_rank) == 1:
+                sp_boost = 0.4
+                total_score += sp_boost
+                signals.append((sp_boost, "near_spice"))
 
         # Preference match: budget midpoint bonus (rewards items comfortably within budget)
         if profile.budget_max_paise is not None and profile.budget_max_paise > 0:
@@ -574,6 +670,353 @@ def recommend_dishes(
         pairing_counts=pairing_counts,
         history_item_ids=history_item_ids,
         limit=limit,
+    )
+
+
+@dataclass(frozen=True)
+class DishSuggestion:
+    """Single dish suggestion inside a restaurant recommendation."""
+
+    item_id: str
+    restaurant_id: str
+    name: str
+    price_paise: int
+    veg: bool
+    diet: str
+    spice: str
+    allergen_status: str
+    is_familiar: bool
+
+
+@dataclass(frozen=True)
+class RestaurantRecommendation:
+    """Grouped recommendation for one restaurant with 1..N dishes."""
+
+    restaurant_id: str
+    name: str
+    cuisines: tuple[str, ...]
+    dishes: tuple[DishSuggestion, ...]
+
+
+@dataclass(frozen=True)
+class RestaurantRecommendationResult:
+    """Structured result for restaurant-level discovery/recommendation requests."""
+
+    groups: tuple[RestaurantRecommendation, ...]
+    requested_count: int
+    matched_count: int
+    reasons: tuple[str, ...] = ()
+    all_matching_already_offered: bool = False
+
+
+_DIET_STRICTNESS: dict[str, int] = {
+    "non_veg": 0,
+    "eggetarian": 1,
+    "veg": 2,
+    "vegan": 3,
+    "jain": 3,
+}
+
+
+def _normalize_cuisine_tokens(raw: str | list[str] | tuple[str, ...] | None) -> set[str]:
+    if not raw:
+        return set()
+    if isinstance(raw, (list, tuple)):
+        text = " ".join(str(x) for x in raw)
+    else:
+        text = str(raw)
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _primary_cuisine_key(restaurant: dict[str, Any]) -> str:
+    raw = restaurant.get("cuisines") if restaurant.get("cuisines") is not None else restaurant.get("cuisine")
+    if isinstance(raw, (list, tuple)) and raw:
+        first = str(raw[0]).strip().lower()
+    elif isinstance(raw, str) and raw.strip():
+        first = raw.split(",")[0].strip().lower()
+    else:
+        first = "other"
+    return " ".join(first.replace("_", " ").split())
+
+
+def _cuisine_tuple(restaurant: dict[str, Any]) -> tuple[str, ...]:
+    raw = restaurant.get("cuisines") if restaurant.get("cuisines") is not None else restaurant.get("cuisine")
+    if isinstance(raw, (list, tuple)):
+        return tuple(str(c).strip() for c in raw if str(c).strip())
+    if isinstance(raw, str) and raw.strip():
+        return tuple(part.strip() for part in raw.split(",") if part.strip())
+    return ()
+
+
+def _spice_match_tier(item_spice: str | None, requested_spice: str | None) -> int:
+    """Return tier (2=exact/high match, 1=adjacent/medium, 0=other) for spice ranking."""
+    req = (requested_spice or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if not req:
+        return 0
+    item_rank = _spice_rank(item_spice)
+    if item_rank is None:
+        return 0
+    if req == "high":
+        if item_rank >= 3:  # hot or extra_hot
+            return 2
+        if item_rank == 2:  # medium
+            return 1
+        return 0
+    req_rank = _spice_rank(req)
+    if req_rank is None:
+        return 0
+    if item_rank == req_rank:
+        return 2
+    if abs(item_rank - req_rank) == 1:
+        return 1
+    return 0
+
+
+def _matches_requested_diet(item: dict[str, Any], requested_diet: str | None) -> bool:
+    """Apply an additional per-turn diet filter (on top of saved profile safety checks)."""
+    req = (requested_diet or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if not req:
+        return True
+    item_diet = str(item.get("diet") or "").strip().lower()
+    is_veg = item.get("veg")
+    if req == "non_veg":
+        return is_veg is False or item_diet == "non_veg"
+    if req in {"veg", "vegan", "jain", "eggetarian"}:
+        # Already enforced strictly if passed via effective_profile
+        return True
+    return True
+
+
+def _resolve_effective_profile(
+    profile: TasteProfile,
+    requested_diet: str | None,
+) -> tuple[TasteProfile, str | None, str | None]:
+    """Return (effective_profile, post_filter_diet, conflict_reason).
+
+    Saved allergies, dislikes, budget, and stricter saved diets are NEVER relaxed.
+    """
+    req = (requested_diet or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if not req:
+        return profile, None, None
+
+    saved = (profile.diet or "").strip().lower()
+    if saved and saved in _DIET_STRICTNESS and req in _DIET_STRICTNESS:
+        if _DIET_STRICTNESS[req] < _DIET_STRICTNESS[saved]:
+            return (
+                profile,
+                None,
+                f"your saved {saved} diet blocks {req.replace('_', '-')} dishes",
+            )
+        if _DIET_STRICTNESS[req] == _DIET_STRICTNESS[saved] and req != saved:
+            # e.g., saved vegan, requested jain (or vice versa): enforce both is unsafe to silently merge
+            # Keep saved diet strictly; note it in reasons.
+            return profile, None, f"your saved {saved} diet was kept over {req}"
+    if req in {"veg", "vegan", "jain", "eggetarian"}:
+        from dataclasses import replace
+
+        return replace(profile, diet=req), None, None
+    return profile, req, None
+
+
+def recommend_restaurants(
+    restaurants: list[dict[str, Any]],
+    menus_by_restaurant: dict[str, list[dict[str, Any]]],
+    profile: TasteProfile,
+    *,
+    ordered_restaurant_ids: set[str] | frozenset[str] = frozenset(),
+    ordered_item_ids: set[str] | frozenset[str] = frozenset(),
+    excluded_restaurant_ids: set[str] | frozenset[str] = frozenset(),
+    new_only: str | None = None,
+    restaurant_count: int = 3,
+    dishes_per_restaurant: int = 2,
+    cuisine: str | None = None,
+    distinct_cuisines: bool = False,
+    spice: str | None = None,
+    diet: str | None = None,
+    mood: str | None = None,
+    open_restaurant_ids: set[str] | frozenset[str] | None = None,
+) -> RestaurantRecommendationResult:
+    """Select up to `restaurant_count` restaurants with `dishes_per_restaurant` dishes each.
+
+    - Enforces availability, budget, saved diet, allergies, and dislikes unconditionally.
+    - When `new_only == "restaurants"`, excludes every restaurant with a successful order.
+    - When `new_only == "dishes"`, excludes every previously ordered dish.
+    - Never backfills shortfalls with previously ordered restaurants or dishes.
+    - When `spice == "high"`, ranks `hot`/`extra_hot` dishes strictly first.
+    """
+    req_count = max(1, min(int(restaurant_count), 10))
+    req_dishes = max(1, min(int(dishes_per_restaurant), 5))
+    norm_new = (new_only or "").strip().lower() or None
+    norm_cuisine_tokens = _normalize_cuisine_tokens(cuisine)
+    norm_spice = (spice or "").strip().lower() or (profile.spice_level or "").strip().lower() or None
+    norm_mood = (mood or "").strip().lower() or None
+    if norm_mood not in ALLOWED_MOOD_TAGS:
+        norm_mood = None
+
+    effective_profile, post_filter_diet, diet_conflict = _resolve_effective_profile(profile, diet)
+    reasons: list[str] = []
+    if diet_conflict:
+        reasons.append(diet_conflict)
+
+    skipped_ordered_rests = 0
+    skipped_already_offered = 0
+    skipped_cuisine = 0
+    skipped_unknown_allergen = False
+    skipped_unavailable = 0
+    skipped_safety = 0
+    skipped_ordered_dishes = 0
+    matching_if_not_excluded = 0
+
+    candidates: list[tuple[tuple[int, int, float, int], dict[str, Any], list[tuple[tuple[int, int, float, int], dict[str, Any]]]]] = []
+
+    for r_idx, rest in enumerate(restaurants):
+        rid = str(rest.get("id") or "").strip()
+        if not rid:
+            continue
+        if open_restaurant_ids is not None and rid not in open_restaurant_ids:
+            skipped_unavailable += 1
+            continue
+        if norm_cuisine_tokens:
+            rest_tokens = _normalize_cuisine_tokens(
+                rest.get("cuisines") if rest.get("cuisines") is not None else rest.get("cuisine")
+            )
+            if not norm_cuisine_tokens.issubset(rest_tokens):
+                skipped_cuisine += 1
+                continue
+        if norm_new == "restaurants" and rid in ordered_restaurant_ids:
+            skipped_ordered_rests += 1
+            continue
+
+        raw_menu = menus_by_restaurant.get(rid) or []
+        eligible_dishes: list[tuple[tuple[int, int, float, int], dict[str, Any]]] = []
+        for d_idx, item in enumerate(raw_menu):
+            if not isinstance(item, dict):
+                continue
+            iid = str(item.get("id") or "").strip()
+            if not iid:
+                continue
+            if norm_new == "dishes" and iid in ordered_item_ids:
+                skipped_ordered_dishes += 1
+                continue
+            if not passes_hard_filters(item, effective_profile, open_restaurant_ids=open_restaurant_ids):
+                reason = check_safety_conflict(item, effective_profile, check_availability=True, open_restaurant_ids=open_restaurant_ids)
+                if reason and "unknown allergen" in reason.lower():
+                    skipped_unknown_allergen = True
+                elif reason and ("unavailable" in reason.lower() or "closed" in reason.lower()):
+                    skipped_unavailable += 1
+                else:
+                    skipped_safety += 1
+                continue
+            if not _matches_requested_diet(item, post_filter_diet):
+                continue
+
+            item_spice = str(item.get("spice") or "").strip().lower()
+            s_tier = _spice_match_tier(item_spice, norm_spice)
+            s_rank = _spice_rank(item_spice) or 0
+            # When high spice is requested, prefer hot/extra_hot (tier 2) strictly first;
+            # within tier 2, rank higher spice slightly ahead (extra_hot >= hot).
+            score = 0.0
+            if item.get("category") == "food":
+                score += 1.0  # prefer food dishes over drinks
+            if norm_mood is not None:
+                hw = _MOOD_HEURISTIC_KEYWORDS.get(norm_mood, frozenset())
+                if hw and _contains_any_word(_normalized_item_text(item), hw):
+                    score += 0.8
+            if item.get("is_featured") is True:
+                score += 0.3
+            if s_tier == 2:
+                score += 2.0
+            elif s_tier == 1:
+                score += 0.5
+            # Slight tie-break bonus for preferred/extra spice when high spice requested
+            spice_order_key = s_rank if norm_spice == "high" else (2 if s_tier == 2 else s_tier)
+            eligible_dishes.append(((s_tier, spice_order_key, score, -d_idx), item))
+
+        if not eligible_dishes:
+            continue
+
+        # Count restaurants that pass all filters BEFORE excluding already-offered ones
+        matching_if_not_excluded += 1
+        if rid in excluded_restaurant_ids:
+            skipped_already_offered += 1
+            continue
+
+        eligible_dishes.sort(key=lambda pair: pair[0], reverse=True)
+        top_key = eligible_dishes[0][0]
+        # Prefer restaurants that have at least one dish matching requested spice tier
+        rest_key = (top_key[0], top_key[1], top_key[2], -r_idx)
+        candidates.append((rest_key, rest, eligible_dishes))
+
+    candidates.sort(key=lambda entry: entry[0], reverse=True)
+
+    selected: list[RestaurantRecommendation] = []
+    seen_cuisines: set[str] = set()
+    skipped_same_cuisine = 0
+
+    for _, rest, dish_entries in candidates:
+        if len(selected) >= req_count:
+            break
+        c_key = _primary_cuisine_key(rest)
+        if distinct_cuisines and c_key in seen_cuisines:
+            skipped_same_cuisine += 1
+            continue
+        seen_cuisines.add(c_key)
+
+        rid = str(rest.get("id") or "")
+        suggestions: list[DishSuggestion] = []
+        for _, item in dish_entries[:req_dishes]:
+            iid = str(item.get("id") or "")
+            suggestions.append(
+                DishSuggestion(
+                    item_id=iid,
+                    restaurant_id=rid,
+                    name=str(item.get("name") or ""),
+                    price_paise=int(item.get("price_paise", 0)),
+                    veg=bool(item.get("veg", True)),
+                    diet=str(item.get("diet") or ("veg" if item.get("veg", True) else "non_veg")),
+                    spice=str(item.get("spice") or "unknown"),
+                    allergen_status=_allergen_status(item, effective_profile),
+                    is_familiar=(iid in ordered_item_ids),
+                )
+            )
+        selected.append(
+            RestaurantRecommendation(
+                restaurant_id=rid,
+                name=str(rest.get("name") or rid),
+                cuisines=_cuisine_tuple(rest),
+                dishes=tuple(suggestions),
+            )
+        )
+
+    if len(selected) < req_count:
+        if skipped_ordered_rests:
+            reasons.append(f"excluded {skipped_ordered_rests} previously ordered restaurant(s)")
+        if skipped_already_offered:
+            reasons.append(f"excluded {skipped_already_offered} restaurant(s) already offered")
+        if skipped_same_cuisine:
+            reasons.append("only one restaurant picked per cuisine")
+        if skipped_cuisine:
+            reasons.append(f"filtered to cuisine '{cuisine}'")
+        if skipped_ordered_dishes:
+            reasons.append(f"excluded {skipped_ordered_dishes} previously ordered dish(es)")
+        if skipped_unknown_allergen:
+            reasons.append("some items had unknown allergen info and were excluded as unsafe")
+        if skipped_unavailable:
+            reasons.append("some items were unavailable")
+        if skipped_safety:
+            reasons.append("some items were filtered out by your diet, allergy, dislike, or budget")
+
+    all_already_offered = (
+        len(selected) == 0
+        and len(excluded_restaurant_ids) > 0
+        and matching_if_not_excluded > 0
+    )
+    return RestaurantRecommendationResult(
+        groups=tuple(selected),
+        requested_count=req_count,
+        matched_count=len(selected),
+        reasons=tuple(reasons),
+        all_matching_already_offered=all_already_offered,
     )
 
 

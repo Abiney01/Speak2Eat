@@ -12,11 +12,12 @@ from app.db.repositories.orders import OrderRecord, get_order_repository
 
 UsualConfidence = Literal["repeated", "restaurant_only", "none"]
 
-_EXCLUDED_STATUSES = frozenset({"FAILED"})
+# Explicit allowlist of successful OrderStatus values (schema.prisma enum OrderStatus: SIMULATED, PLACED, FAILED)
+_SUCCESSFUL_ORDER_STATUSES = frozenset({"SIMULATED", "PLACED"})
 _USUAL_WINDOW = 10
 _HISTORY_SCAN_LIMIT = 100
 _PAIRING_MIN_COUNT = 2
-_MAX_PAST_ORDERS_LIMIT = 20
+_MAX_PAST_ORDERS_LIMIT = 100
 
 
 @dataclass(frozen=True)
@@ -69,8 +70,22 @@ def _normalize_name(raw: str) -> str:
     return " ".join(raw.strip().lower().split())
 
 
+@dataclass(frozen=True)
+class LastOrderRecord:
+    """Most recent successful order record for the agent (includes total_paise)."""
+
+    order_id: int
+    provider: str
+    status: str
+    restaurant_id: str
+    restaurant_name: str
+    total_paise: int
+    placed_at: datetime
+    items: list[UsualOrderItem]
+
+
 def _is_eligible(order: OrderRecord) -> bool:
-    return order.status.upper() not in _EXCLUDED_STATUSES and bool(order.items)
+    return order.status.upper() in _SUCCESSFUL_ORDER_STATUSES and bool(order.items)
 
 
 def _filter_by_restaurant(
@@ -242,6 +257,30 @@ async def get_usual_order(
         times_ordered=len(rest_orders),
         last_ordered_at=newest_rest_order.placed_at,
         confidence="restaurant_only",
+    )
+
+
+async def get_last_order(user_id: int) -> LastOrderRecord | None:
+    """Return the single most recent successful order (SIMULATED or PLACED) by placed_at DESC."""
+    orders, _ = await get_order_repository().list_by_user(
+        user_id, limit=_HISTORY_SCAN_LIMIT, offset=0
+    )
+    eligible = _sort_newest_first([o for o in orders if _is_eligible(o)])
+    if not eligible:
+        return None
+    latest = eligible[0]
+    return LastOrderRecord(
+        order_id=latest.id,
+        provider=latest.provider,
+        status=latest.status,
+        restaurant_id=latest.restaurant_id,
+        restaurant_name=latest.restaurant_name,
+        total_paise=int(latest.total_paise),
+        placed_at=latest.placed_at,
+        items=[
+            UsualOrderItem(item_id=i.item_id, name=i.name, quantity=i.quantity)
+            for i in latest.items
+        ],
     )
 
 

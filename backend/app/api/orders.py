@@ -17,6 +17,7 @@ from app.db.account_repositories import OrderRecord
 from app.db.repositories.orders import InvalidOrderUserError
 from app.services.history import (
     get_item_pairings,
+    get_last_order,
     get_past_orders,
     get_usual_order,
 )
@@ -331,6 +332,19 @@ class UsualOrderResponse(BaseModel):
     confidence: Literal["repeated", "restaurant_only", "none"]
 
 
+class LastOrderResponse(BaseModel):
+    """Most recent successful order record for the voice agent."""
+
+    orderId: int
+    provider: str
+    status: str
+    restaurantId: str
+    restaurantName: str
+    totalPaise: int
+    placedAt: datetime
+    items: list[UsualItemResponse]
+
+
 class PastOrderSummaryResponse(BaseModel):
     """Compact past order summary for the voice agent (no prices)."""
 
@@ -380,11 +394,35 @@ async def get_usual_order_internal(
     )
 
 
+@internal_router.get("/last-order/{user_id}", response_model=LastOrderResponse | None)
+async def get_last_order_internal(
+    _: Annotated[None, Depends(verify_agent_secret)],
+    user_id: int = Path(ge=1, le=MAX_PG_INT),
+) -> LastOrderResponse | None:
+    """Return the most recent successful order (SIMULATED or PLACED) for a user."""
+    latest = await get_last_order(user_id)
+    if latest is None:
+        return None
+    return LastOrderResponse(
+        orderId=latest.order_id,
+        provider=latest.provider,
+        status=latest.status,
+        restaurantId=latest.restaurant_id,
+        restaurantName=latest.restaurant_name,
+        totalPaise=latest.total_paise,
+        placedAt=latest.placed_at,
+        items=[
+            UsualItemResponse(itemId=i.item_id, name=i.name, quantity=i.quantity)
+            for i in latest.items
+        ],
+    )
+
+
 @internal_router.get("/past-orders/{user_id}", response_model=list[PastOrderSummaryResponse])
 async def get_past_orders_internal(
     _: Annotated[None, Depends(verify_agent_secret)],
     user_id: int = Path(ge=1, le=MAX_PG_INT),
-    limit: int = Query(default=5, ge=1, le=20),
+    limit: int = Query(default=5, ge=1, le=100),
     restaurant_id: str | None = Query(default=None, max_length=128),
 ) -> list[PastOrderSummaryResponse]:
     """Return recent non-FAILED orders for a user (no prices)."""

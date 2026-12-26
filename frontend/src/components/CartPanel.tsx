@@ -1,4 +1,5 @@
 import { type CartItem, type CartState } from "../hooks/useCart";
+import { usePreferences } from "../hooks/useTasteProfile";
 import { formatInr, paiseToRupees } from "../utils/format";
 import {
   Badge,
@@ -58,6 +59,22 @@ function CartChangedAlert() {
   );
 }
 
+function OverBudgetAlert({
+  totalPaise,
+  maxBudgetPaise,
+}: {
+  totalPaise: number;
+  maxBudgetPaise: number;
+}) {
+  const overPaise = totalPaise - maxBudgetPaise;
+  return (
+    <Banner variant="alert">
+      Over your budget of {formatInr(paiseToRupees(maxBudgetPaise))} by{" "}
+      {formatInr(paiseToRupees(overPaise))}. You can still review and order.
+    </Banner>
+  );
+}
+
 interface CartPanelProps {
   cart: CartState | null;
   onCheckout?: () => void;
@@ -70,10 +87,19 @@ function navigateToCheckout() {
 }
 
 export function CartPanel({ cart, onCheckout, className }: CartPanelProps) {
+  const { data: preferences } = usePreferences();
   const items = cart?.items ?? [];
   const hasItems = items.length > 0;
   const totalQty = items.reduce((sum, item) => sum + item.qty, 0);
   const countLabel = `${totalQty} ${totalQty === 1 ? "item" : "items"}`;
+  const maxBudgetPaise = preferences?.budget_max_paise ?? null;
+  const isOverBudget = Boolean(
+    hasItems &&
+      cart &&
+      typeof maxBudgetPaise === "number" &&
+      maxBudgetPaise > 0 &&
+      cart.total > maxBudgetPaise,
+  );
 
   const liveAnnouncement = hasItems && cart
     ? `Your cart has ${countLabel}, total ${formatInr(paiseToRupees(cart.total))}.`
@@ -105,6 +131,10 @@ export function CartPanel({ cart, onCheckout, className }: CartPanelProps) {
       </p>
 
       {cart?.changed_since_heard && <CartChangedAlert />}
+
+      {isOverBudget && cart && typeof maxBudgetPaise === "number" && (
+        <OverBudgetAlert totalPaise={cart.total} maxBudgetPaise={maxBudgetPaise} />
+      )}
 
       {!hasItems ? (
         <EmptyState title="Your cart is empty. Say what you'd like." />

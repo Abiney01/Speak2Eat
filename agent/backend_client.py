@@ -315,6 +315,7 @@ _ALLOWED_ALLERGIES = frozenset(
         "eggs",
         "gluten",
         "soy",
+        "fish",
         "shellfish",
         "sesame",
         "mustard",
@@ -488,30 +489,60 @@ async def load_taste_profile_for_session(
     limits_config: AgentLimitsConfig,
     *,
     http_client: httpx.AsyncClient | None = None,
-) -> tuple[TasteProfile, str | None]:
-    """Fetch compact taste profile at session start (cached for session only, never cart)."""
+    timeout_seconds: float = 1.5,
+    retries: int = 1,
+) -> tuple[TasteProfile, str | None, bool]:
+    """Fetch compact taste profile with a short timeout.
+
+    Returns `(profile, prompt_block, loaded)`.
+    When `loaded` is False, callers must fail closed (do not assume empty preferences).
+    """
     numeric_user_id = parse_numeric_user_id(user_id)
     if numeric_user_id is None:
-        return TasteProfile(), None
+        logger.warning("Taste profile load skipped: invalid user_id=%r", user_id)
+        return TasteProfile(), None, False
     secret = limits_config.agent_secret.get_secret_value()
     if not secret:
-        return TasteProfile(), None
-    try:
-        client = http_client or get_shared_http_client()
-        resp = await client.get(
-            f"{limits_config.backend_url}/api/internal/taste-profile/{numeric_user_id}",
-            headers={"X-Agent-Secret": secret},
-        )
-        if resp.status_code != 200:
-            return TasteProfile(), None
-        data = resp.json()
-    except Exception:  # noqa: BLE001
-        return TasteProfile(), None
-    if not isinstance(data, dict):
-        return TasteProfile(), None
-    profile = parse_compact_taste_profile(data)
-    prompt_block = format_taste_profile_for_prompt(profile)
-    return profile, (prompt_block or None)
+        logger.warning("Taste profile load skipped: AGENT_INTERNAL_SECRET is empty")
+        return TasteProfile(), None, False
+
+    client = http_client or get_shared_http_client()
+    attempts = max(1, 1 + retries)
+    for attempt in range(attempts):
+        try:
+            resp = await client.get(
+                f"{limits_config.backend_url}/api/internal/taste-profile/{numeric_user_id}",
+                headers={"X-Agent-Secret": secret},
+                timeout=timeout_seconds,
+            )
+            if resp.status_code != 200:
+                logger.warning(
+                    "Taste profile load failed status=%d attempt=%d",
+                    resp.status_code,
+                    attempt + 1,
+                )
+                if resp.status_code >= 500 and attempt + 1 < attempts:
+                    await asyncio.sleep(0.1)
+                    continue
+                return TasteProfile(), None, False
+            data = resp.json()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Taste profile load error=%s attempt=%d",
+                type(exc).__name__,
+                attempt + 1,
+            )
+            if attempt + 1 < attempts:
+                await asyncio.sleep(0.1)
+                continue
+            return TasteProfile(), None, False
+        if not isinstance(data, dict):
+            logger.warning("Taste profile load returned non-object payload")
+            return TasteProfile(), None, False
+        profile = parse_compact_taste_profile(data)
+        prompt_block = format_taste_profile_for_prompt(profile)
+        return profile, (prompt_block or None), True
+    return TasteProfile(), None, False
 
 
 async def _load_user_preferences_context(
@@ -551,6 +582,41 @@ async def _load_user_preferences_context(
 
 
 HISTORY_UNAVAILABLE_MESSAGE = "I can't check your history right now."
+
+
+async def fetch_last_order(
+    user_id: str,
+    *,
+    limits_config: AgentLimitsConfig | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any] | None:
+    """Fetch GET /api/internal/last-order/{user_id}.
+
+    Returns `{"order": dict | None}` on 200 OK, or `None` on lookup failure.
+    """
+    numeric_user_id = parse_numeric_user_id(user_id)
+    if numeric_user_id is None:
+        return None
+    cfg = limits_config or AgentLimitsConfig.from_env()
+    secret = cfg.agent_secret.get_secret_value()
+    if not secret:
+        return None
+    try:
+        client = http_client or get_shared_http_client()
+        resp = await client.get(
+            f"{cfg.backend_url}/api/internal/last-order/{numeric_user_id}",
+            headers={"X-Agent-Secret": secret},
+        )
+        if resp.status_code != 200:
+            logger.warning("Last order fetch failed status=%d", resp.status_code)
+            return None
+        data = resp.json()
+        if data is None:
+            return {"order": None}
+        return {"order": data} if isinstance(data, dict) else None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Last order fetch failed: %s", type(exc).__name__)
+        return None
 
 
 async def fetch_usual_order(
@@ -607,7 +673,7 @@ async def fetch_past_orders(
     secret = cfg.agent_secret.get_secret_value()
     if not secret:
         return None
-    params: dict[str, str | int] = {"limit": max(1, min(limit, 20))}
+    params: dict[str, str | int] = {"limit": max(1, min(limit, 100))}
     if restaurant_id and restaurant_id.strip():
         params["restaurant_id"] = restaurant_id.strip()
     try:

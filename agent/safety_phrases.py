@@ -51,6 +51,13 @@ _ALLERGY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     (
+        "fish",
+        re.compile(
+            r"\b(?:allergic\s+to|allergy\s+to|can'?t\s+have|cannot\s+have|avoid|no)\s+(?:any\s+)?(?:fish|meen|nethili|vanjaram|pomfret|tuna|salmon|mackerel|sardines?|anchov(?:y|ies)|surmai|bangda|rohu|katla|hilsa)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
         "shellfish",
         re.compile(
             r"\b(?:allergic\s+to|allergy\s+to|can'?t\s+have|cannot\s+have|avoid|no)\s+(?:any\s+)?(?:shellfish|prawns?|shrimp|crab|lobster)\b",

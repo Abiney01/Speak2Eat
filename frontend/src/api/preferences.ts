@@ -11,6 +11,7 @@ export type AllergyType =
   | "eggs"
   | "gluten"
   | "soy"
+  | "fish"
   | "shellfish"
   | "sesame"
   | "mustard"

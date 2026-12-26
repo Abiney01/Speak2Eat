@@ -22,6 +22,7 @@ import { useAgentStatus } from "../hooks/useAgentStatus";
 import type { CheckoutPayload, OrderResultPayload } from "../hooks/useCheckout";
 import { useOperator } from "../hooks/useOperators";
 import { useAddresses } from "../hooks/useProfile";
+import { usePreferences } from "../hooks/useTasteProfile";
 
 const ORDER_SAVED_LINE = "Saved to your history.";
 const ORDER_NOT_SAVED_LINE = "Could not be saved to your history.";
@@ -274,6 +275,7 @@ interface CheckoutPageProps {
   checkout: (CheckoutPayload & { payment_method?: string }) | null;
   orderResult: OrderResultPayload | null;
   isSending: boolean;
+  isCheckoutOnly?: boolean;
   onConfirm: () => Promise<boolean>;
   onCancel: () => Promise<boolean>;
   onBackToVoice: () => void;
@@ -285,6 +287,7 @@ export function CheckoutPage({
   checkout,
   orderResult,
   isSending,
+  isCheckoutOnly = false,
   onConfirm,
   onCancel,
   onBackToVoice,
@@ -292,6 +295,7 @@ export function CheckoutPage({
 }: CheckoutPageProps) {
   const { selectedOperator } = useOperator();
   const { data: addresses } = useAddresses();
+  const { data: preferences } = usePreferences();
   const { orderingMode } = useAgentStatus();
   const [addressSheetOpen, setAddressSheetOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -328,6 +332,14 @@ export function CheckoutPage({
       (cart.changed_since_heard || cart.summary_hash !== checkout.summary_hash),
   );
   const paymentMethod = checkout?.payment_method?.trim() || "Pay on delivery";
+  const maxBudgetPaise = preferences?.budget_max_paise ?? null;
+  const isOverBudget = Boolean(
+    hasActiveCheckout &&
+      cart &&
+      typeof maxBudgetPaise === "number" &&
+      maxBudgetPaise > 0 &&
+      cart.total > maxBudgetPaise,
+  );
 
   const handleCancel = async () => {
     await onCancel();
@@ -354,7 +366,9 @@ export function CheckoutPage({
               Checkout
             </h1>
             <p className="text-sm text-ink-soft">
-              I read this out loud. Check it here too.
+              {isCheckoutOnly
+                ? "Review your order summary here, then tap Confirm order."
+                : "I read this out loud. Check it here too."}
             </p>
           </div>
 
@@ -362,6 +376,14 @@ export function CheckoutPage({
             <Banner variant="alert">
               Your cart changed since I last read it out. Listen again, then
               confirm.
+            </Banner>
+          )}
+
+          {isOverBudget && cart && typeof maxBudgetPaise === "number" && (
+            <Banner variant="alert">
+              Over your budget of {formatInr(paiseToRupees(maxBudgetPaise))} by{" "}
+              {formatInr(paiseToRupees(cart.total - maxBudgetPaise))}. You can
+              still confirm this order.
             </Banner>
           )}
 

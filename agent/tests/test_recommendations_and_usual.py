@@ -127,7 +127,7 @@ async def test_add_to_cart_blocks_allergy_dislike_and_unverified_diet() -> None:
         {"id": "inf-curry", "restaurant_id": "rest-punjab", "name": "Special Curry", "price_paise": 18000, "veg": True}
     )
     assert inferred_item["inferred"] is True
-    assert "allergens" not in inferred_item
+    assert inferred_item["allergens"] is None
     assert "unverified" in (check_safety_conflict(unknown_item, profile) or "")
     assert "unverified" in (check_safety_conflict(inferred_item, profile) or "")
 
@@ -137,7 +137,7 @@ async def test_add_to_cart_blocks_allergy_dislike_and_unverified_diet() -> None:
     assert conflict is not None and "veg" in conflict
 
     # Dislike blocks item
-    dislike_item = {"id": "mush-1", "restaurant_id": "rest-punjab", "name": "Mushroom Masala", "price_paise": 19000, "veg": True, "diet": "veg"}
+    dislike_item = {"id": "mush-1", "restaurant_id": "rest-punjab", "name": "Mushroom Masala", "price_paise": 19000, "veg": True, "diet": "veg", "allergens": []}
     assert "mushroom" in (check_safety_conflict(dislike_item, profile) or "")
 
     cart = await provider.get_cart()
@@ -190,9 +190,10 @@ def test_live_menu_item_no_history_no_tags_never_safe_for_allergen_user() -> Non
         {"id": "live-1", "restaurant_id": "rest-x", "name": "House Khichdi", "price_paise": 15000},
     ]
     recs = recommend_dishes(live_menu, profile, limit=2)
-    assert len(recs) == 1
-    assert recs[0].item_id == "live-1"
-    assert recs[0].allergen_status == "unknown"
+    assert recs == []
+    reason = check_safety_conflict(live_menu[0], profile)
+    assert reason is not None
+    assert "unknown allergen" in reason.lower()
 
 
 def test_allergy_and_dislike_phrase_detection_session_only() -> None:
@@ -223,7 +224,7 @@ def test_save_preferences_removed_and_all_16_mock_dishes_tagged() -> None:
 
 @pytest.mark.asyncio
 async def test_mock_provider_all_16_dishes_have_tags() -> None:
-    provider = MockFoodProvider()
+    provider = MockFoodProvider(include_fixtures=False)
     restaurants = await provider.search_restaurants("", None)
     all_dishes = []
     for r in restaurants:
@@ -232,7 +233,7 @@ async def test_mock_provider_all_16_dishes_have_tags() -> None:
     for dish in all_dishes:
         assert dish["diet"] in {"veg", "non_veg", "egg", "vegan"}
         assert isinstance(dish["cuisine"], str) and dish["cuisine"]
-        assert dish["spice"] in {"mild", "medium", "hot"}
+        assert dish["spice"] in {"none", "mild", "medium", "hot", "extra_hot"}
         assert isinstance(dish["allergens"], list)
         assert isinstance(dish["is_featured"], bool)
         assert dish["inferred"] is False

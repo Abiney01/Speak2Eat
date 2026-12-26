@@ -12,7 +12,7 @@ from app.db.repositories.preferences import (
 MAX_CUISINES = 5
 MAX_DISLIKES = 8
 MAX_DISLIKE_LEN = 30
-MAX_ALLERGIES = 10
+MAX_ALLERGIES = 11
 MAX_BUDGET_PAISE = 5_000_000
 
 ALLOWED_CUISINES = frozenset(
@@ -61,6 +61,7 @@ class AllergyType(StrEnum):
     EGGS = "eggs"
     GLUTEN = "gluten"
     SOY = "soy"
+    FISH = "fish"
     SHELLFISH = "shellfish"
     SESAME = "sesame"
     MUSTARD = "mustard"

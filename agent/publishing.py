@@ -105,6 +105,7 @@ def build_status_payload(
     agent_state: str,
     scenario: str | None = None,
     message: str | None = None,
+    checkout_only_expires_at: int | None = None,
 ) -> dict[str, Any]:
     """Build an s2e.status payload (includes scenario in dev builds only)."""
     payload: dict[str, Any] = {
@@ -115,6 +116,8 @@ def build_status_payload(
         payload["scenario"] = str(scenario)
     if message is not None and message.strip():
         payload["message"] = message.strip()
+    if checkout_only_expires_at is not None:
+        payload["checkout_only_expires_at"] = int(checkout_only_expires_at)
     return payload
 
 
@@ -207,6 +210,7 @@ class RoomDataPublisher:
         agent_state: str,
         scenario: str | None = None,
         message: str | None = None,
+        checkout_only_expires_at: int | None = None,
         force: bool = False,
     ) -> dict[str, Any] | None:
         """Publish s2e.status on join or when (ordering_mode, agent_state, scenario) changes."""
@@ -220,6 +224,7 @@ class RoomDataPublisher:
             agent_state=key[1],
             scenario=key[2],
             message=message,
+            checkout_only_expires_at=checkout_only_expires_at,
         )
         sent = await self._publish(TOPIC_STATUS, payload)
         return payload if sent else None

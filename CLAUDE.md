@@ -54,7 +54,7 @@ Show a diff and wait for explicit approval before saving changes to:
   - `Order` stores `totalPaise Int`, `idempotencyKey`, `providerOrderRef?`, `restaurantId`, `restaurantName`, `moodTag?`, `placedAt` with `@@unique([userId, idempotencyKey])` and `@@index([userId, placedAt(sort: Desc), id(sort: Desc)])`.
   - `OrderItem` stores `itemId`, `name`, `quantity`, `pricePaise Int` with `onDelete: Cascade` to `Order`.
   - `Preference`, `FavoriteRestaurant`, and `FavoriteDish` models added for structured taste profile & favorites.
-  - DB-level `CHECK` constraints (`quantity > 0`, `price_paise >= 0`, `total_paise >= 0`) and HNSW index live in `scripts/db_constraints.sql` (applied by `scripts/init.sh` and `scripts/init.ps1`).
+  - DB-level `CHECK` constraints (`quantity > 0`, `price_paise >= 0`, `total_paise >= 0`) and HNSW index live in `scripts/db_constraints.sql` (applied by `scripts/init.sh` and `scripts/init.ps1`). **Never run `prisma db push` without re-applying `scripts/db_constraints.sql`** (otherwise Prisma drops `ix_dish_embeddings_embedding_hnsw`).
 - Internal auth: dedicated `AGENT_INTERNAL_SECRET` (separate from `LIVEKIT_API_SECRET`), verified via `verify_agent_secret` FastAPI dependency in `backend/app/api/internal_auth.py`.
 
 ## Decisions & Carry-Forward Notes

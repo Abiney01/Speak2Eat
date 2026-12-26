@@ -37,6 +37,7 @@ from tools import get_provider
 
 logger = logging.getLogger("speak2eat.agent")
 AGENT_NAME = "speak2eat-agent"
+CHECKOUT_ONLY_DURATION_SECONDS = 300
 
 __all__ = [
     "AGENT_NAME",
@@ -77,7 +78,15 @@ async def entrypoint(ctx: JobContext) -> None:
         await publisher.publish_checkout(token_obj, summary_text=summary_text)
 
     limits_config = AgentLimitsConfig.from_env()
-    taste_profile, pref_context = await load_taste_profile_for_session(expected_user_id, limits_config)
+    taste_profile, pref_context, profile_loaded = await load_taste_profile_for_session(
+        expected_user_id, limits_config
+    )
+    if not profile_loaded:
+        pref_context = (
+            "PROFILE_STATUS: unavailable. Your saved dietary preferences and allergies "
+            "could not be loaded right now. Never guess them, never recommend dishes as safe, "
+            "and ask if the user would like you to retry."
+        )
     instructions = build_prompt(pref_context, ordering_mode=ordering_mode)
 
     agent = Speak2EatAgent(
@@ -85,6 +94,9 @@ async def entrypoint(ctx: JobContext) -> None:
         provider=provider,
         checkout_state=checkout_state,
         taste_profile=taste_profile,
+        profile_loaded=profile_loaded,
+        profile_refresh_fn=lambda: load_taste_profile_for_session(expected_user_id, limits_config),
+        ordering_mode=ordering_mode,
         on_cart_changed=_publish_cart,
         on_checkout_requested=_publish_checkout,
         on_mood_selected=lambda mood: setattr(persist_state, "mood_tag", mood),
@@ -118,6 +130,53 @@ async def entrypoint(ctx: JobContext) -> None:
         if exc is not None:
             logger.warning("Data packet task failed: %s", type(exc).__name__)
 
+    checkout_only_timer: asyncio.Task[Any] | None = None
+    checkout_only_close_task: asyncio.Task[Any] | None = None
+    slot_released = False
+
+    async def _release_slot_once() -> None:
+        nonlocal slot_released
+        if slot_released:
+            return
+        slot_released = True
+        await limits.release_slot()
+
+    def _schedule_checkout_only_close(message: str) -> None:
+        nonlocal checkout_only_close_task
+        if checkout_only_close_task is not None and not checkout_only_close_task.done():
+            return
+        task = asyncio.create_task(_close_checkout_only_room(message))
+        task.add_done_callback(_log_task_exception)
+        checkout_only_close_task = task
+
+    async def _close_checkout_only_room(message: str) -> None:
+        nonlocal checkout_only_timer
+        if checkout_only_timer is not None and not checkout_only_timer.done():
+            if checkout_only_timer is not asyncio.current_task():
+                checkout_only_timer.cancel()
+            checkout_only_timer = None
+        persist_state.checkout_only = False
+        persist_state.checkout_only_expired = False
+        chat_controller.checkout_only = False
+        try:
+            await publisher.publish_status(
+                ordering_mode=ordering_mode,
+                agent_state="session_limit",
+                message=message,
+                force=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to publish session_limit status: %s", type(exc).__name__)
+        await _release_slot_once()
+        await ctx.room.disconnect()
+
+    async def _checkout_only_timeout() -> None:
+        await asyncio.sleep(CHECKOUT_ONLY_DURATION_SECONDS)
+        if persist_state.placing_order:
+            persist_state.checkout_only_expired = True
+            return
+        await _close_checkout_only_room("Checkout time expired. Start a new session to order.")
+
     def _on_data_received(packet: object) -> None:
         task = asyncio.create_task(
             handle_user_data_packet(
@@ -130,6 +189,7 @@ async def entrypoint(ctx: JobContext) -> None:
                 chat_controller=chat_controller,
                 agent=agent,
                 speak_fn=lambda text: session.say(text, add_to_chat_ctx=True),
+                on_checkout_only_done=lambda: _schedule_checkout_only_close("Order completed."),
             )
         )
         task.add_done_callback(_log_task_exception)
@@ -137,9 +197,47 @@ async def entrypoint(ctx: JobContext) -> None:
     ctx.room.on("data_received", _on_data_received)
 
     async def _end_with_line(closing_line: str) -> None:
+        nonlocal checkout_only_timer
         if limits.ended:
             return
         limits.ended = True
+        cart: dict[str, Any] | None = None
+        try:
+            cart = await provider.get_cart()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Cart fetch on limit hit failed: %s", type(exc).__name__)
+            cart = None
+        if isinstance(cart, dict) and cart.get("items"):
+            persist_state.checkout_only = True
+            chat_controller.checkout_only = True
+            interrupt_fn = getattr(session, "interrupt", None)
+            if callable(interrupt_fn):
+                try:
+                    interrupt_fn()
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Interrupt on checkout_only failed: %s", type(exc).__name__)
+            input_io = getattr(session, "input", None)
+            if input_io is not None and hasattr(input_io, "set_audio_enabled"):
+                input_io.set_audio_enabled(False)
+            output_io = getattr(session, "output", None)
+            if output_io is not None:
+                if hasattr(output_io, "set_audio_enabled"):
+                    output_io.set_audio_enabled(False)
+                if hasattr(output_io, "set_transcription_enabled"):
+                    output_io.set_transcription_enabled(False)
+            expires_at_ms = int((time.time() + CHECKOUT_ONLY_DURATION_SECONDS) * 1000)
+            try:
+                await publisher.publish_status(
+                    ordering_mode=ordering_mode,
+                    agent_state="checkout_only",
+                    message="Session limit reached. Voice and chat ended; confirm your order within 5 minutes.",
+                    checkout_only_expires_at=expires_at_ms,
+                    force=True,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to publish checkout_only status: %s", type(exc).__name__)
+            checkout_only_timer = asyncio.create_task(_checkout_only_timeout())
+            return
         try:
             await publisher.publish_status(
                 ordering_mode=ordering_mode,
@@ -153,11 +251,11 @@ async def entrypoint(ctx: JobContext) -> None:
             await session.say(closing_line, allow_interruptions=False)
         except (RuntimeError, OSError) as exc:
             logger.warning("Failed to speak closing line: %s", type(exc).__name__)
-        await limits.release_slot()
+        await _release_slot_once()
         await ctx.room.disconnect()
 
     def _on_user_input(event: object) -> None:
-        if getattr(event, "is_final", False) and not limits.ended:
+        if getattr(event, "is_final", False) and not limits.ended and not persist_state.checkout_only:
             agent.reset_turn()
             transcript = getattr(event, "transcript", None)
             if isinstance(transcript, str) and transcript.strip():
@@ -194,9 +292,8 @@ async def entrypoint(ctx: JobContext) -> None:
     closed_event = asyncio.Event()
 
     def _on_disconnected(*_args: object) -> None:
-        if not limits.ended:
-            limits.ended = True
-            asyncio.create_task(limits.release_slot())
+        limits.ended = True
+        asyncio.create_task(_release_slot_once())
         closed_event.set()
 
     def _on_session_close(*_args: object) -> None:
@@ -265,10 +362,14 @@ async def entrypoint(ctx: JobContext) -> None:
         await closed_event.wait()
     finally:
         timeout_task.cancel()
+        if checkout_only_timer is not None and not checkout_only_timer.done():
+            checkout_only_timer.cancel()
+        if checkout_only_close_task is not None and not checkout_only_close_task.done():
+            if checkout_only_close_task is not asyncio.current_task():
+                checkout_only_close_task.cancel()
         await latency_tracker.aclose()
-        if not limits.ended:
-            limits.ended = True
-            await limits.release_slot()
+        limits.ended = True
+        await _release_slot_once()
         await limits.aclose()
 
 

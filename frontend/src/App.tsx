@@ -214,6 +214,7 @@ function HomeSessionView({
         checkout={checkout}
         orderResult={orderResult}
         isSending={isSending}
+        isCheckoutOnly={agentState === "checkout_only"}
         onConfirm={sendConfirm}
         onCancel={async () => {
           const ok = await sendCancel();
@@ -265,7 +266,10 @@ function HomeSessionView({
       }
     >
       <div className="my-6 grid grid-cols-1 gap-8 sm:my-10 md:my-auto md:grid-cols-[55fr_45fr] md:items-center">
-        <VoicePanel onReviewOrder={handleCheckoutClick} />
+        <VoicePanel
+          onReviewOrder={handleCheckoutClick}
+          cartItemCount={cart?.items.length ?? 0}
+        />
         <aside className="hidden flex-col gap-6 md:flex">
           <CartPanel cart={cart} onCheckout={handleCheckoutClick} />
           <OrderHistoryList

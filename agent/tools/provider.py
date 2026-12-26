@@ -8,10 +8,51 @@ from env import OrderingMode
 from tools.mock_provider import Cart, MockFoodProvider, OrderResult
 
 DishDiet = Literal["veg", "non_veg", "egg", "vegan"]
-DishSpice = Literal["mild", "medium", "hot"]
+DishSpice = Literal["none", "mild", "medium", "hot", "extra_hot"]
+DishCategory = Literal["food", "drink"]
 
 _ALLOWED_DISH_DIETS = frozenset({"veg", "non_veg", "egg", "vegan"})
-_ALLOWED_DISH_SPICES = frozenset({"mild", "medium", "hot"})
+_ALLOWED_DISH_CATEGORIES = frozenset({"food", "drink"})
+
+# Single canonical spice order: none < mild < medium < hot = spicy < extra_hot = extra_spicy
+SPICE_ORDER: dict[str, int] = {
+    "none": 0,
+    "mild": 1,
+    "medium": 2,
+    "hot": 3,
+    "spicy": 3,
+    "extra_hot": 4,
+    "extra_spicy": 4,
+}
+_CANONICAL_DISH_SPICE: dict[str, DishSpice] = {
+    "none": "none",
+    "mild": "mild",
+    "medium": "medium",
+    "hot": "hot",
+    "spicy": "hot",
+    "extra_hot": "extra_hot",
+    "extra_spicy": "extra_hot",
+}
+
+ALLERGEN_ALIASES: dict[str, str] = {
+    "peanut": "peanuts",
+    "tree_nut": "tree_nuts",
+    "egg": "eggs",
+}
+
+
+def normalize_allergen(raw: str) -> str:
+    """Normalize a single allergen token (e.g., singular fixture names -> canonical plural)."""
+    cleaned = raw.strip().lower().replace("-", "_").replace(" ", "_")
+    return ALLERGEN_ALIASES.get(cleaned, cleaned)
+
+
+def spice_rank(value: str | None) -> int | None:
+    """Return canonical numeric spice rank (0..4), or None if unknown/unrecognized."""
+    if not isinstance(value, str):
+        return None
+    norm = value.strip().lower().replace("-", "_").replace(" ", "_")
+    return SPICE_ORDER.get(norm)
 
 
 class DishDict(TypedDict, total=False):
@@ -20,14 +61,17 @@ class DishDict(TypedDict, total=False):
     id: str
     restaurant_id: str
     name: str
+    category: DishCategory
     price_paise: int
     veg: bool
     available: bool
     description: str
     diet: DishDiet | None
+    vegan: bool | None
+    jain: bool | None
     cuisine: str | None
     spice: DishSpice | None
-    allergens: list[str]
+    allergens: list[str] | None
     is_featured: bool
     inferred: bool
 
@@ -35,10 +79,13 @@ class DishDict(TypedDict, total=False):
 def normalize_dish_tags(raw: dict[str, Any]) -> dict[str, Any]:
     """Normalize provider dish tags in one adapter function.
 
-    - Preserves explicit structured tags (`diet`, `cuisine`, `spice`, `allergens`, `is_featured`)
-      with `inferred=False` when present.
+    - Preserves explicit structured tags (`diet`, `vegan`, `jain`, `category`, `cuisine`,
+      `spice`, `allergens`, `is_featured`, `available`) with `inferred=False` when present.
     - When `diet` is missing but boolean `veg` is provided, infers `diet` and marks `inferred=True`.
-    - Missing `allergens` stays omitted/`None` (never defaults to `[]`, which would falsely imply safe).
+    - Distinguishes unknown vs empty:
+      - `allergens=None` or missing stays `None` (unknown / unsafe when user has allergies).
+      - `allergens=[]` stays `[]` (verified none).
+      - Missing `vegan` or `jain` stays `None` (never defaults to False/True).
     """
     out = dict(raw)
     inferred = bool(raw.get("inferred", False))
@@ -52,6 +99,23 @@ def normalize_dish_tags(raw: dict[str, Any]) -> dict[str, Any]:
     else:
         out["diet"] = None
 
+    raw_vegan = raw.get("vegan")
+    if isinstance(raw_vegan, bool):
+        out["vegan"] = raw_vegan
+    elif out.get("diet") == "vegan":
+        out["vegan"] = True
+    else:
+        out["vegan"] = None
+
+    raw_jain = raw.get("jain")
+    out["jain"] = raw_jain if isinstance(raw_jain, bool) else None
+
+    raw_category = raw.get("category")
+    if isinstance(raw_category, str) and raw_category.strip().lower() in _ALLOWED_DISH_CATEGORIES:
+        out["category"] = raw_category.strip().lower()
+    else:
+        out["category"] = "food"
+
     raw_cuisine = raw.get("cuisine")
     if isinstance(raw_cuisine, str) and raw_cuisine.strip():
         out["cuisine"] = raw_cuisine.strip().lower()
@@ -59,21 +123,22 @@ def normalize_dish_tags(raw: dict[str, Any]) -> dict[str, Any]:
         out["cuisine"] = None
 
     raw_spice = raw.get("spice")
-    if isinstance(raw_spice, str) and raw_spice.strip().lower() in _ALLOWED_DISH_SPICES:
-        out["spice"] = raw_spice.strip().lower()
+    if isinstance(raw_spice, str):
+        norm_spice = raw_spice.strip().lower().replace("-", "_").replace(" ", "_")
+        out["spice"] = _CANONICAL_DISH_SPICE.get(norm_spice)
     else:
         out["spice"] = None
 
     raw_allergens = raw.get("allergens")
-    if isinstance(raw_allergens, list):
+    if isinstance(raw_allergens, (list, tuple)):
         out["allergens"] = [
-            str(a).strip().lower()
+            normalize_allergen(a)
             for a in raw_allergens
             if isinstance(a, str) and a.strip()
         ]
     else:
-        # Missing allergen data is "unknown", never an empty safe list
-        out.pop("allergens", None)
+        # Unknown allergen data stays None (never defaults to [], which implies verified safe)
+        out["allergens"] = None
 
     out["is_featured"] = bool(raw.get("is_featured", False))
     out["inferred"] = inferred
