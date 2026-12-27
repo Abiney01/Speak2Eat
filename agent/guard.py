@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from gate import render_cart_summary
 from untrusted import sanitize_untrusted_text
+
+logger = logging.getLogger("speak2eat.guard")
 
 OFF_TOPIC_REPLY = (
     "I can help you browse restaurants, build your cart, and order food. "
@@ -43,9 +46,16 @@ def check_domain_guard(user_text: str) -> str | None:
 
 
 _PRICE_RE = re.compile(
-    r"(?:rs\.?|rupees|inr|₹|total(?:\s+is|\s+of)?)\s*(\d+(?:\.\d{1,2})?)",
+    r"(?:rs\.?|rupees|inr|₹|total(?:\s+is|\s+of)?)[ \t]*(\d+(?:\.\d{1,2})?)"
+    r"|(\d+(?:\.\d{1,2})?)[ \t]*(?:(?:rs\.?|rupees|inr)\b|₹)",
     re.IGNORECASE,
 )
+_BUDGET_FILTER_PREFIX_RE = re.compile(
+    r"\b(?:under|below|less\s+than|up\s*to|within|budget\s+of|at\s+most|"
+    r"max(?:imum)?|above|over|more\s+than)[ \t]+$",
+    re.IGNORECASE,
+)
+_TOTAL_WORD_RE = re.compile(r"\btotal\b", re.IGNORECASE)
 _CART_CLAIM_RE = re.compile(
     r"\b("
     r"in your cart"
@@ -169,28 +179,105 @@ def detect_diet_conflict_in_request(user_text: str, saved_diet: str | None) -> s
     return None
 
 
+def _match_dish_price(
+    clause_before: str,
+    dish_prices: Mapping[str, float],
+) -> tuple[str, float] | None:
+    """Return (dish_name, expected_price) for the rightmost/longest known dish in clause_before."""
+    lowered = clause_before.lower()
+    best: tuple[int, int, str, float] | None = None
+    for name, price in dish_prices.items():
+        norm = name.strip().lower()
+        if not norm:
+            continue
+        idx = lowered.rfind(norm)
+        if idx == -1:
+            continue
+        end = idx + len(norm)
+        before_ok = idx == 0 or not lowered[idx - 1].isalnum()
+        after_ok = end == len(lowered) or not lowered[end].isalnum()
+        if not (before_ok and after_ok):
+            continue
+        candidate = (end, len(norm), norm, float(price))
+        if best is None or candidate[:2] > best[:2]:
+            best = candidate
+    if best is None:
+        return None
+    return best[2], best[3]
+
+
+def _resolve_reply_dish_prices(
+    reply_text: str,
+    allowed_dish_prices: Mapping[str, float] | None,
+    allowed_dish_prices_by_restaurant: Mapping[str, Mapping[str, float]] | None,
+    restaurant_names: Mapping[str, str] | None,
+    active_restaurant_id: str | None,
+) -> dict[str, float]:
+    """Build the dish-name -> price map scoped to the restaurant referenced in reply_text."""
+    resolved: dict[str, float] = {}
+    if allowed_dish_prices:
+        for k, v in allowed_dish_prices.items():
+            key = str(k).strip().lower()
+            if key:
+                resolved[key] = float(v)
+    if not allowed_dish_prices_by_restaurant:
+        return resolved
+
+    lowered_reply = reply_text.lower()
+    matched_rids: list[str] = []
+    if restaurant_names:
+        for rid, rname in restaurant_names.items():
+            norm_rname = str(rname).strip().lower()
+            if norm_rname and norm_rname in lowered_reply and rid in allowed_dish_prices_by_restaurant:
+                matched_rids.append(rid)
+
+    if len(matched_rids) == 1:
+        scoped = allowed_dish_prices_by_restaurant[matched_rids[0]]
+        for k, v in scoped.items():
+            key = str(k).strip().lower()
+            if key:
+                resolved[key] = float(v)
+        return resolved
+
+    if active_restaurant_id and active_restaurant_id in allowed_dish_prices_by_restaurant:
+        scoped = allowed_dish_prices_by_restaurant[active_restaurant_id]
+        for k, v in scoped.items():
+            key = str(k).strip().lower()
+            if key:
+                resolved[key] = float(v)
+        return resolved
+
+    return resolved
+
+
 def verify_spoken_reply(
     reply_text: str,
     cart: dict[str, Any],
     *,
     flagged_texts: Iterable[str] = (),
     allowed_prices: Iterable[float] = (),
+    allowed_dish_prices: Mapping[str, float] | None = None,
+    allowed_dish_prices_by_restaurant: Mapping[str, Mapping[str, float]] | None = None,
+    restaurant_names: Mapping[str, str] | None = None,
+    active_restaurant_id: str | None = None,
 ) -> str:
     """Verify a spoken reply against the fetched cart and flagged untrusted fields.
 
     Replaces replies that state a mismatched total, claim an item not in the cart,
-    or echo flagged untrusted text verbatim. Historical/tool prices in `allowed_prices`
-    are permitted only when they match a tool result from the current turn and the reply
-    is not claiming a cart total.
+    or echo flagged untrusted text verbatim. Menu/tool dish prices are checked
+    before the cart-total shortcut and accepted only when paired with the matching
+    dish name on the same line/clause (scoped by restaurant when available).
     """
     for raw_flagged in flagged_texts:
         if raw_flagged and raw_flagged.lower() in reply_text.lower():
+            logger.warning("Replaced unverified reply reason=flagged_untrusted_text")
             return render_cart_summary(cart) if cart.get("items") else "Let me check that again for you."
 
     _, reply_flagged = sanitize_untrusted_text(
         reply_text, field="reply", max_length=400
     )
     if reply_flagged:
+        logger.warning("Replaced unverified reply reason=reply_injection_flagged")
         return render_cart_summary(cart) if cart.get("items") else "Let me check that again for you."
 
     if "total_paise" in cart:
@@ -198,20 +285,53 @@ def verify_spoken_reply(
     else:
         cart_total = float(cart.get("total", 0))
     cart_items = cart.get("items", [])
-    cart_names = [str(item.get("name", "")).strip().lower() for item in cart_items if item.get("name")]
     claims_cart = bool(_CART_CLAIM_RE.search(reply_text))
     allowed_price_list = [float(p) for p in allowed_prices]
+    dish_price_map = _resolve_reply_dish_prices(
+        reply_text,
+        allowed_dish_prices,
+        allowed_dish_prices_by_restaurant,
+        restaurant_names,
+        active_restaurant_id,
+    )
 
+    prev_price_end = 0
     for match in _PRICE_RE.finditer(reply_text):
-        stated = float(match.group(1))
+        stated = float(match.group(1) or match.group(2))
+        line_start = reply_text.rfind("\n", 0, match.start()) + 1
+        clause_start = max(line_start, prev_price_end)
+        clause_before = reply_text[clause_start : match.start()]
+        prev_price_end = match.end()
+
+        if not claims_cart and dish_price_map:
+            matched_dish = _match_dish_price(clause_before, dish_price_map)
+            if matched_dish is not None:
+                _, expected_price = matched_dish
+                if abs(stated - expected_price) <= 0.01:
+                    continue
+                logger.warning("Replaced unverified reply reason=dish_price_mismatch")
+                return render_cart_summary(cart)
+
+        if (
+            not claims_cart
+            and _BUDGET_FILTER_PREFIX_RE.search(clause_before)
+            and not _TOTAL_WORD_RE.search(clause_before)
+        ):
+            continue
+
         if abs(stated - cart_total) <= 0.01:
             continue
+        if claims_cart:
+            logger.warning("Replaced unverified reply reason=cart_claim_price_mismatch")
+            return render_cart_summary(cart)
         if not claims_cart and any(abs(stated - p) <= 0.01 for p in allowed_price_list):
             continue
+        logger.warning("Replaced unverified reply reason=unmatched_price")
         return render_cart_summary(cart)
 
     if claims_cart:
         if not cart_items:
+            logger.warning("Replaced unverified reply reason=cart_claim_empty_cart")
             return render_cart_summary(cart)
         lowered = reply_text.lower()
         real_items = [
@@ -223,14 +343,17 @@ def verify_spoken_reply(
             (name, qty) for name, qty in real_items if _item_mentioned(lowered, name)
         ]
         if not mentioned_items:
+            logger.warning("Replaced unverified reply reason=cart_claim_item_not_in_cart")
             return render_cart_summary(cart)
         # Full cart summaries must mention every item currently in the cart.
         if _CART_SUMMARY_RE.search(reply_text) and len(mentioned_items) < len(real_items):
+            logger.warning("Replaced unverified reply reason=cart_claim_incomplete_summary")
             return render_cart_summary(cart)
         # Every mentioned item with an explicit quantity must match the real cart quantity.
         for name, real_qty in mentioned_items:
             stated_qty = _extract_stated_quantity(lowered, name)
             if stated_qty is not None and stated_qty != real_qty:
+                logger.warning("Replaced unverified reply reason=cart_claim_wrong_quantity")
                 return render_cart_summary(cart)
 
     return reply_text

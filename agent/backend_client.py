@@ -396,6 +396,7 @@ def parse_compact_taste_profile(data: dict[str, Any]) -> TasteProfile:
         iid = str(d.get("item_id") or "").strip()
         rid = str(d.get("restaurant_id") or "").strip()
         name = _sanitize_profile_name(d.get("name"), field="dish_name")
+        rest_name = _sanitize_profile_name(d.get("restaurant_name"), field="restaurant_name") or None
         if iid and name:
             price = d.get("price_paise")
             count = d.get("order_count")
@@ -405,6 +406,7 @@ def parse_compact_taste_profile(data: dict[str, Any]) -> TasteProfile:
                     restaurant_id=rid,
                     item_id=iid,
                     name=name,
+                    restaurant_name=rest_name,
                     price_paise=price if isinstance(price, int) and price >= 0 else 0,
                     order_count=count if isinstance(count, int) and count >= 0 else 0,
                     last_ordered_at=str(d.get("last_ordered_at")) if d.get("last_ordered_at") else None,
@@ -471,7 +473,8 @@ def format_taste_profile_for_prompt(profile: TasteProfile) -> str:
         parts.append(f"fav_restaurants={rests}")
     if profile.favorite_dishes:
         dishes = ", ".join(
-            f"{d.name} [{d.item_id}] (x{d.order_count})" for d in profile.favorite_dishes
+            f"{d.name} [{d.item_id}] from {d.restaurant_name or 'unknown'} (x{d.order_count})"
+            for d in profile.favorite_dishes
         )
         parts.append(f"fav_dishes={dishes}")
     if profile.mood_dishes:

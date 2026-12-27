@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 import time
@@ -153,7 +154,7 @@ class ChatSessionController:
         self._seen_order.append(message_id)
         self._seen_ids.add(message_id)
 
-    def _replace_unverified_in_chat_ctx(self, raw_reply: str, verified_reply: str) -> None:
+    async def _replace_unverified_in_chat_ctx(self, raw_reply: str, verified_reply: str) -> None:
         """Replace an unverified assistant message in agent.chat_ctx so the LLM never sees it."""
         chat_ctx = getattr(self._agent, "chat_ctx", None)
         update_fn = getattr(self._agent, "update_chat_ctx", None)
@@ -179,7 +180,9 @@ class ChatSessionController:
                     break
         if replaced:
             try:
-                update_fn(target_ctx)
+                maybe_coro = update_fn(target_ctx)
+                if inspect.isawaitable(maybe_coro):
+                    await maybe_coro
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Failed to update chat_ctx after verify_reply: %s", type(exc).__name__)
 
@@ -207,6 +210,8 @@ class ChatSessionController:
                 logger.warning("Session interrupt on mode change failed: %s", type(exc).__name__)
 
         self.mode = new_mode
+        if hasattr(self._agent, "set_active_mode"):
+            self._agent.set_active_mode(new_mode)
         self.apply_mode_to_session()
         logger.info("Session mode switched to %s session_id=%s", new_mode, self._checkout_state.session_id)
         return f"mode:{new_mode}"
@@ -285,6 +290,8 @@ class ChatSessionController:
         reply_id = str(uuid.uuid4())
 
         try:
+            if hasattr(self._agent, "set_active_mode"):
+                self._agent.set_active_mode("chat")
             if hasattr(self._agent, "reset_turn"):
                 self._agent.reset_turn()
             if hasattr(self._agent, "refresh_profile"):
@@ -356,7 +363,7 @@ class ChatSessionController:
             else:
                 verified_reply = raw_reply
             if verified_reply != raw_reply:
-                self._replace_unverified_in_chat_ctx(raw_reply, verified_reply)
+                await self._replace_unverified_in_chat_ctx(raw_reply, verified_reply)
 
             if (
                 self._checkout_state.active_token is not None
@@ -404,5 +411,7 @@ class ChatSessionController:
                 )
             return "error"
         finally:
+            if hasattr(self._agent, "set_active_mode"):
+                self._agent.set_active_mode(self.mode)
             if epoch == self._generation_epoch:
                 self._in_flight = False

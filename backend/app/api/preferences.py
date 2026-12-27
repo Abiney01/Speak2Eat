@@ -154,6 +154,7 @@ class CompactDishPayload(BaseModel):
     restaurant_id: str
     item_id: str
     name: str
+    restaurant_name: str | None = None
     price_paise: int
     order_count: int
     last_ordered_at: datetime | None
@@ -217,6 +218,7 @@ def _serialize_compact_dish(d: FavoriteDishRecord) -> CompactDishPayload:
         restaurant_id=d.restaurant_id,
         item_id=d.item_id,
         name=d.name,
+        restaurant_name=d.restaurant_name,
         price_paise=d.price_paise,
         order_count=d.order_count,
         last_ordered_at=d.last_ordered_at,

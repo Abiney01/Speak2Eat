@@ -195,6 +195,9 @@ class ToolDispatcher:
         self._current_menu_items: list[dict[str, Any]] = []
         self._menus_by_restaurant: dict[str, list[dict[str, Any]]] = {}
         self._known_items: dict[str, dict[str, Any]] = {}
+        self._dish_prices_by_restaurant: dict[str, dict[str, float]] = {}
+        self._restaurant_names: dict[str, str] = {}
+        self._latest_dish_prices: dict[str, float] = {}
         self._last_order_restaurant: dict[str, Any] | None = None
         self._last_order_items: list[dict[str, Any]] = []
         self._last_placed_order: dict[str, Any] | None = None
@@ -217,6 +220,50 @@ class ToolDispatcher:
     def tools_called_this_turn(self) -> tuple[str, ...]:
         """Return the ordered tuple of tool names called in the current turn."""
         return tuple(self._tools_called_this_turn)
+
+    @property
+    def known_dish_prices(self) -> dict[str, float]:
+        """Return latest dish-name -> price_rupees pairs recorded this session."""
+        return dict(self._latest_dish_prices)
+
+    @property
+    def known_dish_prices_by_restaurant(self) -> dict[str, dict[str, float]]:
+        """Return restaurant_id -> {dish_name: price_rupees} recorded this session."""
+        return {rid: dict(prices) for rid, prices in self._dish_prices_by_restaurant.items()}
+
+    @property
+    def known_restaurant_names(self) -> dict[str, str]:
+        """Return restaurant_id -> restaurant_name mapping recorded this session."""
+        names = dict(self._restaurant_names)
+        for rest in self._last_searched_restaurants:
+            rid = str(rest.get("id") or "").strip()
+            rname = str(rest.get("name") or "").strip()
+            if rid and rname:
+                names[rid] = rname
+        if self._all_restaurants:
+            for rest in self._all_restaurants:
+                rid = str(rest.get("id") or "").strip()
+                rname = str(rest.get("name") or "").strip()
+                if rid and rname:
+                    names[rid] = rname
+        if self._last_order_restaurant:
+            rid = str(self._last_order_restaurant.get("id") or "").strip()
+            rname = str(self._last_order_restaurant.get("name") or "").strip()
+            if rid and rname:
+                names[rid] = rname
+        return names
+
+    @property
+    def active_menu_restaurant_id(self) -> str | None:
+        """Return the restaurant_id of the most recently fetched menu."""
+        return self._current_menu_restaurant_id
+
+    def clear_known_dish_prices(self) -> None:
+        """Drop cached dish prices (e.g. after placing an order)."""
+        self._dish_prices_by_restaurant.clear()
+        self._latest_dish_prices.clear()
+        for entry in self._known_items.values():
+            entry.pop("price_paise", None)
 
     @property
     def profile_loaded(self) -> bool:
@@ -417,11 +464,28 @@ class ToolDispatcher:
             rid = str(item.get("restaurant_id") or item.get("restaurantId") or restaurant_id or "").strip()
             name = str(item.get("name") or "").strip()
             if iid and rid:
-                self._known_items[iid] = {
+                entry: dict[str, Any] = {
                     "id": iid,
                     "name": name,
                     "restaurant_id": rid,
                 }
+                rname = str(item.get("restaurant_name") or item.get("restaurantName") or "").strip()
+                if rname:
+                    self._restaurant_names[rid] = rname
+                price_paise = item.get("price_paise")
+                if isinstance(price_paise, int) and not isinstance(price_paise, bool) and price_paise >= 0:
+                    price_rupees = price_paise / 100.0
+                    entry["price_paise"] = price_paise
+                    if name:
+                        norm_name = name.lower()
+                        self._dish_prices_by_restaurant.setdefault(rid, {})[norm_name] = price_rupees
+                        self._latest_dish_prices.pop(norm_name, None)
+                        self._latest_dish_prices[norm_name] = price_rupees
+                else:
+                    prev = self._known_items.get(iid)
+                    if prev and "price_paise" in prev:
+                        entry["price_paise"] = prev["price_paise"]
+                self._known_items[iid] = entry
 
     async def resolve_item(self, ref: str) -> tuple[str | None, str | None]:
         """Resolve an item id or name against the current menu, then any item shown this session."""

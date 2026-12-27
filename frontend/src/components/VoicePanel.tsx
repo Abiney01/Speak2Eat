@@ -52,6 +52,7 @@ export function VoicePanel({
     error,
     isSending,
     isThinking,
+    isWaitingForAgent = false,
     failedMessageId,
     chatError,
     sendMessage,
@@ -325,7 +326,7 @@ export function VoicePanel({
       {isActive && !isCheckoutOnly && mode === "chat" && (
         <ChatComposer
           isConnected={isActive}
-          isConnecting={isConnecting}
+          isConnecting={isConnecting || isWaitingForAgent}
           isSending={isSending}
           isThinking={isThinking}
           showSuggestions={entries.length === 0}

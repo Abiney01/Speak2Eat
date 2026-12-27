@@ -114,6 +114,7 @@ class Speak2EatAgent(Agent):
         self._session_extra_allergies: set[str] = set()
         self._session_extra_dislikes: set[str] = set()
         self._profile_refreshed_this_turn: bool = False
+        self._active_mode: str = "voice"
 
         def _handle_mood(mood: str) -> None:
             self._session_mood_tag = mood
@@ -253,6 +254,7 @@ class Speak2EatAgent(Agent):
         self._checkout_state.awaiting_confirm = False
         self._checkout_state.last_heard_summary_hash = None
         self._dispatcher.clear_discovery_state()
+        self._dispatcher.clear_known_dish_prices()
         await self._sync_cart_from_provider()
         chat_ctx = getattr(self, "chat_ctx", None)
         update_fn = getattr(self, "update_chat_ctx", None)
@@ -622,9 +624,33 @@ class Speak2EatAgent(Agent):
             logger.warning("Preference save request failed: %s", type(exc).__name__)
             return False
 
-    def verify_reply(self, reply_text: str, *, allowed_prices: tuple[float, ...] | list[float] | frozenset[float] = ()) -> str:
-        """Verify reply text against the latest fetched cart and optional tool prices."""
-        return verify_spoken_reply(reply_text, self._fetched_cart, allowed_prices=allowed_prices)
+    def set_active_mode(self, mode: str) -> None:
+        """Record active turn mode ('chat' or 'voice') for TURN_TOOLS logging."""
+        if mode in ("chat", "voice"):
+            self._active_mode = mode
+
+    def verify_reply(
+        self,
+        reply_text: str,
+        *,
+        allowed_prices: tuple[float, ...] | list[float] | frozenset[float] = (),
+        allowed_dish_prices: dict[str, float] | None = None,
+    ) -> str:
+        """Verify reply text against the latest fetched cart, dish-price pairs, and optional tool prices."""
+        dish_prices = (
+            allowed_dish_prices
+            if allowed_dish_prices is not None
+            else self._dispatcher.known_dish_prices
+        )
+        return verify_spoken_reply(
+            reply_text,
+            self._fetched_cart,
+            allowed_prices=allowed_prices,
+            allowed_dish_prices=dish_prices,
+            allowed_dish_prices_by_restaurant=self._dispatcher.known_dish_prices_by_restaurant,
+            restaurant_names=self._dispatcher.known_restaurant_names,
+            active_restaurant_id=self._dispatcher.active_menu_restaurant_id,
+        )
 
     async def llm_node(
         self,
@@ -746,7 +772,7 @@ class Speak2EatAgent(Agent):
             if not saw_content:
                 yield FALLBACK_ERROR_LINE
                 return
-        if get_agent_settings().is_dev:
+        if get_agent_settings().is_dev and self._active_mode != "chat":
             logger.info(
                 "TURN_TOOLS mode=voice tools=%s",
                 list(self._dispatcher.tools_called_this_turn),

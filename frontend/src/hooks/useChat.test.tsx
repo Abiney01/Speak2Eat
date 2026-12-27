@@ -31,16 +31,38 @@ class FakeRoom {
     ],
   ]);
   private listeners = new Set<DataListener>();
+  private participantListeners = new Set<DataListener>();
 
   on(event: RoomEvent, cb: DataListener) {
     if (event === RoomEvent.DataReceived) {
       this.listeners.add(cb);
+    } else if (event === RoomEvent.ParticipantConnected) {
+      this.participantListeners.add(cb);
     }
   }
 
   off(event: RoomEvent, cb: DataListener) {
     if (event === RoomEvent.DataReceived) {
       this.listeners.delete(cb);
+    } else if (event === RoomEvent.ParticipantConnected) {
+      this.participantListeners.delete(cb);
+    }
+  }
+
+  connectAgent(
+    participant: {
+      identity: string;
+      isAgent?: boolean;
+      kind?: ParticipantKind;
+    } = {
+      identity: "speak2eat-agent",
+      isAgent: true,
+      kind: ParticipantKind.AGENT,
+    },
+  ) {
+    this.remoteParticipants.set(participant.identity, participant);
+    for (const cb of this.participantListeners) {
+      cb(participant);
     }
   }
 
@@ -64,7 +86,11 @@ class FakeRoom {
   }
 }
 
-function useChatHarness(room: Room | null, sessionId: string | null) {
+function useChatHarness(
+  room: Room | null,
+  sessionId: string | null,
+  agentReadyTimeoutMs?: number,
+) {
   const store = useConversationStore();
   const chat = useChat({
     room,
@@ -72,6 +98,7 @@ function useChatHarness(room: Room | null, sessionId: string | null) {
     entries: store.entries,
     upsertEntry: store.upsertEntry,
     updateEntryStatus: store.updateEntryStatus,
+    agentReadyTimeoutMs,
   });
   return { ...store, ...chat };
 }
@@ -347,5 +374,76 @@ describe("useChat", () => {
     });
     expect(result.current.entries).toHaveLength(2);
     expect(result.current.entries[1].text).toBe("First reply");
+  });
+
+  it("queues first message before agent joins and sends exactly once when agent joins", async () => {
+    const room = new FakeRoom();
+    room.remoteParticipants.clear();
+
+    const { result } = renderHook(() =>
+      useChatHarness(room as unknown as Room, "sess-1", 5_000),
+    );
+
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.sendMessage("Show menu");
+    });
+
+    expect(ok).toBe(true);
+    expect(result.current.isWaitingForAgent).toBe(true);
+    expect(result.current.error).toBeNull();
+    expect(result.current.entries).toHaveLength(1);
+    expect(result.current.entries[0].status).toBe("sending");
+    expect(room.localParticipant.publishData).toHaveBeenCalledTimes(0);
+
+    // Agent joins; queued message is flushed exactly once (even if event fires twice)
+    await act(async () => {
+      room.connectAgent();
+      room.connectAgent();
+      await Promise.resolve();
+    });
+
+    expect(result.current.isWaitingForAgent).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.entries[0].status).toBe("sent");
+    expect(room.localParticipant.publishData).toHaveBeenCalledTimes(1);
+    const call = room.localParticipant.publishData.mock.calls[0];
+    expect(call?.[1]).toEqual({
+      reliable: true,
+      destinationIdentities: ["speak2eat-agent"],
+      topic: TOPIC_CHAT,
+    });
+  });
+
+  it("fails queued message with error if agent does not join before timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const room = new FakeRoom();
+      room.remoteParticipants.clear();
+
+      const { result } = renderHook(() =>
+        useChatHarness(room as unknown as Room, "sess-1", 1_000),
+      );
+
+      await act(async () => {
+        await result.current.sendMessage("Show menu");
+      });
+
+      expect(result.current.isWaitingForAgent).toBe(true);
+      expect(result.current.error).toBeNull();
+
+      await act(async () => {
+        vi.advanceTimersByTime(1_000);
+      });
+
+      expect(result.current.isWaitingForAgent).toBe(false);
+      expect(result.current.error).toBe(
+        "Could not send message. Check your connection and try again.",
+      );
+      expect(result.current.entries[0].status).toBe("failed");
+      expect(room.localParticipant.publishData).toHaveBeenCalledTimes(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -164,7 +164,7 @@ Defined in `backend/prisma/schema.prisma` (`postgresqlExtensions` with `vector`)
 | `addresses` | `Address` | `id`, `user_id`, `label`, `line1`, `line2`, `city`, `pincode`, `is_default`, `created_at` |
 | `preferences` | `Preference` | `user_id`, `diet`, `allergies`, `spice_level`, `cuisines`, `budget_min_paise`, `budget_max_paise`, `dislikes`, `updated_at` |
 | `favorite_restaurants` | `FavoriteRestaurant` | `id`, `user_id`, `provider`, `restaurant_id`, `name`, `pinned`, `order_count`, `last_ordered_at` |
-| `favorite_dishes` | `FavoriteDish` | `id`, `user_id`, `provider`, `restaurant_id`, `restaurant_name`, `dish_id`, `name`, `price_paise`, `pinned`, `order_count`, `last_ordered_at` |
+| `favorite_dishes` | `FavoriteDish` | `id`, `user_id`, `provider`, `restaurant_id`, `item_id`, `name`, `price_paise`, `order_count`, `last_ordered_at`, `created_at` (no `restaurant_name` column; resolved from `orders` for agent profile responses) |
 | `orders` | `Order` | `id`, `user_id`, `provider`, `provider_order_ref`, `idempotency_key`, `status`, `total_paise`, `restaurant_id`, `restaurant_name`, `mood_tag`, `placed_at` |
 | `order_items` | `OrderItem` | `id`, `order_id`, `item_id`, `name`, `quantity`, `price_paise` |
 | `provider_connections` | `ProviderConnection` | `id`, `user_id`, `provider`, `encrypted_token`, `expires_at`, `status`, `created_at` |

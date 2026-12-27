@@ -189,6 +189,7 @@ class FavoriteDishRef:
     restaurant_id: str
     item_id: str
     name: str
+    restaurant_name: str | None = None
     price_paise: int = 0
     order_count: int = 0
     last_ordered_at: str | None = None
