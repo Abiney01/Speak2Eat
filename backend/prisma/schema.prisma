@@ -38,6 +38,7 @@ enum Allergy {
   EGGS
   GLUTEN
   SOY
+  FISH
   SHELLFISH
   SESAME
   MUSTARD

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { OrderRecord } from "../api";
-import { formatRelativeOrderDate, paiseToRupees } from "../utils/format";
-import { Badge, CartIcon, ChevronDownIcon, Icon, Money, PriceRow } from "./ui";
+import { formatOrderTimeIst, formatRelativeOrderDate } from "../utils/format";
+import { Badge, ChevronDownIcon, Icon, Money } from "./ui";
 
 function formatProvider(provider: string): string {
   const upper = provider.toUpperCase();
@@ -14,7 +14,8 @@ function formatProvider(provider: string): string {
 function formatStatus(status: string): string {
   const upper = status.trim().toUpperCase();
   if (!upper) return "Unknown";
-  if (upper === "SIMULATED" || upper === "PLACED") return "Placed";
+  if (upper === "SIMULATED") return "Practice";
+  if (upper === "PLACED") return "Placed";
   if (upper === "FAILED") return "Failed";
   const cleaned = status.replace(/_/g, " ").trim().toLowerCase();
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
@@ -32,12 +33,11 @@ export function OrderRow({
   onInteract,
 }: OrderRowProps) {
   const [expanded, setExpanded] = useState(false);
-  const itemSummary =
-    order.items.length > 0
-      ? order.items.map((item) => `${item.quantity} × ${item.name}`).join(", ")
-      : "No items recorded";
 
-  const isSimulated = order.status.toUpperCase() === "SIMULATED";
+  const normalizedStatus = order.status.trim().toUpperCase();
+  const isSimulated = normalizedStatus === "SIMULATED";
+  const showCollapsedStatusBadge =
+    normalizedStatus !== "PLACED" && normalizedStatus !== "SIMULATED";
 
   return (
     <li className="py-1.5">
@@ -55,27 +55,19 @@ export function OrderRow({
           .filter(Boolean)
           .join(" ")}
       >
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <Icon size="sm" className="mt-0.5 shrink-0 text-ink-soft">
-            <CartIcon />
-          </Icon>
-
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="truncate text-sm font-semibold text-ink">
-                {order.restaurant_name}
-              </span>
-              {isSimulated && <Badge variant="tint">Practice</Badge>}
-            </div>
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-ink-soft">
-              <span>{formatRelativeOrderDate(order.placed_at)}</span>
-              <span>·</span>
-              <span>{formatProvider(order.provider)}</span>
-              <span>·</span>
-              <span className="truncate">{itemSummary}</span>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate text-sm font-semibold text-ink">
+              {order.restaurant_name}
+            </span>
+            {isSimulated && <Badge variant="neutral">Practice</Badge>}
+            {showCollapsedStatusBadge && (
               <Badge variant="neutral">{formatStatus(order.status)}</Badge>
-            </div>
+            )}
           </div>
+          <p className="text-xs text-ink-soft">
+            {formatRelativeOrderDate(order.placed_at)} · {formatProvider(order.provider)}
+          </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -96,7 +88,7 @@ export function OrderRow({
       </button>
 
       {expanded && (
-        <div className="mt-1 rounded-field bg-tint px-3 py-2.5 text-sm">
+        <div className="mt-1 rounded-field bg-bg px-3 py-2.5 text-sm">
           {order.items.length > 0 ? (
             <ul className="space-y-1.5 text-ink">
               {order.items.map((item) => (
@@ -114,8 +106,9 @@ export function OrderRow({
           ) : (
             <p className="text-ink-soft">No items recorded.</p>
           )}
-          <div className="mt-2 border-t border-tint-strong pt-2">
-            <PriceRow label="Total" amount={paiseToRupees(order.total_paise)} emphasis />
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-xs text-ink-soft">
+            <span>{formatOrderTimeIst(order.placed_at)}</span>
+            <span>{formatStatus(order.status)}</span>
           </div>
         </div>
       )}

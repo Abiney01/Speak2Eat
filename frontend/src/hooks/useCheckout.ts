@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { RoomEvent, type Participant, type Room } from "livekit-client";
 import { decodeJsonPayload, isAgentParticipant } from "./livekitData";
+import { HEADER_INSIGHT_QUERY_KEY } from "./useHeaderInsight";
 import { ORDERS_QUERY_KEY } from "./useOrders";
 import { VoiceSessionContext } from "./useVoiceSession";
 
@@ -9,7 +10,14 @@ export const TOPIC_CHECKOUT = "s2e.checkout";
 export const TOPIC_CONFIRM = "s2e.confirm";
 export const TOPIC_CANCEL = "s2e.cancel";
 export const TOPIC_ORDER_RESULT = "s2e.order_result";
+export const TOPIC_REMOVE_ITEM = "s2e.remove_item";
 const TOPIC_REQUEST_CHECKOUT = "s2e.request_checkout";
+
+export interface CartConflict {
+  item_id: string;
+  name: string;
+  reason: string;
+}
 
 export interface CheckoutPayload {
   confirm_token: string;
@@ -32,6 +40,7 @@ export interface OrderResultPayload {
   message: string;
   order_ref: string | null;
   history_saved?: boolean;
+  conflicts?: CartConflict[];
 }
 
 function isValidCheckoutPayload(value: unknown): value is CheckoutPayload {
@@ -58,11 +67,31 @@ function parseOrderResult(value: unknown): OrderResultPayload | null {
   ) {
     return null;
   }
+  const parsedConflicts: CartConflict[] = [];
+  if (Array.isArray(r.conflicts)) {
+    for (const c of r.conflicts) {
+      if (typeof c === "object" && c !== null) {
+        const cr = c as Record<string, unknown>;
+        if (
+          typeof cr.item_id === "string" &&
+          typeof cr.name === "string" &&
+          typeof cr.reason === "string"
+        ) {
+          parsedConflicts.push({
+            item_id: cr.item_id,
+            name: cr.name,
+            reason: cr.reason,
+          });
+        }
+      }
+    }
+  }
   return {
     status: r.status,
     message: r.message,
     order_ref: r.order_ref,
     ...(typeof r.history_saved === "boolean" ? { history_saved: r.history_saved } : {}),
+    ...(parsedConflicts.length > 0 ? { conflicts: parsedConflicts } : {}),
   };
 }
 
@@ -90,6 +119,7 @@ interface UseCheckoutResult {
   requestCheckout: () => Promise<boolean>;
   sendConfirm: () => Promise<boolean>;
   sendCancel: () => Promise<boolean>;
+  removeItem: (itemId: string) => Promise<boolean>;
   clearCheckout: () => void;
 }
 
@@ -138,6 +168,9 @@ export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
           setCheckout(null);
           if (queryClient) {
             void queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY });
+            void queryClient.invalidateQueries({
+              queryKey: HEADER_INSIGHT_QUERY_KEY,
+            });
           }
         }
       }
@@ -220,6 +253,40 @@ export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
     }
   }, [room, checkout]);
 
+  const removeItem = useCallback(
+    async (itemId: string): Promise<boolean> => {
+      if (!room || !itemId.trim()) return false;
+      const targetIdentity = resolveAgentIdentity(room, agentIdentityRef.current);
+      if (!targetIdentity) return false;
+
+      try {
+        const data = encoder.encode(
+          JSON.stringify({
+            type: "remove_item",
+            item_id: itemId.trim(),
+          }),
+        );
+        await room.localParticipant.publishData(data, {
+          reliable: true,
+          destinationIdentities: [targetIdentity],
+          topic: TOPIC_REMOVE_ITEM,
+        });
+        setOrderResult((prev) => {
+          if (!prev?.conflicts) return prev;
+          const remaining = prev.conflicts.filter((c) => c.item_id !== itemId.trim());
+          return {
+            ...prev,
+            conflicts: remaining.length > 0 ? remaining : undefined,
+          };
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [room],
+  );
+
   const clearCheckout = useCallback(() => {
     setCheckout(null);
     setOrderResult(null);
@@ -233,6 +300,7 @@ export function useCheckout(roomOverride?: Room | null): UseCheckoutResult {
     requestCheckout,
     sendConfirm,
     sendCancel,
+    removeItem,
     clearCheckout,
   };
 }

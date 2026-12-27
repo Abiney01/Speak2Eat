@@ -51,6 +51,7 @@ class FavoriteDishRecord:
     last_ordered_at: datetime | None
     order_count: int
     created_at: datetime
+    restaurant_name: str | None = None
 
 
 @dataclass

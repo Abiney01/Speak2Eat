@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import type { OrderListResponse } from "./api";
 import { AddressChip } from "./components/AddressChip";
 import { AppShell } from "./components/AppShell";
 import { CartPanel } from "./components/CartPanel";
@@ -16,7 +18,9 @@ import {
 } from "./hooks/useAuth";
 import { useCart } from "./hooks/useCart";
 import { useCheckout } from "./hooks/useCheckout";
+import { useHeaderInsight } from "./hooks/useHeaderInsight";
 import { useOperator } from "./hooks/useOperators";
+import { ordersQueryKey } from "./hooks/useOrders";
 import { useProfile } from "./hooks/useProfile";
 import {
   VoiceSessionProvider,
@@ -37,10 +41,25 @@ function HomeSessionView({
   const { selectedOperator } = useOperator();
   const logoutMutation = useLogout();
   const deleteAccountMutation = useDeleteAccount();
+  const queryClient = useQueryClient();
   const { disconnect, cancelOrderRedirect, registerOrderRedirectHandler } =
     useVoiceSession();
   const { showToast } = useToast();
-  const { orderingMode } = useAgentStatus();
+  const { orderingMode, agentState, message: agentMessage } = useAgentStatus();
+  const limitToastShownRef = useRef(false);
+
+  useEffect(() => {
+    if (agentState === "session_limit") {
+      if (!limitToastShownRef.current) {
+        limitToastShownRef.current = true;
+        showToast(
+          agentMessage || "Session limit crossed. Try again with a new session.",
+        );
+      }
+    } else if (agentState !== null) {
+      limitToastShownRef.current = false;
+    }
+  }, [agentState, agentMessage, showToast]);
   const cart = useCart();
   const {
     checkout,
@@ -49,6 +68,7 @@ function HomeSessionView({
     requestCheckout,
     sendConfirm,
     sendCancel,
+    removeItem,
     clearCheckout,
   } = useCheckout();
   const [pathname, setPathname] = useState(() => window.location.pathname);
@@ -59,6 +79,10 @@ function HomeSessionView({
     wasEmptyBefore: boolean;
   }>({ active: false, previousTopOrderId: null, wasEmptyBefore: false });
   const [pendingCheckoutNav, setPendingCheckoutNav] = useState(false);
+  const headerInsightQuery = useHeaderInsight(
+    user?.user_id ?? null,
+    pathname === "/",
+  );
 
   useEffect(() => {
     pathnameRef.current = pathname;
@@ -70,6 +94,13 @@ function HomeSessionView({
       if (pathnameRef.current === "/checkout" && next !== "/checkout") {
         cancelOrderRedirect();
       }
+      if (pathnameRef.current === "/history" && next !== "/history") {
+        setHighlightState({
+          active: false,
+          previousTopOrderId: null,
+          wasEmptyBefore: false,
+        });
+      }
       setPathname(next);
     };
     window.addEventListener("popstate", onPopState);
@@ -80,6 +111,8 @@ function HomeSessionView({
     (to: "/" | "/checkout" | "/history" | "/profile") => {
       if (to !== "/history") {
         cancelOrderRedirect();
+      }
+      if (pathnameRef.current === "/history" && to !== "/history") {
         setHighlightState({
           active: false,
           previousTopOrderId: null,
@@ -94,24 +127,39 @@ function HomeSessionView({
     [cancelOrderRedirect],
   );
 
-  const openHomeFromPlaced = useCallback(() => {
-    clearCheckout();
-    navigate("/");
-  }, [clearCheckout, navigate]);
+  const openHomeFromPlaced = useCallback(
+    (orderRef: string | null) => {
+      const cached = queryClient.getQueryData<InfiniteData<OrderListResponse>>(
+        ordersQueryKey(user?.user_id ?? null),
+      );
+      const firstPageItems = cached?.pages[0]?.items;
+      const topId = firstPageItems?.[0]?.id ?? null;
+      const wasEmptyBefore =
+        cached !== undefined && (firstPageItems?.length ?? 0) === 0;
+      clearCheckout();
+      setHighlightState({
+        active: orderRef !== null,
+        previousTopOrderId: topId,
+        wasEmptyBefore,
+      });
+      navigate("/");
+    },
+    [clearCheckout, navigate, queryClient, user?.user_id],
+  );
 
   useEffect(() => {
-    return registerOrderRedirectHandler(() => {
+    return registerOrderRedirectHandler((orderRef) => {
       if (pathnameRef.current !== "/checkout") return;
-      openHomeFromPlaced();
+      openHomeFromPlaced(orderRef);
     });
   }, [openHomeFromPlaced, registerOrderRedirectHandler]);
 
   useEffect(() => {
-    if (pendingCheckoutNav && checkout) {
+    if (pendingCheckoutNav && (checkout || (orderResult?.conflicts?.length ?? 0) > 0)) {
       setPendingCheckoutNav(false);
       navigate("/checkout");
     }
-  }, [pendingCheckoutNav, checkout, navigate]);
+  }, [pendingCheckoutNav, checkout, orderResult, navigate]);
 
   const handleCheckoutClick = useCallback(() => {
     if (checkout) {
@@ -200,12 +248,14 @@ function HomeSessionView({
         checkout={checkout}
         orderResult={orderResult}
         isSending={isSending}
+        isCheckoutOnly={agentState === "checkout_only"}
         onConfirm={sendConfirm}
         onCancel={async () => {
           const ok = await sendCancel();
           if (ok) showToast("Order cancelled.");
           return ok;
         }}
+        onRemoveItem={removeItem}
         onBackToVoice={() => {
           cancelOrderRedirect();
           clearCheckout();
@@ -213,7 +263,7 @@ function HomeSessionView({
         }}
         onViewOrdersNow={() => {
           cancelOrderRedirect();
-          openHomeFromPlaced();
+          openHomeFromPlaced(orderResult?.order_ref ?? null);
         }}
       />
     );
@@ -221,11 +271,16 @@ function HomeSessionView({
 
   return (
     <AppShell
-      banner={<PracticeBanner />}
+      banner={<PracticeBanner wide />}
       center={user ? <AddressChip /> : undefined}
       right={headerRight}
       userName={profile?.name}
       onLogoClick={() => navigate("/")}
+      wide
+      showInsight={Boolean(user)}
+      insightCards={headerInsightQuery.data?.cards}
+      insightLoading={headerInsightQuery.isLoading}
+      insightError={headerInsightQuery.isError}
       footer={
         <div className="flex justify-center border-t border-line pt-4 pb-20 md:pb-0">
           <div className="flex max-w-2xl items-start gap-2 text-left text-sm text-ink-soft">
@@ -250,8 +305,11 @@ function HomeSessionView({
         </div>
       }
     >
-      <div className="my-6 grid grid-cols-1 gap-8 sm:my-10 md:my-auto md:grid-cols-[55fr_45fr] md:items-center">
-        <VoicePanel onReviewOrder={handleCheckoutClick} />
+      <div className="my-6 grid grid-cols-1 gap-8 sm:my-10 md:my-auto md:grid-cols-[55fr_45fr] lg:grid-cols-[68fr_32fr] md:items-center">
+        <VoicePanel
+          onReviewOrder={handleCheckoutClick}
+          cartItemCount={cart?.items.length ?? 0}
+        />
         <aside className="hidden flex-col gap-6 md:flex">
           <CartPanel cart={cart} onCheckout={handleCheckoutClick} />
           <OrderHistoryList

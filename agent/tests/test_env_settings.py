@@ -52,10 +52,11 @@ def test_agent_embedding_dimensions_matches_schema() -> None:
     assert "vector_cosine_ops" in readme_text
 
 
-def test_shared_defaults_parity_with_backend() -> None:
+def test_shared_defaults_parity_with_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify shared limit defaults in agent/settings.py match backend/app/settings.py."""
     from settings import AgentSettings
 
+    monkeypatch.delenv("MAX_USER_DAILY_TOKENS", raising=False)
     cfg = AgentSettings.from_env()
     backend_settings_text = (REPO_ROOT / "backend" / "app" / "settings.py").read_text(encoding="utf-8")
 

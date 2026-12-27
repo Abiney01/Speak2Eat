@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 
-export type ToastVariant = "info" | "alert";
+export type ToastVariant = "info" | "success" | "alert";
 
 export interface ToastItem {
   id: number;

@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { ToastContext, type ToastItem, type ToastVariant } from "./toastContext";
-import { AlertCircleIcon, CheckIcon, CloseIcon } from "./icons";
+import { AlertCircleIcon, CheckIcon, CloseIcon, InfoCircleIcon } from "./icons";
 
 const AUTO_DISMISS_MS = 3500;
 const EXIT_ANIMATION_MS = 220;
@@ -99,8 +99,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               >
                 {toast.variant === "alert" ? (
                   <AlertCircleIcon />
-                ) : (
+                ) : toast.variant === "success" ? (
                   <CheckIcon />
+                ) : (
+                  <InfoCircleIcon className="h-3.5 w-3.5" />
                 )}
               </span>
               <span className="flex-1">{toast.message}</span>

@@ -5,6 +5,7 @@ from enum import Enum
 
 from app.db.account_repositories import OrderRecord, get_order_repository
 from app.db.repositories.orders import DuplicateIdempotencyKeyError
+from app.services.header_insight import invalidate_header_insight_cache
 
 
 class IdempotencyConflictError(Exception):
@@ -73,6 +74,7 @@ async def create_internal_order(
     restaurant_name: str,
     items: list[tuple[str, str, int, int]],
     placed_at: datetime,
+    mood_tags: list[str] | None = None,
 ) -> tuple[OrderRecord, bool]:
     """Idempotently persist an order and its items for user_id.
 
@@ -94,7 +96,9 @@ async def create_internal_order(
                 restaurant_name=restaurant_name,
                 items=items,
                 placed_at=placed_at,
+                mood_tags=mood_tags,
             )
+            invalidate_header_insight_cache(user_id)
             return created, True
         except DuplicateIdempotencyKeyError as exc:
             existing = await repo.get_by_idempotency_key(user_id, idempotency_key)

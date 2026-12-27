@@ -18,6 +18,7 @@ from app.services.addresses import (
     update_address,
 )
 from app.services.favorites import wipe_user_taste_data
+from app.services.header_insight import get_header_insight
 from app.services.validation import strip_control_chars
 
 router = APIRouter(prefix="/api/me", tags=["me"])
@@ -287,6 +288,48 @@ async def remove_address(
             detail="Address not found",
         )
     return {"status": "deleted"}
+
+
+class HeaderInsightCardResponse(BaseModel):
+    """One rotating card in the header insight response."""
+
+    kind: str
+    badge: str
+    line1: str
+    line2: str
+    highlight: str
+
+
+class HeaderInsightResponse(BaseModel):
+    """Authenticated user's rotating 3-card header insight payload."""
+
+    time_slot: str
+    has_history: bool
+    source: str
+    cards: list[HeaderInsightCardResponse]
+
+
+@router.get("/header-insight", response_model=HeaderInsightResponse)
+async def get_my_header_insight(
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> HeaderInsightResponse:
+    """Return cached or freshly computed rotating header insight cards."""
+    result = await get_header_insight(user.numeric_user_id)
+    return HeaderInsightResponse(
+        time_slot=result.time_slot,
+        has_history=result.has_history,
+        source=result.source,
+        cards=[
+            HeaderInsightCardResponse(
+                kind=c.kind,
+                badge=c.badge,
+                line1=c.line1,
+                line2=c.line2,
+                highlight=c.highlight,
+            )
+            for c in result.cards
+        ],
+    )
 
 
 @router.delete(

@@ -70,6 +70,7 @@ Put this in `frontend/src/index.css`. Semantic variables first, then expose them
   --alert-soft: #FBE6E7;
   --tint: #F9E1D2;      /* Soft orange tint: selected cards, info banners, badges */
   --tint-strong: #F3CBB1;
+  --online: #15803D;    /* Header online status dot & text */
   --mark-bars: #1F2428;
   --mark-u: #FFFFFF;
   --shadow-card: 0 2px 10px -2px rgb(34 31 27 / 0.06), 0 1px 3px 0 rgb(34 31 27 / 0.04);
@@ -77,36 +78,13 @@ Put this in `frontend/src/index.css`. Semantic variables first, then expose them
   --z-bar: 20;
   --z-menu: 30;
   --z-sheet: 40;
+  --z-tab: 10;
   --dur-fast: 150ms;
   --dur-base: 220ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0F1113;
-    --surface: #1A1D20;
-    --ink: #F3F4F5;
-    --ink-soft: #A3ABB2;
-    --line: #2C3136;
-    --line-strong: #6B747C;
-    --live: #F0B429;
-    --live-ink: #0F1113;
-    --accent: #F2793A;
-    --accent-hover: #FF8D52;
-    --accent-ink: #0F1113;
-    --go: #F2793A;
-    --go-ink: #0F1113;
-    --alert: #FF7B7F;
-    --alert-soft: #2E1618;
-    --tint: #2A1A12;
-    --tint-strong: #3A2417;
-    --mark-bars: #1F2428;
-    --mark-u: #FFFFFF;
-    --shadow-card: 0 4px 14px -2px rgb(0 0 0 / 0.35), 0 1px 3px 0 rgb(0 0 0 / 0.25);
-    --shadow-glow: 0 0 0 8px rgb(240 180 41 / 0.18), 0 10px 28px -4px rgb(240 180 41 / 0.32);
-  }
-}
+/* Dark mode tokens are not yet implemented in frontend/src/index.css (light tokens only). */
 
 @theme inline {
   --color-bg: var(--bg);
@@ -126,6 +104,7 @@ Put this in `frontend/src/index.css`. Semantic variables first, then expose them
   --color-alert-soft: var(--alert-soft);
   --color-tint: var(--tint);
   --color-tint-strong: var(--tint-strong);
+  --color-online: var(--online);
   --color-mark-bars: var(--mark-bars);
   --color-mark-u: var(--mark-u);
   --shadow-card: var(--shadow-card);
@@ -177,7 +156,7 @@ Rules:
 ## 5. Layout and spacing
 
 - Base unit 4px. Common steps: 8, 12, 16, 24, 32, 48, 64.
-- Mobile first (360px wide minimum), then expand. Content max-width 1120px, centred, generous side padding (16 on mobile, 32 on desktop).
+- Mobile first (360px wide minimum), then expand. Default pages use max-width 1120px centred with 16px mobile / 32px desktop side padding. **Home (`/`) exception:** at `>= 1024px`, the header, practice banner, and main content span `85%` of the viewport width (`7.5%` each side, no `1120px` cap) so their edges align; below `1024px`, Home keeps the standard side padding.
 - Left-aligned text everywhere except the Plate and its state label, which are centred.
 - Use whitespace instead of borders to group. Use a hairline (`border-line`) only where it carries meaning, for example separating line items from the total.
 - Not everything is a card. Panels (cart, gate sheet) are surfaces; lists and transcript are plain text on the page background.
@@ -238,6 +217,7 @@ Turn signalling must combine **colour, copy and motion** so the user never wonde
 | `thinking` | partial arc | empty | arc rotates | Thinking |
 | `speaking` | solid ink | `--go` fill, softly | rim ripples with agent audio level | Speaking |
 | awaiting confirm | solid ink | check mark | none | Waiting for your tap |
+| `checkout_only` | — (voice/chat ended) | — | countdown timer | 5 minutes to confirm or cancel the existing cart after hitting a session limit |
 | error / expired login | `--alert` | empty | none | Needs attention |
 
 Details:
@@ -278,10 +258,13 @@ Move keyboard focus into the sheet/heading when it opens and return it to the mi
 
 **TopBar (header)**
 - Floating bar (`bg-surface rounded-panel border border-line shadow-card`, `px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:px-8` inside `max-w-page`), light theme only.
-- `>= 1024px`: single row (~80px, `lg:min-h-20`): `BrandMark` (`Speak2` in `text-ink`, `Eat` in `text-accent`) + `onLogoClick`, divider, inline SVG sun + time-based greeting (`Good morning/afternoon/evening[, FirstName]!` + `Craving something delicious today?`), divider, `AddressChip` (`bg-tint border-tint-strong rounded-pill`, `text-accent` filled map-pin, `"Delivering to"` + truncated `"<Label> · <Line1>, <City>"`, round `bg-surface` chevron), live connection status (`useOnlineStatus`: `Online` in `--online`, `Reconnecting`, `Offline`, `aria-live="polite"`), divider, and 48px `bg-tint` `Avatar` button (`aria-haspopup="menu"`, `aria-label="Account menu for <displayName>"`).
-- `640–1023px`: single row hiding the first divider and greeting subtitle.
-- `< 640px`: Row 1 has `BrandMark` left and status dot (no text) + `Avatar` right; Row 2 has full-width `AddressChip`; greeting hidden.
-- `UserMenu` menu header shows `displayName` + `email`, then `"Food app: <Operator> (practice)"` above `"Switch operator"`, `"Sign out"`, and `"Delete my data"`. Approved header-only overrides: `shadow-card` on the floating bar, `bg-tint` on `AddressChip`/`Avatar`, `text-accent` on `"Eat"`, and `--online` green status dot/text. No `--live` or `--alert` in the header.
+- `>= 1280px`: single row (`min-h-24`), `BrandMark`, divider, IST icon + greeting (subtitle wraps cleanly, never truncates), fixed-width insight card (`340px` from `1280–1535px`, `420px` at `>= 1536px`), divider, compact `AddressChip` (`"Delivering to"` + label only), divider, and `Avatar` with status dot.
+- `640–1279px`: two-row layout — Row 1 holds `BrandMark`, greeting, `AddressChip`, and `Avatar` with status dot (brand, greeting, address, and avatar stay on Row 1 at `1024px`); Row 2 shows the insight card fixed at `340px` and centred below (never stretched).
+- `< 640px`: Row 1 has `BrandMark` left and `Avatar` (with bottom-right status dot) right; Row 2 has full-width `AddressChip`; Row 3 shows the insight card full width (no horizontal scroll at 360px); greeting text is hidden.
+- Insight card sizing: fixed width (`420px` at `>= 1536px`, `340px` from `640–1535px`, full width below `640px`), fixed height accommodating up to 3 lines of wrapped text, full-aspect `food-bowl.svg` (`780:632`) with no cropping.
+- `UserMenu` menu header shows `displayName` + `email`, then `"Food app: <Operator> (practice)"` above `"Switch operator"`, `"Sign out"`, and `"Delete my data"`. Approved header-only overrides: `shadow-card` on the floating bar, `bg-tint` on `AddressChip`/`Avatar`, `text-accent` on `"Eat"`, and `--online` green status dot on the bottom-right of the avatar with a screen-reader label (no `"Online"` text). No `--live` or `--alert` in the header.
+- **Approved Home header exceptions**: waving hand emoji after the greeting name, curved accent stroke (`--warm-stroke`) under the greeting subtitle, local food bowl image (`frontend/src/assets/food-bowl.svg`) with small accent strokes, sparkle icon inside the overlapping `"Fun Fact"` / `"Craving now"` badge (`--warm` / `--warm-ink` — never `--live`).
+- **Approved animation exception (header insight card)**: auto-rotates through up to 3 cards every 5 seconds with a short fade (fixed height so the header never jumps; no rotation with 1 card). Pauses on hover, keyboard focus, hidden tab, or via the 44px pause/play control. Under `prefers-reduced-motion`, auto-rotation is disabled and previous/next controls are shown. Rotations are not announced via `aria-live`.
 
 **Transcript**
 - Plain text on the page background. User lines right-aligned or marked "You", agent lines left-aligned or marked "Speak2Eat". Pick one convention and keep it.
@@ -359,7 +342,7 @@ Voice of the product: plain, warm, short. Sentence case. Active verbs. Name thin
 - Server data (preferences, history, practice-mode flag) goes through react-query hooks in `src/api.ts`. The cart and gate state come from the agent via LiveKit data messages, not from react-query polling.
 - The Confirm tap sends a data message to the agent or backend. Never put any "place order" call directly behind a button that skips the gate.
 - Keep components small and in `src/components/`; one file per component; props typed; no default prop values that hide missing data.
-- Run `npm run build && npm run lint` before reporting done.
+- Run `npm run build && npm run lint && npm test` (use `npm.cmd` on Windows) before reporting done.
 
 ---
 

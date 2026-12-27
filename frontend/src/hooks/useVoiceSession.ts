@@ -17,6 +17,7 @@ export interface VoiceSessionContextValue {
   room: Room | null;
   isSending: boolean;
   isThinking: boolean;
+  isWaitingForAgent?: boolean;
   failedMessageId: string | null;
   chatError: string | null;
   sendMessage: (rawText: string) => Promise<boolean>;

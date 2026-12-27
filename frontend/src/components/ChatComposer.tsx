@@ -43,7 +43,9 @@ export function ChatComposer({
     el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
   }, [text]);
 
-  const isDisabled = !isConnected || isConnecting || isSending || isThinking;
+  const isInputDisabled = !isConnected;
+  const isBusy = isConnecting || isSending || isThinking;
+  const isDisabled = isInputDisabled || isBusy;
   const disabledReason = isConnecting
     ? "Connecting to Speak2Eat..."
     : !isConnected
@@ -114,7 +116,8 @@ export function ChatComposer({
             rows={1}
             maxLength={MAX_CHAT_TEXT_LENGTH}
             value={text}
-            disabled={isDisabled}
+            disabled={isInputDisabled}
+            aria-busy={isBusy || undefined}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Type what you'd like to order"

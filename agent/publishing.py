@@ -30,6 +30,7 @@ TOPIC_CANCEL = "s2e.cancel"
 TOPIC_ORDER_RESULT = "s2e.order_result"
 TOPIC_SCENARIO = "s2e.scenario"
 TOPIC_REQUEST_CHECKOUT = "s2e.request_checkout"
+TOPIC_REMOVE_ITEM = "s2e.remove_item"
 TOPIC_CHAT = "s2e.chat"
 TOPIC_CHAT_REPLY = "s2e.chat_reply"
 TOPIC_MODE = "s2e.mode"
@@ -104,6 +105,8 @@ def build_status_payload(
     ordering_mode: str,
     agent_state: str,
     scenario: str | None = None,
+    message: str | None = None,
+    checkout_only_expires_at: int | None = None,
 ) -> dict[str, Any]:
     """Build an s2e.status payload (includes scenario in dev builds only)."""
     payload: dict[str, Any] = {
@@ -112,6 +115,10 @@ def build_status_payload(
     }
     if scenario is not None and is_dev_build():
         payload["scenario"] = str(scenario)
+    if message is not None and message.strip():
+        payload["message"] = message.strip()
+    if checkout_only_expires_at is not None:
+        payload["checkout_only_expires_at"] = int(checkout_only_expires_at)
     return payload
 
 
@@ -142,6 +149,7 @@ def build_order_result_payload(
     message: str,
     order_ref: str | None = None,
     history_saved: bool | None = None,
+    conflicts: list[dict[str, str]] | tuple[dict[str, str], ...] | None = None,
 ) -> dict[str, Any]:
     """Build an s2e.order_result payload."""
     payload: dict[str, Any] = {
@@ -151,6 +159,15 @@ def build_order_result_payload(
     }
     if history_saved is not None:
         payload["history_saved"] = history_saved
+    if conflicts:
+        payload["conflicts"] = [
+            {
+                "item_id": str(c.get("item_id", "")),
+                "name": str(c.get("name", "")),
+                "reason": str(c.get("reason", "")),
+            }
+            for c in conflicts
+        ]
     return payload
 
 
@@ -203,6 +220,8 @@ class RoomDataPublisher:
         ordering_mode: str,
         agent_state: str,
         scenario: str | None = None,
+        message: str | None = None,
+        checkout_only_expires_at: int | None = None,
         force: bool = False,
     ) -> dict[str, Any] | None:
         """Publish s2e.status on join or when (ordering_mode, agent_state, scenario) changes."""
@@ -215,6 +234,8 @@ class RoomDataPublisher:
             ordering_mode=key[0],
             agent_state=key[1],
             scenario=key[2],
+            message=message,
+            checkout_only_expires_at=checkout_only_expires_at,
         )
         sent = await self._publish(TOPIC_STATUS, payload)
         return payload if sent else None
@@ -237,6 +258,7 @@ class RoomDataPublisher:
         message: str,
         order_ref: str | None = None,
         history_saved: bool | None = None,
+        conflicts: list[dict[str, str]] | tuple[dict[str, str], ...] | None = None,
     ) -> dict[str, Any] | None:
         """Publish s2e.order_result reliably to the authenticated user participant only."""
         payload = build_order_result_payload(
@@ -244,6 +266,7 @@ class RoomDataPublisher:
             message=message,
             order_ref=order_ref,
             history_saved=history_saved,
+            conflicts=conflicts,
         )
         sent = await self._publish(TOPIC_ORDER_RESULT, payload)
         return payload if sent else None

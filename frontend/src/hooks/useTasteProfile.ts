@@ -9,6 +9,7 @@ import {
   updatePreferences,
   type PreferenceUpdatePayload,
 } from "../api";
+import { HEADER_INSIGHT_QUERY_KEY } from "./useHeaderInsight";
 
 export const PREFERENCES_QUERY_KEY = ["taste", "preferences"] as const;
 export const FAVORITE_RESTAURANTS_QUERY_KEY = ["taste", "restaurants"] as const;
@@ -27,6 +28,9 @@ export function useUpdatePreferences() {
     mutationFn: (payload: PreferenceUpdatePayload) => updatePreferences(payload),
     onSuccess: (updated) => {
       queryClient.setQueryData(PREFERENCES_QUERY_KEY, updated);
+      void queryClient.invalidateQueries({
+        queryKey: HEADER_INSIGHT_QUERY_KEY,
+      });
     },
   });
 }
@@ -43,9 +47,14 @@ export function useRemoveFavoriteRestaurant() {
   return useMutation({
     mutationFn: (favoriteId: number) => deleteFavoriteRestaurant(favoriteId),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: FAVORITE_RESTAURANTS_QUERY_KEY,
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: FAVORITE_RESTAURANTS_QUERY_KEY,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: HEADER_INSIGHT_QUERY_KEY,
+        }),
+      ]);
     },
   });
 }
@@ -62,9 +71,14 @@ export function useRemoveFavoriteDish() {
   return useMutation({
     mutationFn: (favoriteId: number) => deleteFavoriteDish(favoriteId),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: FAVORITE_DISHES_QUERY_KEY,
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: FAVORITE_DISHES_QUERY_KEY,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: HEADER_INSIGHT_QUERY_KEY,
+        }),
+      ]);
     },
   });
 }
@@ -80,6 +94,7 @@ export function useDeleteTasteData() {
           queryKey: FAVORITE_RESTAURANTS_QUERY_KEY,
         }),
         queryClient.invalidateQueries({ queryKey: FAVORITE_DISHES_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: HEADER_INSIGHT_QUERY_KEY }),
       ]);
     },
   });

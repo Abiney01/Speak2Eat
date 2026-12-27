@@ -24,6 +24,7 @@ ALLOWED_ALLERGY_VALUES = frozenset(
         "eggs",
         "gluten",
         "soy",
+        "fish",
         "shellfish",
         "sesame",
         "mustard",
@@ -45,8 +46,13 @@ ALLOWED_MODEL_TOOLS = frozenset(
         "get_cart",
         "request_checkout",
         "get_recommendations",
+        "get_last_order",
+        "get_usual_order",
+        "get_past_orders",
+        "get_pairings",
         "save_favorite",
         "set_preference",
+        "get_preferences",
     }
 )
 
@@ -68,12 +74,20 @@ class _StrictArgs(BaseModel):
 
 
 class SearchRestaurantsArgs(_StrictArgs):
-    query: str = Field(min_length=1, max_length=60)
+    query: str = Field(default="", max_length=60)
     cuisine: str | None = Field(default=None, min_length=1, max_length=24)
+    list_all: bool = False
+
+    @model_validator(mode="after")
+    def _check_query_or_list_all(self) -> SearchRestaurantsArgs:
+        if not self.list_all and not self.cuisine and not self.query.strip():
+            raise ValueError("query must be non-empty unless list_all=True or cuisine is set")
+        return self
 
 
 class GetMenuArgs(_StrictArgs):
-    restaurant_id: str = Field(min_length=1, max_length=120)
+    restaurant_id: str | None = Field(default=None, min_length=1, max_length=120)
+    query: str | None = Field(default=None, min_length=1, max_length=60)
 
 
 class CartItemAddArgs(_StrictArgs):
@@ -106,6 +120,17 @@ class EmptyArgs(_StrictArgs):
 
 class GetRecommendationsArgs(_StrictArgs):
     mood: Literal["comfort", "light", "spicy_craving", "celebrate", "quick", "healthy"] | None = None
+    restaurant_id: str | None = Field(default=None, min_length=1, max_length=120)
+    new_only: Literal["restaurants", "dishes"] | None = None
+    restaurant_count: int | None = Field(default=None, ge=1, le=10)
+    dishes_per_restaurant: int | None = Field(default=None, ge=1, le=5)
+    cuisine: str | None = Field(default=None, min_length=1, max_length=40)
+    distinct_cuisines: bool | None = None
+    spice: Literal["mild", "medium", "hot", "extra_hot", "high"] | None = None
+    diet: Literal["veg", "non_veg", "eggetarian", "vegan", "jain"] | None = None
+    max_price_rupees: int | None = Field(default=None, ge=1, le=50_000)
+    exclude_already_offered: bool = False
+    reset_filters: bool = False
 
     @field_validator("mood", mode="before")
     @classmethod
@@ -121,6 +146,85 @@ class GetRecommendationsArgs(_StrictArgs):
             raise ValueError(f"mood must be one of {sorted(ALLOWED_MOOD_VALUES)}")
         return cleaned
 
+    @field_validator("new_only", mode="before")
+    @classmethod
+    def _clean_new_only(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise TypeError("new_only must be a string")
+        cleaned = value.strip().lower().replace("-", "_").replace(" ", "_")
+        if not cleaned or cleaned == "none":
+            return None
+        if cleaned in {"restaurant", "restaurants"}:
+            return "restaurants"
+        if cleaned in {"dish", "dishes", "item", "items"}:
+            return "dishes"
+        raise ValueError("new_only must be 'restaurants' or 'dishes'")
+
+    @field_validator("cuisine", mode="before")
+    @classmethod
+    def _clean_cuisine(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise TypeError("cuisine must be a string")
+        cleaned = value.strip().lower()
+        return cleaned or None
+
+    @field_validator("spice", mode="before")
+    @classmethod
+    def _clean_spice(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise TypeError("spice must be a string")
+        cleaned = value.strip().lower().replace("-", "_").replace(" ", "_")
+        if not cleaned:
+            return None
+        aliases = {
+            "spicy": "hot",
+            "extra_spicy": "extra_hot",
+            "very_spicy": "extra_hot",
+            "high_spice": "high",
+            "very_hot": "extra_hot",
+        }
+        return aliases.get(cleaned, cleaned)
+
+    @field_validator("diet", mode="before")
+    @classmethod
+    def _clean_diet(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise TypeError("diet must be a string")
+        cleaned = value.strip().lower().replace("-", "_").replace(" ", "_")
+        if not cleaned:
+            return None
+        aliases = {
+            "vegetarian": "veg",
+            "nonveg": "non_veg",
+            "non_vegetarian": "non_veg",
+            "egg": "eggetarian",
+        }
+        return aliases.get(cleaned, cleaned)
+
+
+class GetLastOrderArgs(_StrictArgs):
+    repeat: bool = False
+
+
+class GetUsualOrderArgs(_StrictArgs):
+    restaurant_name: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+class GetPastOrdersArgs(_StrictArgs):
+    restaurant_name: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+class GetPairingsArgs(_StrictArgs):
+    item_id: str = Field(min_length=1, max_length=120)
+
 
 class SaveFavoriteArgs(_StrictArgs):
     kind: Literal["dish", "restaurant"]
@@ -135,8 +239,18 @@ class SaveFavoriteArgs(_StrictArgs):
 
 
 class SetPreferenceArgs(_StrictArgs):
-    field: Literal["diet", "spice_level", "allergies", "cuisines", "budget_max_inr", "dislikes"]
+    field: Literal[
+        "diet",
+        "spice_level",
+        "allergies",
+        "cuisines",
+        "budget_min_paise",
+        "budget_max_paise",
+        "budget_max_inr",
+        "dislikes",
+    ]
     value: str = Field(min_length=1, max_length=120)
+    action: Literal["add", "remove"] = "add"
     confirmed: bool = False
 
     @field_validator("field", mode="before")
@@ -145,6 +259,15 @@ class SetPreferenceArgs(_StrictArgs):
         if not isinstance(value, str):
             raise TypeError("field must be a string")
         return value.strip().lower().replace("-", "_").replace(" ", "_")
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def _clean_action(cls, value: Any) -> Any:
+        if value is None:
+            return "add"
+        if not isinstance(value, str):
+            raise TypeError("action must be a string")
+        return value.strip().lower()
 
     @model_validator(mode="after")
     def _validate_field_value(self) -> SetPreferenceArgs:
@@ -169,6 +292,13 @@ class SetPreferenceArgs(_StrictArgs):
             if not parts or any(p not in ALLOWED_CUISINES for p in parts):
                 raise ValueError(f"cuisines must be from {sorted(ALLOWED_CUISINES)}")
             self.value = ",".join(dict.fromkeys(parts))
+        elif self.field in {"budget_min_paise", "budget_max_paise"}:
+            if not raw.isdigit():
+                raise ValueError(f"{self.field} must be a non-negative integer")
+            amount = int(raw)
+            if amount < 0 or amount > 5_000_000:
+                raise ValueError(f"{self.field} must be between 0 and 5000000")
+            self.value = str(amount)
         elif self.field == "budget_max_inr":
             if not raw.isdigit():
                 raise ValueError("budget_max_inr must be a positive integer")
@@ -201,6 +331,11 @@ _TOOL_SCHEMAS: dict[str, type[_StrictArgs]] = {
     "get_cart": EmptyArgs,
     "request_checkout": EmptyArgs,
     "get_recommendations": GetRecommendationsArgs,
+    "get_last_order": GetLastOrderArgs,
+    "get_usual_order": GetUsualOrderArgs,
+    "get_past_orders": GetPastOrdersArgs,
+    "get_pairings": GetPairingsArgs,
     "save_favorite": SaveFavoriteArgs,
     "set_preference": SetPreferenceArgs,
+    "get_preferences": EmptyArgs,
 }

@@ -408,6 +408,9 @@ async def delete_my_data(
     await get_favorite_repository().delete_all_by_user(user.id)
     await repo.delete_user_data(user.id)
     clear_user_redis_keys(current.user_id, user.email)
+    from app.services.header_insight import invalidate_header_insight_cache
+
+    invalidate_header_insight_cache(user.id)
 
     secure_cookie = request.url.scheme == "https" or not _is_localhost_request(request)
     response.delete_cookie(

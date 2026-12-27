@@ -77,6 +77,14 @@ class Settings(BaseSettings):
     # Startup validation only — backend behavior must never read these flags.
     mock_scenario: str = ""
 
+    # Header insight LLM wording (optional; falls back to templates when unset)
+    openai_api_key: SecretStr = SecretStr("")
+    header_insight_model: str = "gpt-4o-mini"
+    header_insight_timeout_seconds: float = 3.0
+    header_insight_max_tokens: int = 80
+    header_insight_cache_ttl_seconds: int = 3600
+    header_insight_fallback_ttl_seconds: int = 300
+
     token_encryption_key: str = ""
     token_encryption_keys: list[str] = []
     session_secret: str = ""

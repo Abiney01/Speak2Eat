@@ -106,6 +106,20 @@ async def test_contract_rejects_non_positive_quantities(provider: FoodProvider, 
 
 
 @pytest.mark.asyncio
+async def test_contract_set_quantity_never_adds_new_item(provider: FoodProvider) -> None:
+    """Setting quantity for an item not already in the cart raises ValueError and leaves cart empty."""
+    restaurants = await provider.search_restaurants("", None)
+    menu = await provider.get_menu(restaurants[0]["id"])
+    item_id = menu[0]["id"]
+
+    with pytest.raises(ValueError):
+        await provider.set_cart_item_quantity(item_id, 2)
+
+    cart = await provider.get_cart()
+    assert cart["items"] == []
+
+
+@pytest.mark.asyncio
 async def test_contract_unknown_item_id_returns_clean_error(provider: FoodProvider) -> None:
     """Unknown item_id raises ValueError cleanly."""
     with pytest.raises(ValueError):

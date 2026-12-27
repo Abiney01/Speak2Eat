@@ -22,7 +22,7 @@ from tools import (
 
 @pytest.mark.asyncio
 async def test_mock_provider_has_three_restaurants_and_sixteen_dishes() -> None:
-    provider = MockFoodProvider()
+    provider = MockFoodProvider(include_fixtures=False)
     restaurants = await provider.search_restaurants("", None)
     assert len(restaurants) == 3
 
@@ -35,7 +35,7 @@ async def test_mock_provider_has_three_restaurants_and_sixteen_dishes() -> None:
 
 @pytest.mark.asyncio
 async def test_search_restaurants_filters_by_query_and_cuisine() -> None:
-    provider = MockFoodProvider()
+    provider = MockFoodProvider(include_fixtures=False)
 
     south = await provider.search_restaurants("dosa", None)
     assert {r["id"] for r in south} == {"rest-sagar", "rest-darshini"}
@@ -86,11 +86,12 @@ async def test_add_remove_set_cart_semantics() -> None:
     assert cart["subtotal_paise"] == 42000
     assert cart["total_paise"] == 45000
 
-    # set replaces quantity explicitly (and null becomes 1)
+    # set replaces quantity explicitly (and null becomes 1) only for items already in cart
     cart = await provider.set_cart_item_quantity("dosa-masala", 2)
     assert cart["items"][0]["quantity"] == 2
     assert cart["subtotal_paise"] == 28000
 
+    await provider.add_to_cart("coffee-filter", 2)
     cart = await provider.set_cart_item_quantity("coffee-filter", None)
     assert {i["id"]: i["quantity"] for i in cart["items"]} == {
         "dosa-masala": 2,
@@ -218,7 +219,7 @@ async def test_mock_place_order_scenarios() -> None:
 async def test_search_restaurants_output_format_and_short_tool_errors() -> None:
     from agent import Speak2EatAgent
 
-    provider = MockFoodProvider()
+    provider = MockFoodProvider(include_fixtures=False)
     state = CheckoutState(user_id="user-1", session_id="sess-1")
     dispatcher = ToolDispatcher(provider, state)
 
@@ -317,7 +318,7 @@ async def test_log_tool_results_gated_by_app_env(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.asyncio
 async def test_regression_search_and_empty_message() -> None:
-    provider = MockFoodProvider()
+    provider = MockFoodProvider(include_fixtures=False)
     state = CheckoutState(user_id="42", session_id="sess-reg")
     dispatcher = ToolDispatcher(provider, state)
 

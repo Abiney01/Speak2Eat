@@ -23,17 +23,21 @@ function createMessageId(): string {
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const DEFAULT_AGENT_READY_TIMEOUT_MS = 10_000;
+
 interface UseChatOptions {
   room: Room | null;
   sessionId: string | null;
   entries: ConversationEntry[];
   upsertEntry: (entry: ConversationEntry) => void;
   updateEntryStatus: (id: string, status: MessageDeliveryStatus) => void;
+  agentReadyTimeoutMs?: number;
 }
 
 interface UseChatResult {
   isSending: boolean;
   isThinking: boolean;
+  isWaitingForAgent: boolean;
   failedMessageId: string | null;
   error: string | null;
   sendMessage: (rawText: string) => Promise<boolean>;
@@ -48,9 +52,11 @@ export function useChat({
   entries,
   upsertEntry,
   updateEntryStatus,
+  agentReadyTimeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS,
 }: UseChatOptions): UseChatResult {
   const [isSending, setIsSending] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
+  const [isWaitingForAgent, setIsWaitingForAgent] = useState(false);
   const [failedMessageId, setFailedMessageId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,17 +64,83 @@ export function useChat({
   const inFlightMessageIdRef = useRef<string | null>(null);
   const agentIdentityRef = useRef<string | null>(null);
   const currentEpochMessageIdsRef = useRef<Set<string>>(new Set());
+  const sentMessageIdsRef = useRef<Set<string>>(new Set());
   const finalizedReplyIdsRef = useRef<Set<string>>(new Set());
+  const pendingMessageRef = useRef<{ messageId: string; text: string } | null>(null);
+  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const entriesRef = useRef<ConversationEntry[]>(entries);
+
+  const clearPending = useCallback(() => {
+    if (pendingTimerRef.current !== null) {
+      clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+    pendingMessageRef.current = null;
+    setIsWaitingForAgent(false);
+  }, []);
+
+  const sendPayloadToAgent = useCallback(
+    async (
+      targetRoom: Room,
+      targetSessionId: string,
+      agentIdentity: string,
+      messageId: string,
+      text: string,
+    ): Promise<boolean> => {
+      if (sentMessageIdsRef.current.has(messageId)) {
+        return false;
+      }
+      sentMessageIdsRef.current.add(messageId);
+      currentEpochMessageIdsRef.current.add(messageId);
+
+      const payload: ChatOutgoingPayload = {
+        type: "chat",
+        session_id: targetSessionId,
+        message_id: messageId,
+        text,
+      };
+
+      isSendingRef.current = true;
+      setIsSending(true);
+      setIsWaitingForAgent(false);
+      setError(null);
+
+      try {
+        await targetRoom.localParticipant.publishData(encodeJsonPayload(payload), {
+          reliable: true,
+          destinationIdentities: [agentIdentity],
+          topic: TOPIC_CHAT,
+        });
+        updateEntryStatus(messageId, "sent");
+        setFailedMessageId((prev) => (prev === messageId ? null : prev));
+        inFlightMessageIdRef.current = messageId;
+        setIsThinking(true);
+        return true;
+      } catch {
+        sentMessageIdsRef.current.delete(messageId);
+        updateEntryStatus(messageId, "failed");
+        setFailedMessageId(messageId);
+        setError("Message could not be sent. Try again.");
+        return false;
+      } finally {
+        isSendingRef.current = false;
+        setIsSending(false);
+      }
+    },
+    [updateEntryStatus],
+  );
 
   useEffect(() => {
     entriesRef.current = entries;
   }, [entries]);
 
   useEffect(() => {
+    clearPending();
     agentIdentityRef.current = null;
     inFlightMessageIdRef.current = null;
+    isSendingRef.current = false;
     currentEpochMessageIdsRef.current.clear();
+    sentMessageIdsRef.current.clear();
     finalizedReplyIdsRef.current.clear();
     setIsSending(false);
     setIsThinking(false);
@@ -76,6 +148,22 @@ export function useChat({
     setError(null);
 
     if (!room) return;
+
+    const flushPendingIfAgentReady = (identity: string) => {
+      const pending = pendingMessageRef.current;
+      if (!pending || !sessionId) return;
+      clearPending();
+      void sendPayloadToAgent(room, sessionId, identity, pending.messageId, pending.text);
+    };
+
+    const handleParticipantConnected = (participant: Participant) => {
+      if (!isAgentParticipant(participant, room.localParticipant?.identity)) {
+        return;
+      }
+      if (!participant.identity) return;
+      agentIdentityRef.current = participant.identity;
+      flushPendingIfAgentReady(participant.identity);
+    };
 
     const handleData = (
       payload: Uint8Array,
@@ -89,6 +177,7 @@ export function useChat({
       }
       if (participant?.identity) {
         agentIdentityRef.current = participant.identity;
+        flushPendingIfAgentReady(participant.identity);
       }
 
       const parsed = decodeJsonPayload(payload);
@@ -123,56 +212,50 @@ export function useChat({
       }
     };
 
+    room.on(RoomEvent.ParticipantConnected, handleParticipantConnected);
     room.on(RoomEvent.DataReceived, handleData);
     return () => {
+      clearPending();
+      room.off(RoomEvent.ParticipantConnected, handleParticipantConnected);
       room.off(RoomEvent.DataReceived, handleData);
     };
-  }, [room, sessionId, upsertEntry]);
+  }, [room, sessionId, upsertEntry, clearPending, sendPayloadToAgent]);
 
   const publishChatPayload = useCallback(
     async (messageId: string, text: string): Promise<boolean> => {
-      const agentIdentity = resolveAgentIdentity(room, agentIdentityRef.current);
-      if (!room || !sessionId || !agentIdentity) {
+      if (!room || !sessionId) {
         updateEntryStatus(messageId, "failed");
         setFailedMessageId(messageId);
         setError("Could not send message. Check your connection and try again.");
         return false;
       }
-
-      const payload: ChatOutgoingPayload = {
-        type: "chat",
-        session_id: sessionId,
-        message_id: messageId,
-        text,
-      };
-      currentEpochMessageIdsRef.current.add(messageId);
-
-      isSendingRef.current = true;
-      setIsSending(true);
-      setError(null);
-
-      try {
-        await room.localParticipant.publishData(encodeJsonPayload(payload), {
-          reliable: true,
-          destinationIdentities: [agentIdentity],
-          topic: TOPIC_CHAT,
-        });
-        updateEntryStatus(messageId, "sent");
-        setFailedMessageId((prev) => (prev === messageId ? null : prev));
-        inFlightMessageIdRef.current = messageId;
-        setIsThinking(true);
-        return true;
-      } catch {
-        updateEntryStatus(messageId, "failed");
-        setFailedMessageId(messageId);
-        setError("Message could not be sent. Try again.");
+      if (sentMessageIdsRef.current.has(messageId)) {
         return false;
-      } finally {
-        isSendingRef.current = false;
-        setIsSending(false);
       }
+
+      const agentIdentity = resolveAgentIdentity(room, agentIdentityRef.current);
+      if (!agentIdentity) {
+        pendingMessageRef.current = { messageId, text };
+        isSendingRef.current = true;
+        setIsSending(true);
+        setIsWaitingForAgent(true);
+        setError(null);
+        pendingTimerRef.current = setTimeout(() => {
+          const stillPending = pendingMessageRef.current;
+          if (!stillPending || stillPending.messageId !== messageId) return;
+          clearPending();
+          isSendingRef.current = false;
+          setIsSending(false);
+          updateEntryStatus(messageId, "failed");
+          setFailedMessageId(messageId);
+          setError("Could not send message. Check your connection and try again.");
+        }, agentReadyTimeoutMs);
+        return true;
+      }
+
+      return sendPayloadToAgent(room, sessionId, agentIdentity, messageId, text);
     },
-    [room, sessionId, updateEntryStatus],
+    [room, sessionId, updateEntryStatus, clearPending, sendPayloadToAgent, agentReadyTimeoutMs],
   );
 
   const sendMessage = useCallback(
@@ -227,7 +310,9 @@ export function useChat({
   }, []);
 
   const resetChat = useCallback(() => {
+    clearPending();
     currentEpochMessageIdsRef.current.clear();
+    sentMessageIdsRef.current.clear();
     inFlightMessageIdRef.current = null;
     isSendingRef.current = false;
     finalizedReplyIdsRef.current.clear();
@@ -235,11 +320,12 @@ export function useChat({
     setIsThinking(false);
     setFailedMessageId(null);
     setError(null);
-  }, []);
+  }, [clearPending]);
 
   return {
     isSending,
     isThinking,
+    isWaitingForAgent,
     failedMessageId,
     error,
     sendMessage,

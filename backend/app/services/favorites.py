@@ -10,6 +10,7 @@ from app.db.repositories.favorites import (
 )
 from app.db.repositories.orders import get_order_repository
 from app.db.repositories.preferences import PreferenceRecord, get_preference_repository
+from app.services.header_insight import invalidate_header_insight_cache
 
 
 class VerifiedOrderNotFoundError(Exception):
@@ -123,13 +124,16 @@ async def derive_favorites_from_verified_order(
         )
     if not order.items:
         return []
-    return await get_favorite_repository().upsert_dishes_from_order(
+    dishes = await get_favorite_repository().upsert_dishes_from_order(
         user_id,
         provider=order.provider,
         restaurant_id=order.restaurant_id,
         placed_at=order.placed_at,
         items=[(item.item_id, item.name, item.price_paise) for item in order.items],
     )
+    for dish in dishes:
+        dish.restaurant_name = order.restaurant_name
+    return dishes
 
 
 async def get_compact_agent_profile(user_id: int) -> CompactAgentProfile:
@@ -140,6 +144,29 @@ async def get_compact_agent_profile(user_id: int) -> CompactAgentProfile:
     fav_repo = get_favorite_repository()
     restaurants = (await fav_repo.list_restaurants(user_id))[:10]
     dishes = (await fav_repo.list_dishes(user_id))[:10]
+    if dishes:
+        needed_keys = {(dish.provider.upper(), dish.restaurant_id) for dish in dishes}
+        order_rest_names: dict[tuple[str, str], str] = {}
+        order_repo = get_order_repository()
+        cursor = None
+        while len(order_rest_names) < len(needed_keys):
+            page, has_more = await order_repo.list_by_user_cursor(
+                user_id,
+                limit=50,
+                cursor=cursor,
+            )
+            if not page:
+                break
+            for order in page:
+                key = (order.provider.upper(), order.restaurant_id)
+                if key in needed_keys and key not in order_rest_names and order.restaurant_name:
+                    order_rest_names[key] = order.restaurant_name
+            if not has_more:
+                break
+            last = page[-1]
+            cursor = (last.placed_at, last.id)
+        for dish in dishes:
+            dish.restaurant_name = order_rest_names.get((dish.provider.upper(), dish.restaurant_id))
     mood_dishes = (await fav_repo.list_mood_dish_stats(user_id))[:15]
     return CompactAgentProfile(
         user_id=user_id,
@@ -155,3 +182,4 @@ async def wipe_user_taste_data(user_id: int) -> None:
     await get_preference_repository().delete_by_user(user_id)
     await get_favorite_repository().delete_all_by_user(user_id)
     await get_order_repository().clear_mood_tags_by_user(user_id)
+    invalidate_header_insight_cache(user_id)

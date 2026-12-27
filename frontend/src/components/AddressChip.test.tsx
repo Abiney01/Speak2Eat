@@ -129,10 +129,11 @@ describe("AddressChip", () => {
       "text-xs",
       "text-ink-soft",
     );
-    const span = within(trigger).getByText(
-      "Home · 22B Very Long Bakers Street Apartment Complex Opposite Metro Station, Chennai",
-    );
+    const span = within(trigger).getByText("Home");
     expect(span).toHaveClass("truncate", "text-sm", "font-semibold");
+    expect(
+      within(trigger).queryByText(/22B Very Long Bakers Street/),
+    ).not.toBeInTheDocument();
   });
 
   it("lists many addresses, switches default with Use this, and opens Add address form", async () => {
